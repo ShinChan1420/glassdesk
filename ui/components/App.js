@@ -23,7 +23,7 @@ export default function App() {
     window.addEventListener('focus', still); window.addEventListener('blur', still);
     return () => { window.removeEventListener('focus', still); window.removeEventListener('blur', still); };
   }, []);
-  useEffect(() => { document.body.classList.toggle('is-widget', !!S.ui.widget && S.view !== 'setup'); });
+  useLayoutEffect(() => { document.body.classList.toggle('is-widget', !!S.ui.widget && S.view !== 'setup'); }); // before paint: no frame with the wrong layout
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape' && S.lightbox) { S.lightbox = null; render(); return; }

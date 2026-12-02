@@ -21,7 +21,9 @@ export const S = {
 let version = 0;
 const subs = new Set();
 export function render() { version++; subs.forEach((f) => f()); }
-export const useRender = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => version, () => version);
+const subscribe = (f) => { subs.add(f); return () => subs.delete(f); };
+const snapshot = () => version;
+export const useRender = () => useSyncExternalStore(subscribe, snapshot, snapshot);
 
 export const store = { get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 

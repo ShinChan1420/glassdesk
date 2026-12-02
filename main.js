@@ -287,7 +287,8 @@ async function moveSavedSettings() {
       await w.loadURL('app://desk/404.html'); // a page of the new origin that doesn't start the app
       await w.webContents.executeJavaScript(`(() => { const o = ${old}; for (const k in o) if (localStorage.getItem(k) === null) localStorage.setItem(k, o[k]); })()`);
     }
-    cfg.ui.storageMoved = true; saveCfg();
+    // a source run (npm start) copies but doesn't mark it done, so the installed app still moves what you change meanwhile
+    if (app.isPackaged) { cfg.ui.storageMoved = true; saveCfg(); }
   } catch (e) { console.error('Moving saved settings:', e.message); }
   return w;
 }
