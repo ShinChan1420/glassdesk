@@ -179,6 +179,11 @@ select.field { appearance: none; padding-right: 26px; background-image: linear-g
 /* settings categories: stays at the top while the cards scroll */
 .set-nav { position: sticky; top: 0; z-index: 5; padding: 6px 0 14px; }
 .set-nav .seg { background: var(--glass-hi); backdrop-filter: blur(20px); box-shadow: var(--shadow); }
+.more-below { position: fixed; bottom: 22px; left: 50%; z-index: 20; display: flex; align-items: center; gap: 6px; padding: 8px 16px; border: 0; border-radius: 999px;
+  background: var(--blue); color: #fff; font-weight: 600; font-size: 13px; box-shadow: 0 6px 20px color-mix(in srgb, var(--blue) 45%, transparent); animation: more-bounce 1.4s ease-in-out infinite; }
+.more-below svg { width: 14px; height: 14px; }
+@keyframes more-bounce { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, 6px); } }
+@media (prefers-reduced-motion: reduce) { .more-below { animation: none; transform: translateX(-50%); } }
 .card { padding: 20px 22px; margin-bottom: 14px; }
 .card-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
 .card-head > div { flex: 1; } .card-head p { margin: 2px 0 0; color: var(--text2); }

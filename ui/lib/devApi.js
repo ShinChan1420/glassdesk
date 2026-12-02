@@ -70,6 +70,7 @@ const known = {
   pin: (on) => ok({ ...cfg.ui, pinned: on }), widget: (on) => ok({ ...(cfg.ui = { ...cfg.ui, widget: on }) }), setTheme: (p) => ok({ ...(cfg.ui = { ...cfg.ui, theme: { ...cfg.ui.theme, ...p } }) }),
   open: (u) => { window.open(u, '_blank', 'noopener'); return ok(); },
   aiCli: (id) => { const order = [...new Set([...cfg.ai.order, id])]; cfg.ai = { ...cfg.ai, connected: true, order, [id]: { version: 'v1.0.0' } }; return ok({ ...cfg }); },
+  aiDetect: () => { cfg.ai = { connected: true, order: ['claude', 'codex'], claude: { mode: 'claude-code', version: 'v1.0.0' }, codex: { version: 'v1.0.0' }, cli: true }; return ok({ ...cfg }); },
   aiDisconnect: (id) => { const order = cfg.ai.order.filter((p) => p !== id); cfg.ai = { ...cfg.ai, connected: !!order.length, order, [id]: undefined }; return ok({ ...cfg }); },
   onUi: noop, onLinks: noop, onTimerChanged: noop, onOpenTask: noop, onCloseRequest: noop,
 };

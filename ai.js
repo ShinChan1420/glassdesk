@@ -179,26 +179,30 @@ async function inTempDir(fn) {
   try { return await fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-// Codex mode: the user's signed-in Codex CLI (ChatGPT account). Read-only sandbox (no writes, no network),
-// user config and exec-policy rules skipped, nothing saved; the answer is held to the schema by --output-schema.
+// Codex mode: the user's signed-in Codex CLI (ChatGPT account). Email text is untrusted and a read-only
+// sandbox still lets commands read files, so every tool is switched off; user config, MCP servers and
+// exec-policy rules are skipped, nothing is saved, and --output-schema holds the answer to the schema.
+const CODEX_TOOLS_OFF = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'computer_use', 'browser_use', 'browser_use_external',
+  'in_app_browser', 'image_generation', 'memories', 'hooks', 'view_image', 'goals', 'skill_search', 'tool_suggest'];
 const analyzeWithCodex = (input) => inTempDir(async (dir) => {
   const cli = onPath('codex');
   if (!cli) throw new Error('CODEX_MISSING');
   const schema = path.join(dir, 'schema.json'), answer = path.join(dir, 'answer.json');
   fs.writeFileSync(schema, ANALYSIS_SCHEMA);
   const { code, err } = await run(cli, ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
-    '--sandbox', 'read-only', '-C', dir, '-c', 'model_reasoning_effort="low"', '--color', 'never',
+    '--sandbox', 'read-only', '-C', dir, '-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"', '--color', 'never',
+    ...CODEX_TOOLS_OFF.flatMap((f) => ['--disable', f]),
     '--output-schema', schema, '-o', answer, '-'], fullPrompt(input), { name: 'Codex', cwd: dir });
   if (code !== 0 || !fs.existsSync(answer)) throw new Error(lastLine(err) || `Codex exited with ${code}`);
   return checked(JSON.parse(fs.readFileSync(answer, 'utf8')), input, 'Codex');
 });
 
-// Copilot mode: the user's signed-in GitHub Copilot CLI. No tool permissions are granted, so in
-// non-interactive mode every tool request is denied; it has no schema flag, so the schema is in the prompt.
+// Copilot mode: the user's signed-in GitHub Copilot CLI. Every built-in tool kind is denied explicitly, and with
+// no allow flags non-interactive mode denies anything else (MCP tools too); the schema goes in the prompt.
 const analyzeWithCopilot = (input) => inTempDir(async (dir) => {
   const cli = onPath('copilot');
   if (!cli) throw new Error('COPILOT_MISSING');
-  const { code, out, err } = await run(cli, ['-s', '--no-ask-user'], fullPrompt(input, true), { name: 'Copilot', cwd: dir });
+  const { code, out, err } = await run(cli, ['-s', '--no-ask-user', '--deny-tool', 'shell, write, read, url, memory'], fullPrompt(input, true), { name: 'Copilot', cwd: dir });
   const json = out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1);
   if (code !== 0 || !json) throw new Error(lastLine(err) || lastLine(out) || `Copilot exited with ${code}`);
   try { return checked(JSON.parse(json), input, 'Copilot'); } catch (e) { throw new Error(e instanceof SyntaxError ? 'Copilot returned an unreadable answer, try again' : e.message); }

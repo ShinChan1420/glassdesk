@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { S, api, render, store, toast, clean, Btn, cx, I, providerName, openLink } from '../lib/core';
 import { leaveSetup, setTheme, applyTheme, setMuted, rescore } from '../lib/data';
 
@@ -157,6 +158,13 @@ function Ai() {
     status={<Status on={ai.connected} />}>
     <p className="hint">Email text goes to the assistant only for emails you open, plus up to 8 new unread ones per refresh. Every assistant gets the same instructions and the same structured context.
       {ai.order.length > 1 && <> <b>Auto route:</b> {ai.order.map((p) => names[p]).join(', then ')}. If one fails (signed out, out of quota, too slow), the next one answers and the failed one rests for 10 minutes.</>}</p>
+    {ai.order.length < 3 && <div className="row"><span><b>Connect available assistants</b><br /><span className="muted">Finds Claude Code, Codex and Copilot on this PC and connects every one that's installed and signed in.</span></span>
+      <Btn className="btn primary" busy="Looking…" onClick={async () => {
+        const before = S.cfg.ai.order.length;
+        S.cfg = await api.aiDetect(); render();
+        const added = S.cfg.ai.order.length - before;
+        toast(added ? `Connected: ${S.cfg.ai.order.map((p) => names[p]).join(', ')}` : 'No other assistant found on this PC. The steps below show how to install one.');
+      }}>Connect</Btn></div>}
     <div className="sub">Claude</div>
     {c ? <>
       <div className="row"><span>{{ 'claude-code': `Using your Claude Code on this PC${c.version ? ' (' + c.version + ')' : ''}`, platform: 'Signed in with your Claude Platform account' }[c.mode] || 'Claude API key saved'}</span>
@@ -164,13 +172,13 @@ function Ai() {
       {c.mode === 'claude-code' && <p className="hint">Uses the account Claude Code is signed in with, and counts toward its usage. Tools are switched off and your Claude Code settings, hooks and plugins are skipped, so an email can only be read, never acted on.</p>}
     </> : <>
       <details className="help" open={!S.fromSettings}><summary>Step by step: use Claude Code (2 minutes)</summary><ol className="steps">
-        <li>Already use Claude Code in a terminal? Click <b>Use Claude Code</b> below. That's all.</li>
+        <li>Already use Claude Code in a terminal? Click <b>Connect</b> below. That's all.</li>
         <li>If not, open <b>PowerShell</b> and run <code>irm https://claude.ai/install.ps1 | iex</code> (the official installer from the <A url="https://code.claude.com/docs">Claude Code docs</A>). Then open a new PowerShell window, type <code>claude</code> and sign in once. The Claude desktop app alone isn't enough: Workmate Desk needs this command-line version.</li>
-        <li>Come back and click <b>Use Claude Code</b>. Workmate Desk finds it automatically, even if you have more than one install.</li>
+        <li>Come back and click <b>Connect</b>. Workmate Desk finds it automatically, even if you have more than one install.</li>
       </ol></details>
-      <div className="row"><span><b>Use Claude Code on this PC</b><br /><span className="muted">Reuses the Claude Code you already use in the terminal, with the same sign-in. No key needed.</span></span>
-        <Btn className="btn primary" busy="Checking…" onClick={tryConnect(api.aiClaudeCode, 'ccMissing', 'CLAUDE_MISSING')}>Use Claude Code</Btn></div>
-      {S.ccMissing && <div className="ctx glass-inner"><b>Claude Code not found</b><p className="muted">Install Claude Code and sign in once in a terminal (run <code>claude</code>), then click <i>Use Claude Code</i> again.</p></div>}
+      <div className="row"><span><b>Claude Code on this PC</b><br /><span className="muted">Reuses the Claude Code you already use in the terminal, with the same sign-in. No key needed.</span></span>
+        <Btn className="btn primary" busy="Checking…" onClick={tryConnect(api.aiClaudeCode, 'ccMissing', 'CLAUDE_MISSING')}>Connect</Btn></div>
+      {S.ccMissing && <div className="ctx glass-inner"><b>Claude Code not found</b><p className="muted">Install Claude Code and sign in once in a terminal (run <code>claude</code>), then click <i>Connect</i> again.</p></div>}
       <details className="help"><summary>Other ways to connect</summary>
         <div className="row"><span className="muted">Claude Platform account (pay-as-you-go API), sign in through the browser.</span>
           <Btn className="btn ghost" busy="Waiting for browser…" onClick={tryConnect(api.aiPlatform, 'antMissing', 'ANT_MISSING')}>Sign in with Claude Platform</Btn></div>
@@ -200,9 +208,9 @@ function CliAssistant({ id, name, account, flag, note, steps, tryConnect }) {
     {on ? <><div className="row"><span>Using your {name} on this PC ({on.version})</span>
       <button className="btn ghost" onClick={connect(() => api.aiDisconnect(id))}>Stop using</button></div>
       <p className="hint">Uses the {account} account {name} is signed in with, and counts toward its usage. {note}</p></>
-      : <><div className="row"><span><b>Use {name} on this PC</b><br /><span className="muted">Reuses your {account} sign-in. No key needed.</span></span>
-        <Btn className="btn primary" busy="Checking…" onClick={tryConnect(() => api.aiCli(id), flag, `${id.toUpperCase()}_MISSING`)}>Use {name}</Btn></div>
-        {S[flag] && <div className="ctx glass-inner"><b>{name} not found</b><ol className="steps">{steps}<li>Click <i>Use {name}</i> again.</li></ol></div>}</>}
+      : <><div className="row"><span><b>{name} on this PC</b><br /><span className="muted">Reuses your {account} sign-in. No key needed.</span></span>
+        <Btn className="btn primary" busy="Checking…" onClick={tryConnect(() => api.aiCli(id), flag, `${id.toUpperCase()}_MISSING`)}>Connect</Btn></div>
+        {S[flag] && <div className="ctx glass-inner"><b>{name} not found</b><ol className="steps">{steps}<li>Click <i>Connect</i> again.</li></ol></div>}</>}
   </>;
 }
 
@@ -277,8 +285,24 @@ const SECTIONS = [
   ['general', 'App general', General],
 ];
 
+// a bouncing "more below" arrow when the page scrolls on and you haven't scrolled for 5 seconds
+function MoreBelow({ box }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    let t;
+    const arm = () => { setShow(false); clearTimeout(t); t = setTimeout(() => setShow(el.scrollTop + el.clientHeight < el.scrollHeight - 40), 5000); };
+    arm();
+    el.addEventListener('scroll', arm, { passive: true });
+    return () => { clearTimeout(t); el.removeEventListener('scroll', arm); };
+  }, [box]);
+  return show && <button className="more-below" aria-label="More settings below" onClick={() => box.current.scrollBy({ top: box.current.clientHeight * 0.7, behavior: 'smooth' })}>{I.down}<span>More below</span></button>;
+}
+
 export default function Setup() {
-  if (!S.fromSettings) return <section className="setup"> {/* first run: one page, top to bottom */}
+  const box = useRef(null);
+  if (!S.fromSettings) return <section className="setup" ref={box}> {/* first run: one page, top to bottom */}
+    <MoreBelow box={box} />
     <div className="hero">
       <div className="app-icon">{I.spark}</div>
       <h1>Welcome to Workmate Desk</h1>
@@ -289,7 +313,8 @@ export default function Setup() {
   </section>;
   const cur = SECTIONS.find(([k]) => k === S.setupTab) || SECTIONS[0];
   const Body = cur[2];
-  return <section className="setup" key={cur[0]}>
+  return <section className="setup" key={cur[0]} ref={box}>
+    <MoreBelow box={box} />
     <div className="hero small"><h1>Settings</h1><p>Keys stay on this PC, encrypted by Windows.</p></div>
     <nav className="set-nav"><div className="seg small" role="tablist">{SECTIONS.map(([k, l]) =>
       <button key={k} role="tab" aria-selected={cur[0] === k} className={cur[0] === k ? 'on' : ''} onClick={() => { S.setupTab = k; render(); }}>{l}</button>)}</div></nav>

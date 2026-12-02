@@ -413,6 +413,16 @@ handle('ai:cli', async (name) => {
   saveCfg();
   return publicCfg();
 });
+// one click: turn on every assistant CLI found on this PC (keeps a Claude key or Platform sign-in as it is)
+handle('ai:detect', async () => {
+  const [claude, codex, copilot] = await Promise.all([
+    cfg.ai.claude ? null : ai.claudeCodeVersion().catch(() => null), ai.cliVersion('codex').catch(() => null), ai.cliVersion('copilot').catch(() => null)]);
+  if (claude) cfg.ai.claude = { mode: 'claude-code', version: claude };
+  if (codex) cfg.ai.codex = { version: codex };
+  if (copilot) cfg.ai.copilot = { version: copilot };
+  saveCfg();
+  return publicCfg();
+});
 handle('ai:disconnect', (name) => { if (AI_ORDER.includes(name)) delete cfg.ai[name]; saveCfg(); return publicCfg(); });
 
 // Auto route: the first assistant that's set up answers (Claude, then Codex, then Copilot). One that fails
