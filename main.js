@@ -239,7 +239,8 @@ async function registerWithClaude() {
 // "Work on this in Claude Code": write the task brief into its own folder and open Claude Code there
 async function handoffTask(gid) {
   const md = await bridge.taskMarkdown(gid);
-  const name = (md.match(/^# (.+)$/m)?.[1] || gid).replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  // the task name comes from Asana (anyone on the project can set it): keep only plain characters for the folder
+  const name = (md.match(/^# (.+)$/m)?.[1] || '').replace(/[^\p{L}\p{N} _.,()-]/gu, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '').slice(0, 60) || `Task ${gid}`;
   const dir = path.join(app.getPath('documents'), 'Workmate Desk', name);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'TASK.md'), md);
@@ -254,15 +255,17 @@ async function handoffTask(gid) {
     else spawn('cmd.exe', ['/c', 'start', 'Workmate Desk', '/D', dir, 'cmd', '/k', 'launch.cmd'], { detached: true, stdio: 'ignore' }).unref();
     return dir;
   }
+  // Some terminals re-parse their -e argument as a shell line, so the script itself has a random, plain name
+  // in the temp folder; the task folder only appears inside it, shell-quoted.
   const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
-  const script = path.join(dir, IS_MAC ? 'launch.command' : 'launch.sh'); // macOS opens .command files in Terminal
-  fs.writeFileSync(script, `#!/bin/sh\ncd ${q(dir)}\nexec ${q(exe)} ${q(prompt)}\n`, { mode: 0o755 });
+  const script = path.join(os.tmpdir(), `workmate-${crypto.randomBytes(6).toString('hex')}.${IS_MAC ? 'command' : 'sh'}`); // macOS opens .command files in Terminal
+  fs.writeFileSync(script, `#!/bin/sh\nrm -f "$0"\ncd ${q(dir)} || exit 1\nexec ${q(exe)} ${q(prompt)}\n`, { mode: 0o700 });
   if (IS_MAC) { spawn('open', ['-a', 'Terminal', script], { detached: true, stdio: 'ignore' }).unref(); return dir; }
   // Linux: the desktop's default terminal if Debian/Ubuntu set one, else the common ones
   const terms = [['x-terminal-emulator', '-e'], ['gnome-terminal', '--'], ['konsole', '-e'], ['xfce4-terminal', '-x'], ['xterm', '-e']];
   const found = terms.find(([t]) => (process.env.PATH || '').split(':').some((d) => d && fs.existsSync(path.join(d, t))));
-  if (!found) throw new Error(`No terminal found. Open one in ${dir} and run ./launch.sh`);
-  spawn(found[0], [found[1], script], { cwd: dir, detached: true, stdio: 'ignore' }).unref();
+  if (!found) { fs.rmSync(script, { force: true }); throw new Error(`No terminal found. Open one in ${dir} and run claude`); }
+  spawn(found[0], [found[1], script], { cwd: os.tmpdir(), detached: true, stdio: 'ignore' }).unref();
   return dir;
 }
 
