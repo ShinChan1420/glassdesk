@@ -84,18 +84,19 @@ async function everhourFetch(p, init = {}, key = dec(cfg.everhour?.key)) {
 }
 
 // ---------- appearance ----------
-// bg: aurora | morandi | mist | graphite | transparent (Windows acrylic) | picture; mode: system | light | dark
-const BGS = ['aurora', 'morandi', 'mist', 'graphite', 'transparent', 'picture'];
-const theme = () => ({ bg: 'aurora', mode: 'system', dim: 35, ...(cfg.ui.theme || {}) });
+// bg: aurora | morandi | mist | graphite | picture; mode: system | light | dark
+const BGS = ['aurora', 'morandi', 'mist', 'graphite', 'picture'];
+const bgColor = () => (nativeTheme.shouldUseDarkColors ? '#060a1a' : '#dde8ff');
+const theme = () => {
+  const t = { bg: 'aurora', mode: 'system', dim: 35, ...(cfg.ui.theme || {}) };
+  return BGS.includes(t.bg) ? t : { ...t, bg: 'aurora' }; // the old 'transparent' (Windows acrylic) was dropped: too heavy on the GPU
+};
 const picPath = () => cfg.ui.theme?.pic && path.join(app.getPath('userData'), cfg.ui.theme.pic);
 
 function applyTheme() {
   const t = theme();
   nativeTheme.themeSource = t.mode;
-  if (!win) return;
-  const glass = t.bg === 'transparent';
-  win.setBackgroundMaterial(glass ? 'acrylic' : 'none'); // the frosted Windows 11 material; ignored on Windows 10
-  win.setBackgroundColor(glass ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#060a1a' : '#dde8ff');
+  if (win) win.setBackgroundColor(bgColor());
 }
 
 // a picked picture is copied into Workmate Desk's own folder, so moving or deleting the original doesn't break it
@@ -299,15 +300,14 @@ function createWindow() {
     // opaque in-app wallpaper instead of Windows acrylic: sharp, and no desktop blur for DWM to compute.
     // Native Windows caption buttons (with snap layouts) drawn over our own title bar.
     titleBarStyle: 'hidden', titleBarOverlay: overlayStyle(cfg.ui.widget), show: false,
-    backgroundColor: theme().bg === 'transparent' ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#060a1a' : '#dde8ff',
-    backgroundMaterial: theme().bg === 'transparent' ? 'acrylic' : 'none',
+    backgroundColor: bgColor(),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, spellcheck: false, backgroundThrottling: true },
   });
   if (cfg.ui.widget) { win.setMinimumSize(...MIN.widget); win.setBounds(fit(cfg.ui.widgetBounds || widgetBounds(), MIN.widget)); }
   win.setAlwaysOnTop(!!cfg.ui.pinned, 'floating');
   nativeTheme.on('updated', () => {
     win.setTitleBarOverlay(overlayStyle(cfg.ui.widget));
-    if (theme().bg !== 'transparent') win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#060a1a' : '#dde8ff');
+    win.setBackgroundColor(bgColor());
   });
   win.loadURL(DEV_UI ? 'http://localhost:3000' : 'app://desk/index.html');
   win.once('ready-to-show', () => win.show());

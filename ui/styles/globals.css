@@ -523,9 +523,6 @@ body.still .w-more svg { animation: none; }
   :root[data-bg="mist"] { --wp1: #12161c; --wp2: #151a22; --wp3: #171620; --b1: #34506b; --b2: #3d4a66; --b3: #4a3f63; --b4: #2e5752; --b5: #57503f; --bo: .55; --sheen: rgba(255, 255, 255, .08); }
   :root[data-bg="graphite"] { --wp1: #111113; --wp2: #18181b; --wp3: #141416; --b1: #3a3c42; --b2: #45434a; --b3: #33373d; --b4: #4a4a4f; --b5: #403d39; --bo: .6; --sheen: rgba(255, 255, 255, .06); }
 }
-/* Transparent: the window itself is frosted Windows glass, so drop our own background */
-:root[data-bg="transparent"] body { background: var(--tint); }
-:root[data-bg="transparent"] .wallpaper { display: none; }
 /* Your picture: static, covers the window, dimmed toward the mode colour for readable text */
 :root[data-bg="picture"] .wallpaper { background: var(--wp1) center / cover no-repeat; }
 :root[data-bg="picture"] .wallpaper i, :root[data-bg="picture"] .wallpaper b { display: none; }
@@ -544,7 +541,6 @@ body.still .w-more svg { animation: none; }
 .sw-morandi { background: radial-gradient(circle at 20% 25%, #a7b5a3, transparent 60%), radial-gradient(circle at 80% 30%, #c8aaa5, transparent 60%), radial-gradient(circle at 50% 95%, #a3b3bf, transparent 65%), #e8e3dc; }
 .sw-mist { background: radial-gradient(circle at 20% 25%, #b9cde0, transparent 60%), radial-gradient(circle at 80% 30%, #d8cfe5, transparent 60%), radial-gradient(circle at 50% 95%, #bfded9, transparent 65%), #eef2f6; }
 .sw-graphite { background: radial-gradient(circle at 25% 30%, #b5b8bf, transparent 60%), radial-gradient(circle at 80% 70%, #c4c2c8, transparent 60%), #e4e4e7; }
-.sw-transparent { background: repeating-conic-gradient(var(--fill2) 0 25%, transparent 0 50%) 0 0 / 14px 14px; }
 .sw-picture { background-color: var(--fill); }
 #pic-dim { accent-color: var(--blue); width: 160px; }
 

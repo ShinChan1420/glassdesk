@@ -5,7 +5,7 @@ const val = (id) => document.getElementById(id).value; // setup fields are uncon
 const A = ({ url, children }) => <a href="#" onClick={openLink(url)}>{children}</a>;
 const connect = (fn) => async () => { S.cfg = await fn(); render(); };
 
-const BG_CHOICES = [['aurora', 'Aurora'], ['morandi', 'Morandi'], ['mist', 'Mist'], ['graphite', 'Graphite'], ['transparent', 'Transparent'], ['picture', 'Your picture']];
+const BG_CHOICES = [['aurora', 'Aurora'], ['morandi', 'Morandi'], ['mist', 'Mist'], ['graphite', 'Graphite'],['picture', 'Your picture']];
 
 function Card({ badge, badgeCls, title, sub, status, children }) {
   return <div className="card glass">
@@ -30,7 +30,6 @@ function Appearance() {
     {t.bg === 'picture' && S.pic && <div className="row"><label className="lbl inline">Dim the picture<input type="range" id="pic-dim" min="0" max="80" defaultValue={t.dim}
       onInput={(e) => document.documentElement.style.setProperty('--dim', String(e.target.value / 100))} onChange={(e) => setTheme({ dim: +e.target.value })} /></label>
       <button className="btn ghost tiny" onClick={pickPicture}>Choose another picture</button></div>}
-    {t.bg === 'transparent' && <p className="hint">Shows your desktop through frosted glass. Needs Windows 11; on Windows 10 the window stays solid.</p>}
     <div className="row"><span className="muted">Mode</span><div className="seg mini">{[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => <button key={v} className={t.mode === v ? 'on' : ''} onClick={() => setTheme({ mode: v })}>{l}</button>)}</div></div>
   </Card>;
 }
