@@ -647,3 +647,6 @@ body.still .w-more svg { animation: none; }
 .pri-mail.unread .mi-from, .pri-mail.unread .mi-subj { font-weight: 700; }
 .pri-mail .chips { margin-top: 4px; }
 @media (max-width: 900px) { .prio { grid-template-columns: 1fr; overflow-y: auto; } }
+
+/* Next.js wraps the app in #__next; let the titlebar and #app stay direct flex children of body */
+#__next { display: contents; }

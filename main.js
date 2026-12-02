@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, shell, safeStorage, screen, nativeTheme, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, safeStorage, screen, nativeTheme, dialog, protocol, net } = require('electron');
+const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -257,6 +258,19 @@ function setWidget(on) {
   win.webContents.send('ui:changed', publicCfg().ui);
 }
 
+// The UI is a static Next.js export served as app://desk/…; file:// would break its absolute /_next/ paths.
+// `electron . --dev` loads the Next dev server instead (npm run dev:ui).
+const UI_DIR = path.join(__dirname, 'ui', 'out');
+const DEV_UI = !app.isPackaged && process.argv.includes('--dev');
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+function serveUi() {
+  protocol.handle('app', (req) => {
+    const file = path.normalize(path.join(UI_DIR, decodeURIComponent(new URL(req.url).pathname)));
+    if (!file.startsWith(UI_DIR + path.sep)) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 840, minWidth: MIN.full[0], minHeight: MIN.full[1],
@@ -273,7 +287,7 @@ function createWindow() {
     win.setTitleBarOverlay(overlayStyle(cfg.ui.widget));
     if (theme().bg !== 'transparent') win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#060a1a' : '#dde8ff');
   });
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.loadURL(DEV_UI ? 'http://localhost:3000' : 'app://desk/index.html');
   win.once('ready-to-show', () => win.show());
   // remember where the user parks the widget
   // Close button: widget -> back to the full window; full window -> ask (or do the remembered choice).
@@ -511,6 +525,7 @@ app.whenReady().then(() => {
     for (const old of ['electron.app.GlassDesk', 'io.glassdesk.app']) app.setLoginItemSettings({ openAtLogin: false, name: old });
     setOpenAtLogin(cfg.ui.openAtLogin ?? true);
   }
+  serveUi();
   createWindow();
 });
 app.on('before-quit', () => { quitting = true; });

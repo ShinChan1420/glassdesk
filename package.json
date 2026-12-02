@@ -4,9 +4,12 @@
   "description": "Workmate Desk: Gmail, Outlook, Google Calendar, Asana, Jira, Salesforce Cases and Everhour in one window",
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
-    "test": "node renderer/urgency.test.js && node renderer/sources.test.js && node services.test.js",
-    "dist": "electron-builder --win nsis --publish never",
+    "start": "npm run build:ui && electron .",
+    "dev": "electron . --dev",
+    "dev:ui": "next dev ui",
+    "build:ui": "next build ui",
+    "test": "node ui/lib/urgency.test.js && node ui/lib/sources.test.js && node services.test.js",
+    "dist": "npm run build:ui && electron-builder --win nsis --publish never",
     "install-app": "powershell -ExecutionPolicy Bypass -File install.ps1"
   },
   "build": {
@@ -19,8 +22,7 @@
       "ai.js",
       "bridge.js",
       "services.js",
-      "renderer/**",
-      "!renderer/*.test.js"
+      "ui/out/**"
     ],
     "win": {
       "target": "nsis",
@@ -42,7 +44,10 @@
   },
   "devDependencies": {
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "next": "^15.5.29",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.7.0",

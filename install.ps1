@@ -5,6 +5,8 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 # 1. build "dist\Workmate Desk Setup <version>.exe" (wizard installer with desktop + Start menu shortcuts)
+npm run build:ui
+if ($LASTEXITCODE) { throw 'UI build failed' }
 npx electron-builder --win nsis
 if ($LASTEXITCODE) { throw 'Build failed' }
 $setup = Get-ChildItem dist -Filter 'Workmate Desk Setup *.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
