@@ -214,7 +214,7 @@ async function loadBoard(src) {
     ]);
     const cols = secs.data.map((s) => ({ gid: s.gid, name: s.name, tasks: [] }));
     const byGid = new Map(cols.map((c) => [c.gid, c]));
-    // only my tasks, plus other people's tasks that block mine or wait on mine
+    // the whole team's tasks; renderBoard narrows them to mine in Me view
     const me = S.cfg.asana.user?.gid;
     const mine = new Set(S.tasks.map((t) => t.gid));
     const colOf = new Map(), placed = new Set();
@@ -224,7 +224,7 @@ async function loadBoard(src) {
       const isMine = t.assignee?.gid === me || mine.has(t.gid);
       t.blocksMe = !isMine && (t.dependents || []).some((d) => mine.has(d.gid));
       t.waitsOnMe = !isMine && (t.dependencies || []).some((d) => mine.has(d.gid));
-      if (col && (isMine || t.blocksMe || t.waitsOnMe)) { col.tasks.push(t); placed.add(t.gid); }
+      if (col) { col.tasks.push(t); placed.add(t.gid); }
     }
     // my subtasks go in their parent's column (the project endpoint only lists top-level tasks)
     for (const t of S.tasks) if (!placed.has(t.gid) && t.parent && colOf.has(t.parent.gid)) colOf.get(t.parent.gid).tasks.push(t);
@@ -484,6 +484,7 @@ function renderTitlebar() {
     <div class="tb-app" title="Workmate Desk"><span class="tb-icon">${I.spark}</span>${w ? '' : 'Workmate Desk'}</div>
     ${w || setup ? '<div></div>' : `
     <div class="seg" role="tablist">
+      <button class="${S.view === 'priority' ? 'on' : ''}" data-action="tab" data-tab="priority">Priority</button>
       <button class="${S.view === 'mail' ? 'on' : ''}" data-action="tab" data-tab="mail">Mail</button>
       <button class="${S.view === 'calendar' ? 'on' : ''}" data-action="tab" data-tab="calendar">Calendar</button>
       <button class="${S.view === 'tasks' ? 'on' : ''}" data-action="tab" data-tab="tasks">Tasks</button>
@@ -942,6 +943,40 @@ function renderFocus() {
     + (S.showNoise ? `<div class="noise">${noise.map(row).join('')}</div>` : '');
 }
 
+// ---------- priority: today's tasks and the mail that needs you ----------
+function renderPriority() {
+  const now = new Date(), linked = signalGids(), far = 8.64e15;
+  const rated = allTasks().map((t) => ({ t, s: Urgency.taskSignal(t, linked, now) })).filter((x) => x.s.signal && x.s.rank <= 3)
+    .sort((a, b) => a.s.rank - b.s.rank || (Urgency.dueDate(a.t) || far) - (Urgency.dueDate(b.t) || far));
+  const today = rated.filter((x) => x.s.rank <= 2), week = rated.filter((x) => x.s.rank === 3); // overdue, due by tomorrow, linked to mail
+  const mails = heads(S.emails).filter((m) => m.u && m.u.level !== 'normal' && !isNoise(m)).sort((a, b) => b.u.score - a.u.score);
+  const taskHtml = ({ t, s }) => `<div class="pri-row">${checkBtn(t)}<a href="#" class="focus-item" data-action="goto-task" data-gid="${esc(t.gid)}">
+      <span class="tdot ${dueClass(t)}"></span><span><span class="fi-name">${esc(t.name)}</span><span class="muted">${esc(s.why)}${t.projects?.[0] ? ' · ' + esc(t.projects[0].name) : ''}</span></span></a></div>`;
+  const mailHtml = (m) => {
+    const ai = S.ai[aiKey(m)];
+    const next = ai?.action_needed && ai.action_needed !== 'None' ? ai.action_needed : '';
+    return `<button class="pri-mail lv-${m.u.level} ${groupUnread(m) ? 'unread' : ''}" data-action="goto-mail" data-id="${esc(m.key)}">
+      <span class="avatar sm" style="--h:${hue(m.fromAddr)}">${esc(initials(m.fromName))}</span>
+      <span class="pm-main"><span class="mi-top"><span class="mi-from">${esc(m.fromName)}</span><span class="mi-time">${fmtShort(m.date)}</span></span>
+        <span class="mi-subj">${esc(m.subject)}</span>
+        <span class="muted">${esc(ai?.summary || m.snippet)}</span>
+        ${next ? `<span class="pm-next"><b>Next:</b> ${esc(next)}</span>` : ''}
+        <span class="chips"><span class="chip ${m.u.level === 'urgent' ? 'red' : 'orange'}">${m.u.level === 'urgent' ? 'Urgent' : 'High'}</span>${m.u.reasons.slice(0, 2).map((r) => `<span class="chip gray">${esc(r)}</span>`).join('')}</span></span></button>`;
+  };
+  const loading = S.loading && !S.emails.length;
+  const ys = [...document.querySelectorAll('.prio .scroll')].map((el) => el.scrollTop); // background refreshes keep your place
+  $('#app').innerHTML = `<section class="prio">
+    <div class="pane glass"><div class="pane-head"><div class="ph-row"><h2>Focus today</h2><span class="muted">${now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</span></div></div>
+      <div class="scroll">${!tasksOn() ? '<div class="empty">Connect Asana or Jira in Settings to see tasks here.</div>'
+        : loading && !allTasks().length ? '<div class="empty">Loading tasks…</div>'
+        : (today.map(taskHtml).join('') || '<div class="empty">Nothing due today. All clear.</div>')
+          + (week.length ? `<div class="sub">Later this week ${week.length}</div>${week.map(taskHtml).join('')}` : '')}</div></div>
+    <div class="pane glass"><div class="pane-head"><div class="ph-row"><h2>Emails that need you</h2><span class="muted">${mails.length || ''}</span></div></div>
+      <div class="scroll">${loading ? '<div class="empty">Loading mail…</div>' : mails.map(mailHtml).join('') || '<div class="empty">No email needs you right now.</div>'}</div></div>
+  </section>`;
+  document.querySelectorAll('.prio .scroll').forEach((el, i) => { el.scrollTop = ys[i] || 0; });
+}
+
 // ---------- calendar (Google events + Asana due dates in one grid) ----------
 function calGrid(month) {
   const first = new Date(month.getFullYear(), month.getMonth(), 1);
@@ -1061,13 +1096,17 @@ function dayItem(it) {
 // ---------- tasks (Asana boards as set up, plus task detail with comments) ----------
 const threadsForTask = (gid) => S.emails.filter((m) => (S.links[m.key] || []).includes(gid) || relatedTasks(m).some((t) => t.gid === gid));
 
+const checkBtn = (t) => `<button class="tc-check" data-action="complete-task" data-gid="${esc(t.gid)}" title="Mark complete" aria-label="Mark ${esc(t.name)} complete">${I.check}</button>`;
+
 function taskCard(t) {
   const mails = threadsForTask(t.gid).length;
   const due = Urgency.dueDate(t);
-  const other = t.blocksMe || t.waitsOnMe; // someone else's task: opens in Asana on the web
+  // someone else's task shown because it blocks or waits on yours: opens in Asana on the web (in Team view every card is yours to work on)
+  const other = !S.teamView && (t.blocksMe || t.waitsOnMe);
   const blockedBy = openDeps(t.dependencies).length, blocking = openDeps(t.dependents).length;
   const act = other ? `data-action="open-link" data-url="${esc(taskUrl(t))}"` : `data-action="open-task" data-gid="${esc(t.gid)}"`;
-  return `<button class="tcard ${other ? 'other' : ''} ${S.taskSel === t.gid ? 'sel' : ''}" ${act} ${other ? '' : `draggable="true" data-drag="${esc(t.gid)}"`} title="${esc(t.name)}${t.parent ? ' (subtask of ' + esc(t.parent.name) + ')' : ''}">
+  const someoneElse = !isJira(t.gid) && t.assignee && t.assignee.gid !== S.cfg.asana.user?.gid;
+  return `<div class="tc">${other ? '' : checkBtn(t)}<button class="tcard ${other ? 'other' : ''} ${S.taskSel === t.gid ? 'sel' : ''}" ${act} ${other ? '' : `draggable="true" data-drag="${esc(t.gid)}"`} title="${esc(t.name)}${t.parent ? ' (subtask of ' + esc(t.parent.name) + ')' : ''}">
     <span class="tc-name">${esc(t.name)}${other ? ` ${I.ext}` : ''}</span>
     <span class="tc-meta">
       ${timerGid() === t.gid ? '<span class="chip green"><span class="rec"></span>Tracking</span>' : ''}
@@ -1078,8 +1117,8 @@ function taskCard(t) {
       ${!other && blocking ? `<span class="chip purple">Blocking ${blocking}</span>` : ''}
       ${due ? `<span class="chip ${dueClass(t) === 'overdue' ? 'red' : dueClass(t) === 'soon' ? 'orange' : 'gray'}">${dueLabel(t)}</span>` : ''}
       ${mails ? `<span class="chip blue">${I.link}${mails}</span>` : ''}
-      ${t.assignee && other ? `<span class="avatar xs" style="--h:${hue(t.assignee.name)}" title="${esc(t.assignee.name)}">${esc(initials(t.assignee.name))}</span>` : ''}
-    </span></button>`;
+      ${someoneElse ? `<span class="avatar xs" style="--h:${hue(t.assignee.name)}" title="${esc(t.assignee.name)}">${esc(initials(t.assignee.name))}</span>` : ''}
+    </span></button></div>`;
 }
 
 function renderBoard() {
@@ -1089,8 +1128,12 @@ function renderBoard() {
   const loading = !['my', 'jira'].includes(S.boardSrc) && (!S.board || S.board.src !== S.boardSrc || S.board.loading);
   if (loading || (S.loading && !allTasks().length)) { el.innerHTML = '<div class="empty">Loading board…</div>'; return; }
   const q = S.taskQ.trim();
+  // Me view of a project board: my tasks plus other people's that block mine or wait on mine
+  const me = S.cfg.asana.user?.gid, mine = new Set(S.tasks.map((t) => t.gid));
+  const all = S.teamView || S.boardSrc === 'my' || S.boardSrc === 'jira';
+  const shown = (t) => all || t.assignee?.gid === me || mine.has(t.gid) || t.blocksMe || t.waitsOnMe;
   const cols = (S.boardSrc === 'my' ? myColumns() : S.boardSrc === 'jira' ? jiraColumns() : S.board.columns)
-    .map((c) => (q ? { ...c, tasks: c.tasks.filter((t) => matchesQuery(t, q)) } : c))
+    .map((c) => ({ ...c, tasks: c.tasks.filter((t) => shown(t) && (!q || matchesQuery(t, q))) }))
     .filter((c) => !q || c.tasks.length); // while searching, hide columns with no hits
   $('#board-count').textContent = `${cols.reduce((n, c) => n + c.tasks.length, 0)} ${q ? 'found' : 'open'}`;
   el.innerHTML = cols.map((c) => `<div class="col" ${c.gid !== 'none' ? `data-col="${esc(c.gid)}"` : ''}>
@@ -1130,6 +1173,9 @@ function boardHeadHtml() {
             <div class="bm-list" id="board-list">${boardList()}</div></div>` : ''}
         </div>
         ${S.boardSrc !== homeBoard() ? `<button class="btn tiny ghost" data-action="pick-board" data-gid="${esc(homeBoard())}" title="Back to ${esc(boardName(S.defaultBoard))}">★ Default</button>` : ''}
+        ${['my', 'jira'].includes(S.boardSrc) ? '' : `<div class="seg mini" role="group" aria-label="Whose tasks">
+          <button class="${S.teamView ? '' : 'on'}" data-action="team-view" data-team="" title="Only tasks assigned to you">Me</button>
+          <button class="${S.teamView ? 'on' : ''}" data-action="team-view" data-team="1" title="Everyone's tasks on this board">Team</button></div>`}
         <span class="muted" id="board-count"></span>
         <input class="field search" id="task-q" type="search" placeholder="Search tasks" value="${esc(S.taskQ)}">
       </div>`;
@@ -1470,6 +1516,27 @@ function statusControls(t) {
 
 // keep the board copies of a task in step with the detail copy
 const boardCopies = (gid) => [S.tasks.find((t) => t.gid === gid), ...(S.board?.columns || []).flatMap((c) => c.tasks.filter((t) => t.gid === gid))].filter(Boolean);
+
+// boards, Focus and Priority only show open tasks
+function dropTask(gid) {
+  S.tasks = S.tasks.filter((x) => x.gid !== gid);
+  (S.board?.columns || []).forEach((c) => { c.tasks = c.tasks.filter((x) => x.gid !== gid); });
+}
+
+// Like Asana: the tick turns green and the row fades while it saves, then leaves; it stays if the save fails
+async function completeTask(gid, btn) {
+  const row = btn.closest('.tc, .pri-row');
+  btn.disabled = true; row?.classList.add('done');
+  const name = (taskById(gid) || boardCopies(gid)[0] || S.board?.columns.flatMap((c) => c.tasks).find((t) => t.gid === gid))?.name || 'task';
+  try {
+    if (isJira(gid)) await transitionJira(gid, (x) => x.to?.statusCategory?.key === 'done'); // also drops it from S.jira
+    else await api.asana(`/tasks/${gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: true } }) });
+  } catch (e) { btn.disabled = false; row?.classList.remove('done'); toast(`Couldn't complete it: ${clean(e)}`); return; }
+  dropTask(gid);
+  if (S.taskSel === gid) { if (isJira(gid)) openJira(gid); else if (S.taskDetail?.task) { S.taskDetail.task.completed = true; renderTaskDetail(); } }
+  refreshPanes();
+  toast(`Completed "${name}"`);
+}
 
 // ---------- appearance ----------
 const BG_CHOICES = [['aurora', 'Aurora'], ['morandi', 'Morandi'], ['mist', 'Mist'], ['graphite', 'Graphite'], ['transparent', 'Transparent'], ['picture', 'Your picture']];
@@ -1825,6 +1892,7 @@ function render() {
     return;
   }
   if (S.ui.widget) { app.innerHTML = renderWidget(); fitWidgetLists(); return; }
+  if (S.view === 'priority') { renderPriority(); return; }
   if (S.view === 'calendar') { renderCalendar(); return; }
   if (S.view === 'cases') { renderCases(); return; }
   // already showing Tasks or Mail: update in place so the open task/email keeps its scroll, focus and draft
@@ -1838,6 +1906,7 @@ function render() {
 function refreshPanes() {
   if (S.view === 'setup') return;
   if (S.ui.widget) { $('#app').innerHTML = renderWidget(); fitWidgetLists(); return; }
+  if (S.view === 'priority') { renderPriority(); return; }
   if (S.view === 'calendar') { renderCalendar(); return; }
   if (S.view === 'tasks') { renderBoard(); return; }
   if (S.view === 'cases') return;
@@ -1984,13 +2053,13 @@ const actions = {
     const t = S.taskDetail.task, done = !t.completed;
     await api.asana(`/tasks/${t.gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: done } }) });
     t.completed = done;
-    if (done) { // boards only show open tasks
-      S.tasks = S.tasks.filter((x) => x.gid !== t.gid);
-      (S.board?.columns || []).forEach((c) => { c.tasks = c.tasks.filter((x) => x.gid !== t.gid); });
-    } else if (t.assignee?.gid === S.cfg.asana.user?.gid && !S.tasks.some((x) => x.gid === t.gid)) S.tasks.push(t);
+    if (done) dropTask(t.gid);
+    else if (t.assignee?.gid === S.cfg.asana.user?.gid && !S.tasks.some((x) => x.gid === t.gid)) S.tasks.push(t);
     renderBoard(); renderTaskDetail();
     toast(done ? `Completed "${t.name}". Click Completed to reopen it.` : 'Task reopened');
   }),
+  'complete-task': (el, e) => { e.stopPropagation(); completeTask(el.dataset.gid, el); },
+  'team-view': (el) => { S.teamView = !!el.dataset.team; store.set('teamView', S.teamView); renderTasks(); },
   'close-choose': async (el) => {
     const choice = el.dataset.choice, remember = $('#close-remember')?.checked;
     $('#close-dialog')?.remove();
@@ -2243,6 +2312,7 @@ still();
   S.urg = await api.urgency();
   S.muted = await api.filters();
   S.mailDays = store.get('mailDays') ?? 14;
+  S.teamView = store.get('teamView') === true;
   S.mailMax = store.get('mailMax') ?? 100;
   S.showRoutine = store.get('showRoutine') ?? true;
   S.hiddenEv = store.get('hiddenEvents') || { ids: [], series: [] };

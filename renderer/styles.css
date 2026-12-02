@@ -618,3 +618,32 @@ body.still .w-more svg { animation: none; }
 #cases-list { padding: 0 8px 8px; }
 .status-grid .wide { width: 100%; } .status-grid .grow { flex: 1; min-width: 0; }
 @media (max-width: 760px) { .cases { grid-template-columns: 1fr; } }
+
+/* complete button (Asana-style tick) on cards and Priority rows */
+.tc { position: relative; flex: none; }
+.tc > .tcard { width: 100%; }
+.tc > .tc-check { position: absolute; z-index: 1; left: 9px; top: 9px; }
+.tc-check + .tcard .tc-name { padding-left: 26px; }
+.tc-check { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: transparent; display: grid; place-items: center; flex: none; cursor: pointer; box-shadow: inset 0 0 0 1.5px var(--text3); transition: background .15s, color .15s, box-shadow .15s; }
+.tc-check svg { width: 12px; height: 12px; stroke-width: 2.6; }
+.tc-check:hover, .tc-check:focus-visible { color: var(--green); box-shadow: inset 0 0 0 1.5px var(--green); }
+.tc.done .tc-check, .pri-row.done .tc-check { background: var(--green); color: #fff; box-shadow: none; }
+.tc.done .tcard, .pri-row.done .focus-item { opacity: .4; transition: opacity .3s; }
+.tc.done .tc-name, .pri-row.done .fi-name { text-decoration: line-through; }
+
+/* priority tab */
+.prio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px; height: 100%; }
+.prio .scroll { padding: 4px 12px 14px; }
+.prio .sub { margin: 16px 10px 4px; }
+.pri-row { display: flex; align-items: flex-start; gap: 4px; }
+.pri-row > .tc-check { margin: 9px 0 0 6px; }
+.pri-row > .focus-item { flex: 1; min-width: 0; }
+.pri-mail { width: 100%; display: flex; gap: 10px; text-align: left; border: 0; background: transparent; padding: 10px; border-radius: 12px; position: relative; color: var(--text); }
+.pri-mail:hover { background: var(--fill); }
+.pri-mail.lv-urgent { background: color-mix(in srgb, var(--red) 9%, transparent); }
+.pm-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.pm-main .muted { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pm-next { font-size: 12px; color: var(--text); }
+.pri-mail.unread .mi-from, .pri-mail.unread .mi-subj { font-weight: 700; }
+.pri-mail .chips { margin-top: 4px; }
+@media (max-width: 900px) { .prio { grid-template-columns: 1fr; overflow-y: auto; } }
