@@ -10,6 +10,8 @@
     "build:ui": "next build ui",
     "test": "node ui/lib/urgency.test.js && node ui/lib/sources.test.js && node services.test.js",
     "dist": "npm run build:ui && electron-builder --win nsis --publish never",
+    "dist:mac": "npm run build:ui && electron-builder --mac dmg --publish never",
+    "dist:linux": "npm run build:ui && electron-builder --linux AppImage --publish never",
     "install-app": "powershell -ExecutionPolicy Bypass -File install.ps1"
   },
   "build": {
@@ -27,6 +29,18 @@
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "artifactName": "Workmate Desk ${version} ${arch}.${ext}"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "build/icon.png",
+      "category": "Office",
+      "artifactName": "Workmate-Desk-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

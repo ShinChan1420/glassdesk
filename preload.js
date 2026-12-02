@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
 
 contextBridge.exposeInMainWorld('api', {
+  platform: process.platform, // win32 | darwin | linux: the title bar puts the window buttons on the matching side
   config: call('config:get'),
   googleConnect: call('google:connect'),
   msConnect: call('ms:connect'),

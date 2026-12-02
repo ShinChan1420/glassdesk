@@ -1,9 +1,19 @@
 const { app, BrowserWindow, ipcMain, shell, safeStorage, screen, nativeTheme, dialog, protocol, net } = require('electron');
 const { pathToFileURL } = require('url');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const IS_WIN = process.platform === 'win32', IS_MAC = process.platform === 'darwin';
+// Started from the Dock, Finder or a Linux launcher, the app gets a bare PATH (/usr/bin:/bin...), so the
+// Claude, Codex and Copilot CLIs (Homebrew, npm, ~/.local/bin) aren't found: take PATH from the login shell.
+if (!IS_WIN) {
+  let shellPath = '';
+  try { shellPath = execFileSync(process.env.SHELL || '/bin/sh', ['-ilc', 'printf %s "$PATH"'], { encoding: 'utf8', timeout: 4000 }); } catch {}
+  const extra = [shellPath, path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  process.env.PATH = [...new Set([...extra.join(':').split(':'), ...(process.env.PATH || '').split(':')].filter(Boolean))].join(':');
+}
 const ai = require('./ai');
 const services = require('./services');
 // The app was called GlassDesk: keep its data folder (sign-ins, links, settings) under the new name.
@@ -22,7 +32,7 @@ const WIDGET_SIZE = { width: 440, height: 720 };
 const MIN = { widget: [440, 520], full: [900, 560] };
 const fit = (b, [w, h]) => ({ ...b, width: Math.max(b.width || w, w), height: Math.max(b.height || h, h) });
 
-// ---------- config (secrets encrypted with Windows DPAPI via safeStorage) ----------
+// ---------- config (secrets encrypted by safeStorage: DPAPI on Windows, Keychain on macOS, the keyring on Linux) ----------
 const cfgPath = () => path.join(app.getPath('userData'), 'config.json');
 let cfg = { google: {}, microsoft: {}, jira: {}, salesforce: {}, asana: {}, ai: {}, ui: {}, links: {}, urgency: { threads: {}, senders: {} }, muted: ['asana.com', 'everhour.com'] };
 const AI_ORDER = ['claude', 'codex', 'copilot']; // auto-route order for email reads
@@ -235,12 +245,24 @@ async function handoffTask(gid) {
   fs.writeFileSync(path.join(dir, 'TASK.md'), md);
   const { exe } = await ai.findClaude().catch(() => { throw new Error('Claude Code is not installed on this PC'); });
   const prompt = 'Read TASK.md in this folder. It has the full context of my Asana task, including comments, blockers and linked emails. Help me work on it, and use the workmate-desk tools for anything newer.';
-  // a tiny launcher avoids every terminal's quoting rules (Windows Terminal splits on ';' and re-quotes args)
-  const title = name.replace(/[&|<>^%"]/g, ' ');
-  fs.writeFileSync(path.join(dir, 'launch.cmd'), `@echo off\r\ntitle Workmate Desk: ${title}\r\n"${exe}" "${prompt}"\r\n`);
-  const wt = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
-  if (fs.existsSync(wt)) spawn(wt, ['-w', 'new', '-d', dir, 'cmd', '/k', 'launch.cmd'], { detached: true, stdio: 'ignore' }).unref();
-  else spawn('cmd.exe', ['/c', 'start', 'Workmate Desk', '/D', dir, 'cmd', '/k', 'launch.cmd'], { detached: true, stdio: 'ignore' }).unref();
+  // a tiny launcher script avoids every terminal's quoting rules (Windows Terminal splits on ';' and re-quotes args)
+  if (IS_WIN) {
+    const title = name.replace(/[&|<>^%"]/g, ' ');
+    fs.writeFileSync(path.join(dir, 'launch.cmd'), `@echo off\r\ntitle Workmate Desk: ${title}\r\n"${exe}" "${prompt}"\r\n`);
+    const wt = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
+    if (fs.existsSync(wt)) spawn(wt, ['-w', 'new', '-d', dir, 'cmd', '/k', 'launch.cmd'], { detached: true, stdio: 'ignore' }).unref();
+    else spawn('cmd.exe', ['/c', 'start', 'Workmate Desk', '/D', dir, 'cmd', '/k', 'launch.cmd'], { detached: true, stdio: 'ignore' }).unref();
+    return dir;
+  }
+  const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const script = path.join(dir, IS_MAC ? 'launch.command' : 'launch.sh'); // macOS opens .command files in Terminal
+  fs.writeFileSync(script, `#!/bin/sh\ncd ${q(dir)}\nexec ${q(exe)} ${q(prompt)}\n`, { mode: 0o755 });
+  if (IS_MAC) { spawn('open', ['-a', 'Terminal', script], { detached: true, stdio: 'ignore' }).unref(); return dir; }
+  // Linux: the desktop's default terminal if Debian/Ubuntu set one, else the common ones
+  const terms = [['x-terminal-emulator', '-e'], ['gnome-terminal', '--'], ['konsole', '-e'], ['xfce4-terminal', '-x'], ['xterm', '-e']];
+  const found = terms.find(([t]) => (process.env.PATH || '').split(':').some((d) => d && fs.existsSync(path.join(d, t))));
+  if (!found) throw new Error(`No terminal found. Open one in ${dir} and run ./launch.sh`);
+  spawn(found[0], [found[1], script], { cwd: dir, detached: true, stdio: 'ignore' }).unref();
   return dir;
 }
 
@@ -262,7 +284,7 @@ function setWidget(on) {
   if (win.isMaximized()) win.unmaximize();
   win.setMinimumSize(...MIN[on ? 'widget' : 'full']);
   win.setBounds(on ? fit(cfg.ui.widgetBounds || widgetBounds(), MIN.widget) : fit(cfg.ui.bounds || { width: 1320, height: 840 }, MIN.full));
-  win.setTitleBarOverlay(overlayStyle(on));
+  if (!IS_MAC) win.setTitleBarOverlay(overlayStyle(on));
   if (!on) win.center();
   saveCfg();
   win.webContents.send('ui:changed', publicCfg().ui);
@@ -306,16 +328,17 @@ async function moveSavedSettings() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 840, minWidth: MIN.full[0], minHeight: MIN.full[1],
-    // opaque in-app wallpaper instead of Windows acrylic: sharp, and no desktop blur for DWM to compute.
-    // Native Windows caption buttons (with snap layouts) drawn over our own title bar.
-    titleBarStyle: 'hidden', titleBarOverlay: overlayStyle(cfg.ui.widget), show: false,
+    // Native window buttons over our own title bar: caption buttons (with snap layouts) on Windows and Linux,
+    // traffic lights on macOS.
+    titleBarStyle: 'hidden', show: false,
+    ...(IS_MAC ? { trafficLightPosition: { x: 18, y: 19 } } : { titleBarOverlay: overlayStyle(cfg.ui.widget) }),
     backgroundColor: bgColor(),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, spellcheck: false, backgroundThrottling: true },
   });
   if (cfg.ui.widget) { win.setMinimumSize(...MIN.widget); win.setBounds(fit(cfg.ui.widgetBounds || widgetBounds(), MIN.widget)); }
   win.setAlwaysOnTop(!!cfg.ui.pinned, 'floating');
   nativeTheme.on('updated', () => {
-    win.setTitleBarOverlay(overlayStyle(cfg.ui.widget));
+    if (!IS_MAC) win.setTitleBarOverlay(overlayStyle(cfg.ui.widget));
     win.setBackgroundColor(bgColor());
   });
   win.loadURL(DEV_UI ? 'http://localhost:3000' : 'app://desk/index.html');
@@ -524,13 +547,22 @@ handle('ui:pin', (on) => { cfg.ui.pinned = on; win.setAlwaysOnTop(on, 'floating'
 handle('ui:widget', (on) => { setWidget(on); return publicCfg().ui; });
 function setOpenAtLogin(on) {
   cfg.ui.openAtLogin = on;
-  app.setLoginItemSettings({
+  if (process.platform === 'linux') linuxAutostart(on);
+  else app.setLoginItemSettings({
     openAtLogin: on,
     path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath,
     args: app.isPackaged ? [] : [app.getAppPath()],
   });
   saveCfg();
   return publicCfg().ui;
+}
+// Electron has no login items on Linux: the desktop's autostart folder does the same job
+function linuxAutostart(on) {
+  const file = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'autostart', 'workmate-desk.desktop');
+  if (!on) return fs.rmSync(file, { force: true });
+  const exec = process.env.APPIMAGE || process.execPath; // an AppImage runs from a temporary mount: start the AppImage file itself
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `[Desktop Entry]\nType=Application\nName=Workmate Desk\nExec="${exec}"${app.isPackaged ? '' : ` "${app.getAppPath()}"`}\nX-GNOME-Autostart-enabled=true\n`);
 }
 handle('ui:openAtLogin', setOpenAtLogin);
 handle('win:quit', () => { quitting = true; app.quit(); });
@@ -578,7 +610,7 @@ handle('win:show', () => { if (win.isMinimized()) win.restore(); win.show(); win
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 // Windows only shows an app's notifications if a Start menu shortcut carries its AppUserModelID
 const APP_ID = 'io.workmatedesk.app';
-app.setAppUserModelId(APP_ID);
+if (IS_WIN) app.setAppUserModelId(APP_ID);
 function ensureStartMenuShortcut() {
   const dir = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
   fs.rmSync(path.join(dir, 'GlassDesk.lnk'), { force: true }); // shortcut from before the rename
@@ -589,7 +621,7 @@ function ensureStartMenuShortcut() {
 app.whenReady().then(async () => {
   loadCfg();
   if (services.migrate(cfg, aiStore())) { saveCfg(); saveAiStore(); }
-  if (app.isPackaged) ensureStartMenuShortcut();
+  if (app.isPackaged && IS_WIN) ensureStartMenuShortcut();
   nativeTheme.themeSource = theme().mode;
   try { cleanAttachmentCache(); } catch {}
   setInterval(() => { try { cleanAttachmentCache(); } catch {} }, 6 * 3600 * 1000);
@@ -598,7 +630,7 @@ app.whenReady().then(async () => {
   startBridge().then((port) => (cfg.mcp.enabled && port !== cfg.mcp.registeredPort ? registerWithClaude() : null)).catch((e) => console.error('Local bridge:', e.message));
   // start-up app by default for installed builds; the Settings toggle turns it off
   if (app.isPackaged) {
-    for (const old of ['electron.app.GlassDesk', 'io.glassdesk.app']) app.setLoginItemSettings({ openAtLogin: false, name: old });
+    if (IS_WIN) for (const old of ['electron.app.GlassDesk', 'io.glassdesk.app']) app.setLoginItemSettings({ openAtLogin: false, name: old });
     setOpenAtLogin(cfg.ui.openAtLogin ?? true);
   }
   serveUi();
@@ -608,3 +640,5 @@ app.whenReady().then(async () => {
 });
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => app.quit());
+// macOS: clicking the Dock icon after the window was hidden brings it back
+app.on('activate', () => { if (win) { win.show(); win.focus(); } });

@@ -153,9 +153,15 @@ async function analyzeWithClaudeCode(input) {
   return checked(data, input, 'Claude Code');
 }
 
-// A CLI on PATH as something spawnable without a shell: the .exe, or the target behind npm's .cmd launcher.
+const IS_WIN = process.platform === 'win32';
+const pathDirs = () => (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+const isExecutable = (f) => { try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile(); } catch { return false; } };
+
+// A CLI on PATH as something spawnable without a shell: on macOS and Linux the file itself (npm's links
+// run through their #! line); on Windows the .exe, or the target behind npm's .cmd launcher.
 function onPath(name) {
-  for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+  if (!IS_WIN) { const f = pathDirs().map((d) => path.join(d, name)).find(isExecutable); return f ? { cmd: f } : null; }
+  for (const dir of pathDirs()) {
     const exe = path.join(dir, `${name}.exe`);
     if (fs.existsSync(exe)) return { cmd: exe };
     const shim = path.join(dir, `${name}.cmd`);
@@ -208,8 +214,8 @@ const analyzeWithCopilot = (input) => inTempDir(async (dir) => {
   try { return checked(JSON.parse(json), input, 'Copilot'); } catch (e) { throw new Error(e instanceof SyntaxError ? 'Copilot returned an unreadable answer, try again' : e.message); }
 });
 
-// A PC can have several Claude Code installs (npm, winget, native). Find every claude.exe on PATH,
-// including the real exe behind npm's claude.cmd launcher, and use the newest version.
+// A computer can have several Claude Code installs (npm, winget, Homebrew, native). Find every one on PATH,
+// including the real exe behind npm's claude.cmd launcher on Windows, and use the newest version.
 function versionOf(exe) {
   return new Promise((resolve) => {
     const p = spawn(exe, ['--version'], { windowsHide: true });
@@ -222,7 +228,8 @@ function versionOf(exe) {
 
 function claudeCandidates() {
   const found = [];
-  const dirs = (process.env.PATH || '').split(path.delimiter).concat(path.join(os.homedir(), '.local', 'bin'));
+  const dirs = pathDirs().concat(path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.claude', 'local'));
+  if (!IS_WIN) return [...new Set(dirs.map((d) => path.join(d, 'claude')).filter(isExecutable).map((f) => fs.realpathSync(f)))];
   for (const dir of dirs) {
     const exe = path.join(dir, 'claude.exe');
     if (fs.existsSync(exe)) found.push(exe);

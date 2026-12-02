@@ -136,7 +136,7 @@ function DetailHead() {
     {aiCard}
     {tasksOn() && <Fold name="link" cls="links" head={<>{I.link}<b>Linked tasks</b><span className="count-pill">{linked.length}</span></>} hint={linked.map((t) => t.name).join(' · ') || 'None yet'} dflt>
       {linked.length ? linked.map((t) => <TaskRow key={t.gid} t={t}><button className="btn tiny ghost" onClick={() => setLinks(m.key, (S.links[m.key] || []).filter((g) => g !== t.gid))}>Unlink</button></TaskRow>)
-        : <p className="muted">None yet. Saved on this PC.</p>}
+        : <p className="muted">None yet. Saved on this computer.</p>}
       {unlinked > 0 && <>
         <input className="field search" type="search" placeholder={`Search your ${unlinked} tasks and issues to link…`} value={linkQ} onChange={(e) => setLinkQ(e.target.value)} style={{ marginTop: 10 }} />
         {linkQ.trim() && <div className="search-results">

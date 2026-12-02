@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { S, api, render, store, toast, clean, Btn, cx, I, providerName, openLink } from '../lib/core';
 import { leaveSetup, setTheme, applyTheme, setMuted, rescore } from '../lib/data';
 
+const IS_WIN = typeof api.platform !== 'string' || api.platform === 'win32'; // the sample app in a browser counts as Windows
+
 const val = (id) => document.getElementById(id).value; // setup fields are uncontrolled: read when you click
 const A = ({ url, children }) => <a href="#" onClick={openLink(url)}>{children}</a>;
 const connect = (fn) => async () => { S.cfg = await fn(); render(); };
@@ -158,57 +160,57 @@ function Ai() {
     status={<Status on={ai.connected} />}>
     <p className="hint">Email text goes to the assistant only for emails you open, plus up to 8 new unread ones per refresh. Every assistant gets the same instructions and the same structured context.
       {ai.order.length > 1 && <> <b>Auto route:</b> {ai.order.map((p) => names[p]).join(', then ')}. If one fails (signed out, out of quota, too slow), the next one answers and the failed one rests for 10 minutes.</>}</p>
-    {ai.order.length < 3 && <div className="row"><span><b>Connect available assistants</b><br /><span className="muted">Finds Claude Code, Codex and Copilot on this PC and connects every one that's installed and signed in.</span></span>
+    {ai.order.length < 3 && <div className="row"><span><b>Connect available assistants</b><br /><span className="muted">Finds Claude Code, Codex and Copilot on this computer and connects every one that's installed and signed in.</span></span>
       <Btn className="btn primary" busy="Looking…" onClick={async () => {
         const before = S.cfg.ai.order.length;
         S.cfg = await api.aiDetect(); render();
         const added = S.cfg.ai.order.length - before;
-        toast(added ? `Connected: ${S.cfg.ai.order.map((p) => names[p]).join(', ')}` : 'No other assistant found on this PC. The steps below show how to install one.');
+        toast(added ? `Connected: ${S.cfg.ai.order.map((p) => names[p]).join(', ')}` : 'No other assistant found on this computer. The steps below show how to install one.');
       }}>Connect</Btn></div>}
     <div className="sub">Claude</div>
     {c ? <>
-      <div className="row"><span>{{ 'claude-code': `Using your Claude Code on this PC${c.version ? ' (' + c.version + ')' : ''}`, platform: 'Signed in with your Claude Platform account' }[c.mode] || 'Claude API key saved'}</span>
+      <div className="row"><span>{{ 'claude-code': `Using your Claude Code on this computer${c.version ? ' (' + c.version + ')' : ''}`, platform: 'Signed in with your Claude Platform account' }[c.mode] || 'Claude API key saved'}</span>
         <button className="btn ghost" onClick={connect(() => api.aiDisconnect('claude'))}>{c.mode === 'key' ? 'Remove' : 'Stop using'}</button></div>
       {c.mode === 'claude-code' && <p className="hint">Uses the account Claude Code is signed in with, and counts toward its usage. Tools are switched off and your Claude Code settings, hooks and plugins are skipped, so an email can only be read, never acted on.</p>}
     </> : <>
       <details className="help" open={!S.fromSettings}><summary>Step by step: use Claude Code (2 minutes)</summary><ol className="steps">
         <li>Already use Claude Code in a terminal? Click <b>Connect</b> below. That's all.</li>
-        <li>If not, open <b>PowerShell</b> and run <code>irm https://claude.ai/install.ps1 | iex</code> (the official installer from the <A url="https://code.claude.com/docs">Claude Code docs</A>). Then open a new PowerShell window, type <code>claude</code> and sign in once. The Claude desktop app alone isn't enough: Workmate Desk needs this command-line version.</li>
+        <li>If not, open a terminal and run the official installer from the <A url="https://code.claude.com/docs">Claude Code docs</A>: {IS_WIN ? <>in <b>PowerShell</b>, <code>irm https://claude.ai/install.ps1 | iex</code></> : <><code>curl -fsSL https://claude.ai/install.sh | bash</code></>}. Then open a new terminal, type <code>claude</code> and sign in once. The Claude desktop app alone isn't enough: Workmate Desk needs this command-line version.</li>
         <li>Come back and click <b>Connect</b>. Workmate Desk finds it automatically, even if you have more than one install.</li>
       </ol></details>
-      <div className="row"><span><b>Claude Code on this PC</b><br /><span className="muted">Reuses the Claude Code you already use in the terminal, with the same sign-in. No key needed.</span></span>
+      <div className="row"><span><b>Claude Code on this computer</b><br /><span className="muted">Reuses the Claude Code you already use in the terminal, with the same sign-in. No key needed.</span></span>
         <Btn className="btn primary" busy="Checking…" onClick={tryConnect(api.aiClaudeCode, 'ccMissing', 'CLAUDE_MISSING')}>Connect</Btn></div>
       {S.ccMissing && <div className="ctx glass-inner"><b>Claude Code not found</b><p className="muted">Install Claude Code and sign in once in a terminal (run <code>claude</code>), then click <i>Connect</i> again.</p></div>}
       <details className="help"><summary>Other ways to connect</summary>
         <div className="row"><span className="muted">Claude Platform account (pay-as-you-go API), sign in through the browser.</span>
           <Btn className="btn ghost" busy="Waiting for browser…" onClick={tryConnect(api.aiPlatform, 'antMissing', 'ANT_MISSING')}>Sign in with Claude Platform</Btn></div>
         {S.antMissing && <div className="ctx glass-inner"><b>One-time setup: install the ant CLI</b>
-          <ol className="steps"><li>Download the Windows build from <A url="https://github.com/anthropics/anthropic-cli/releases">anthropics/anthropic-cli releases</A>.</li>
-            <li>Put <code>ant.exe</code> in a folder on your PATH.</li><li>Click <i>Sign in with Claude Platform</i> again.</li></ol></div>}
+          <ol className="steps"><li>Download the build for your system from <A url="https://github.com/anthropics/anthropic-cli/releases">anthropics/anthropic-cli releases</A>.</li>
+            <li>Put <code>{IS_WIN ? 'ant.exe' : 'ant'}</code> in a folder on your PATH.</li><li>Click <i>Sign in with Claude Platform</i> again.</li></ol></div>}
         <label className="lbl">Or an API key from the <A url="https://console.anthropic.com/settings/keys">Claude Console</A><input className="field" id="ai-key" type="password" placeholder="sk-ant-…" spellCheck="false" /></label>
         <div className="row end"><Btn className="btn ghost" busy="Checking…" onClick={connect(() => api.aiConnect(val('ai-key')))}>Save key</Btn></div></details>
     </>}
     <CliAssistant id="codex" name="Codex" account="ChatGPT" flag="codexMissing"
       note="Runs in a read-only sandbox with no network, without your Codex settings or rules, and saves nothing."
       steps={<><li>Install Codex from the <A url="https://developers.openai.com/codex">Codex page</A> (or run <code>npm install -g @openai/codex</code>).</li>
-        <li>Open a new PowerShell window, type <code>codex</code> and sign in with your ChatGPT account once.</li></>}
+        <li>Open a new terminal, type <code>codex</code> and sign in with your ChatGPT account once.</li></>}
       tryConnect={tryConnect} />
     <CliAssistant id="copilot" name="Copilot" account="GitHub Copilot" flag="copilotMissing"
       note="Gets no tool permissions, so it can only answer in text, never run commands, read files or browse."
-      steps={<><li>Open PowerShell and run <code>npm install -g @github/copilot</code> (needs <A url="https://nodejs.org">Node.js</A>).</li>
+      steps={<><li>Open a terminal and run <code>npm install -g @github/copilot</code> (needs <A url="https://nodejs.org">Node.js</A>).</li>
         <li>Run <code>copilot login</code> and sign in with the GitHub account that has Copilot.</li></>}
       tryConnect={tryConnect} />
   </Card>;
 }
 
-// Codex and Copilot: both reuse a CLI already signed in on this PC
+// Codex and Copilot: both reuse a CLI already signed in on this computer
 function CliAssistant({ id, name, account, flag, note, steps, tryConnect }) {
   const on = S.cfg.ai[id];
   return <><div className="sub">{name}</div>
-    {on ? <><div className="row"><span>Using your {name} on this PC ({on.version})</span>
+    {on ? <><div className="row"><span>Using your {name} on this computer ({on.version})</span>
       <button className="btn ghost" onClick={connect(() => api.aiDisconnect(id))}>Stop using</button></div>
       <p className="hint">Uses the {account} account {name} is signed in with, and counts toward its usage. {note}</p></>
-      : <><div className="row"><span><b>{name} on this PC</b><br /><span className="muted">Reuses your {account} sign-in. No key needed.</span></span>
+      : <><div className="row"><span><b>{name} on this computer</b><br /><span className="muted">Reuses your {account} sign-in. No key needed.</span></span>
         <Btn className="btn primary" busy="Checking…" onClick={tryConnect(() => api.aiCli(id), flag, `${id.toUpperCase()}_MISSING`)}>Connect</Btn></div>
         {S[flag] && <div className="ctx glass-inner"><b>{name} not found</b><ol className="steps">{steps}<li>Click <i>Connect</i> again.</li></ol></div>}</>}
   </>;
@@ -220,11 +222,11 @@ function Mcp() {
     status={m.enabled ? <span className={cx('status', m.running && 'ok')}>{m.running ? 'Connected' : 'Starting…'}</span> : <span className="status">Optional</span>}>
     {m.enabled ? <div className="row"><span>Claude Code can use Workmate Desk{m.port ? ` (local port ${m.port})` : ''}. New Claude Code sessions pick it up; restart open ones.</span>
       <button className="btn ghost" onClick={async () => { S.cfg = await api.mcpDisable(); render(); toast('Claude Code connection removed'); }}>Disconnect</button></div> : <>
-      <p className="hint">Adds Workmate Desk as a tool in every Claude Code session on this PC, in the terminal or the desktop app. Then ask things like <i>"what's on my plate today?"</i>, <i>"what's the latest on the Dynalite task?"</i> or <i>"link Priya's email to the budget task"</i>.</p>
+      <p className="hint">Adds Workmate Desk as a tool in every Claude Code session on this computer, in the terminal or the desktop app. Then ask things like <i>"what's on my plate today?"</i>, <i>"what's the latest on the Dynalite task?"</i> or <i>"link Priya's email to the budget task"</i>.</p>
       <details className="help" open={!S.fromSettings}><summary>What Claude Code can do</summary><ol className="steps">
         <li><b>Read:</b> your day at a glance, search tasks and email, read a task's full context or an email thread, your calendar.</li>
         <li><b>Act, only with your OK:</b> link an email to a task, comment on a task, start or stop an Everhour timer. Claude Code asks before each one.</li>
-        <li>It stays on this PC: Claude Code talks to Workmate Desk locally with a private key, and Workmate Desk must be running.</li>
+        <li>It stays on this computer: Claude Code talks to Workmate Desk locally with a private key, and Workmate Desk must be running.</li>
       </ol></details>
       <div className="row end"><Btn className="btn primary" busy="Connecting…" onClick={async () => { S.cfg = await api.mcpEnable(); render(); toast('Claude Code can now use Workmate Desk. Start a new Claude Code session to try it.'); }}>Connect to Claude Code</Btn></div>
     </>}
@@ -272,7 +274,7 @@ function General() {
     <Card badge={I.gear} badgeCls="look" title="App" sub="Window, start-up and notifications">
       <label className="lbl inline" style={{ marginBottom: 14 }}>When I close the window<select className="field" value={S.ui.closeAction || 'ask'} onChange={async (e) => { S.ui = await api.setCloseAction(e.target.value); render(); }}>
         {[['ask', 'Ask me'], ['widget', 'Turn into widget'], ['quit', 'Quit Workmate Desk']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-      <label className="toggle"><input type="checkbox" checked={!!S.ui.openAtLogin} onChange={async (e) => { S.ui = await api.openAtLogin(e.target.checked); render(); }} /><span />Open at Windows sign-in</label>
+      <label className="toggle"><input type="checkbox" checked={!!S.ui.openAtLogin} onChange={async (e) => { S.ui = await api.openAtLogin(e.target.checked); render(); }} /><span />Open when I sign in to this computer</label>
       <label className="toggle" style={{ marginTop: 12 }}><input type="checkbox" defaultChecked={store.get('notify') !== false} onChange={(e) => store.set('notify', e.target.checked)} /><span />Notify me about new tasks, Jira issues and urgent email</label>
     </Card></>;
 }
@@ -306,7 +308,7 @@ export default function Setup() {
     <div className="hero">
       <div className="app-icon">{I.spark}</div>
       <h1>Welcome to Workmate Desk</h1>
-      <p>Setup takes about 10 minutes and you only do it once. You need one Gmail or Outlook account; Asana, Jira, Salesforce, Everhour and the AI assistant are optional. Every key stays on this PC, encrypted by Windows.</p>
+      <p>Setup takes about 10 minutes and you only do it once. You need one Gmail or Outlook account; Asana, Jira, Salesforce, Everhour and the AI assistant are optional. Every key stays on this computer, encrypted by your operating system.</p>
     </div>
     <Accounts /><Asana /><Jira /><Salesforce /><Ai /><Mcp /><Everhour />
     <div className="row center"><button className="btn primary big" onClick={leaveSetup} disabled={!S.cfg.accounts.length}>Continue</button></div>
@@ -315,7 +317,7 @@ export default function Setup() {
   const Body = cur[2];
   return <section className="setup" key={cur[0]} ref={box}>
     <MoreBelow box={box} />
-    <div className="hero small"><h1>Settings</h1><p>Keys stay on this PC, encrypted by Windows.</p></div>
+    <div className="hero small"><h1>Settings</h1><p>Keys stay on this computer, encrypted by your operating system.</p></div>
     <nav className="set-nav"><div className="seg small" role="tablist">{SECTIONS.map(([k, l]) =>
       <button key={k} role="tab" aria-selected={cur[0] === k} className={cur[0] === k ? 'on' : ''} onClick={() => { S.setupTab = k; render(); }}>{l}</button>)}</div></nav>
     <Body />

@@ -1064,6 +1064,7 @@ export async function boot() {
   const seen = store.get('seenUrgent'), g = primaryGoogle();
   if (g && seen?.some((k) => !k.includes('|'))) store.set('seenUrgent', seen.map((k) => (k.includes('|') ? k : Sources.mailKey(g.id, k))));
   applyTheme();
+  document.documentElement.dataset.os = typeof api.platform === 'string' ? api.platform : 'win32';
   api.onUi((ui) => { S.ui = ui; render(); });
   api.onLinks((links) => { S.links = links; rescore(); render(); });
   api.onTimerChanged(() => loadTimer().then(render).catch(() => {}));
