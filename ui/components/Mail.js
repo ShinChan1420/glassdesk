@@ -101,7 +101,7 @@ function DetailHead() {
     aiCard = <Fold name="ai" cls="ai" hint={ai.summary} dflt
       head={<>{I.spark}<b>AI context</b><span className={cx('chip', URG_TONE[ai.urgency])}>{cap(ai.urgency)}</span><button className="btn tiny ghost" onClick={inSummary(() => analyze(m, true))} title="Analyse again">{I.refresh}</button></>}>
       <p className="summary">{ai.summary}</p>
-      <p className="muted">{ai.urgency_reason}{ai.action_needed && ai.action_needed !== 'None' && <> · <b>Next:</b> {ai.action_needed}</>}</p>
+      <p className="muted">{ai.urgency_reason}{ai.action_needed && ai.action_needed !== 'None' && <> · <b>Next:</b> {ai.action_needed}</>}{ai.by && <> · Read by {ai.by}</>}</p>
       {sugg.length ? <><div className="sub">Might belong to</div>{sugg.map((s) => { const t = taskById(s.task_gid); return t && <div key={t.gid}>
         <TaskRow t={t}><span className={cx('conf', s.confidence)} title={s.reason}>{s.confidence}</span>{linkBtn(t)}</TaskRow><p className="reason">{s.reason}</p></div>; })}</>
         : <p className="muted">No existing task looks related.</p>}

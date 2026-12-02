@@ -25,7 +25,11 @@ const fit = (b, [w, h]) => ({ ...b, width: Math.max(b.width || w, w), height: Ma
 // ---------- config (secrets encrypted with Windows DPAPI via safeStorage) ----------
 const cfgPath = () => path.join(app.getPath('userData'), 'config.json');
 let cfg = { google: {}, microsoft: {}, jira: {}, salesforce: {}, asana: {}, ai: {}, ui: {}, links: {}, urgency: { threads: {}, senders: {} }, muted: ['asana.com', 'everhour.com'] };
-const loadCfg = () => { try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgPath(), 'utf8')) }; } catch {} };
+const AI_ORDER = ['claude', 'codex', 'copilot']; // auto-route order for email reads
+const loadCfg = () => {
+  try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgPath(), 'utf8')) }; } catch {}
+  if (cfg.ai.mode || cfg.ai.key) cfg.ai = { claude: { mode: cfg.ai.mode || 'key', key: cfg.ai.key, version: cfg.ai.version } }; // before Codex and Copilot, ai was Claude only
+};
 const saveCfg = () => fs.writeFileSync(cfgPath(), JSON.stringify(cfg, null, 2));
 const enc = (s) => safeStorage.encryptString(s).toString('base64');
 const dec = (s) => (s ? safeStorage.decryptString(Buffer.from(s, 'base64')) : '');
@@ -45,7 +49,12 @@ const publicCfg = () => ({
   asana: { connected: !!cfg.asana.pat, user: cfg.asana.user || null, workspaces: cfg.asana.workspaces || [], workspaceGid: cfg.asana.workspaceGid || '' },
   everhour: { connected: !!cfg.everhour?.key, user: cfg.everhour?.user || null },
   mcp: { enabled: !!cfg.mcp?.enabled, running: bridge.running(), port: cfg.mcp?.port || null },
-  ai: { connected: !!cfg.ai.key || ['platform', 'claude-code'].includes(cfg.ai.mode), mode: cfg.ai.mode || (cfg.ai.key ? 'key' : ''), version: cfg.ai.version || '' },
+  ai: {
+    connected: AI_ORDER.some((p) => cfg.ai[p]), order: AI_ORDER.filter((p) => cfg.ai[p]),
+    claude: cfg.ai.claude && { mode: cfg.ai.claude.mode, version: cfg.ai.claude.version || '' },
+    codex: cfg.ai.codex && { version: cfg.ai.codex.version }, copilot: cfg.ai.copilot && { version: cfg.ai.copilot.version },
+    cli: !cfg.ai.claude || cfg.ai.claude.mode === 'claude-code', // the first assistant runs as a local process: read one email at a time
+  },
   ui: { theme: theme(), closeAction: cfg.ui.closeAction || 'ask', pinned: !!cfg.ui.pinned, widget: !!cfg.ui.widget, openAtLogin: !!cfg.ui.openAtLogin },
 });
 
@@ -371,7 +380,7 @@ handle('ai:connect', async (key) => {
   key = (key || '').trim();
   if (!key) throw new Error('Paste an Anthropic API key');
   await ai.testKey(key);
-  cfg.ai = { key: enc(key) };
+  cfg.ai.claude = { mode: 'key', key: enc(key) };
   saveCfg();
   return publicCfg();
 });
@@ -386,18 +395,52 @@ handle('ai:platform', async () => {
     });
     await ai.testKey();
   }
-  cfg.ai = { mode: 'platform' };
+  cfg.ai.claude = { mode: 'platform' };
   saveCfg();
   return publicCfg();
 });
 // Claude Code mode: reuse the Claude Code CLI already signed in on this PC
 handle('ai:claudecode', async () => {
   const version = await ai.claudeCodeVersion();
-  cfg.ai = { mode: 'claude-code', version };
+  cfg.ai.claude = { mode: 'claude-code', version };
   saveCfg();
   return publicCfg();
 });
-handle('ai:disconnect', () => { cfg.ai = {}; saveCfg(); return publicCfg(); });
+// Codex / Copilot: reuse the CLI already signed in on this PC (ChatGPT or GitHub account)
+handle('ai:cli', async (name) => {
+  if (!['codex', 'copilot'].includes(name)) throw new Error('Unknown assistant');
+  cfg.ai[name] = { version: await ai.cliVersion(name) };
+  saveCfg();
+  return publicCfg();
+});
+handle('ai:disconnect', (name) => { if (AI_ORDER.includes(name)) delete cfg.ai[name]; saveCfg(); return publicCfg(); });
+
+// Auto route: the first assistant that's set up answers (Claude, then Codex, then Copilot). One that fails
+// (signed out, out of quota, too slow) is rested for 10 minutes and the next one answers instead.
+const AI_LABEL = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot' };
+const resting = {};
+const AI_RUN = {
+  claude: (input) => (cfg.ai.claude.mode === 'claude-code' ? ai.analyzeWithClaudeCode(input) : ai.analyzeEmail(cfg.ai.claude.key ? dec(cfg.ai.claude.key) : undefined, input)),
+  codex: ai.analyzeWithCodex,
+  copilot: ai.analyzeWithCopilot,
+};
+const MISSING_HINT = { CLAUDE_MISSING: 'Claude Code is not installed', CODEX_MISSING: 'Codex is not installed', COPILOT_MISSING: 'Copilot CLI is not installed' };
+async function routeAnalysis(input) {
+  const ready = AI_ORDER.filter((p) => cfg.ai[p]);
+  const awake = ready.filter((p) => !(resting[p] > Date.now()));
+  const errors = [];
+  for (const p of awake.length ? awake : ready) {
+    try {
+      const result = await AI_RUN[p](input);
+      delete resting[p];
+      return { ...result, by: AI_LABEL[p] };
+    } catch (e) {
+      resting[p] = Date.now() + 10 * 60 * 1000;
+      errors.push(`${AI_LABEL[p]}: ${MISSING_HINT[e.message] || e.message}`);
+    }
+  }
+  throw new Error(errors.join(' · '));
+}
 
 // Saved AI reads, keyed by thread + newest message: an email is only read again when a new message
 // arrives in its thread, or when you ask ("Analyse again"). Entries older than 90 days are dropped.
@@ -418,7 +461,7 @@ handle('ai:analyze', async (input) => {
   const key = input.cacheKey, c = aiStore();
   if (key && !input.force && c[key]) return c[key].result; // already read: no Claude call
   if (!publicCfg().ai.connected) throw new Error('AI is not connected');
-  const result = cfg.ai.mode === 'claude-code' ? await ai.analyzeWithClaudeCode(input) : await ai.analyzeEmail(cfg.ai.key ? dec(cfg.ai.key) : undefined, input);
+  const result = await routeAnalysis(input);
   if (key) { c[key] = { at: Date.now(), result }; saveAiStore(); }
   return result;
 });

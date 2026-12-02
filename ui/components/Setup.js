@@ -151,13 +151,18 @@ function Ai() {
       if (clean(e) === code) { S[flag] = true; render(); } else throw e;
     }
   };
-  return <Card badge={I.spark} badgeCls="ai" title="AI assistant" sub="Reads each email and advises which task or issue it belongs to and how urgent it is" status={<Status on={ai.connected} />}>
-    {ai.connected ? <>
-      <div className="row"><span>{{ 'claude-code': `Using your Claude Code on this PC${ai.version ? ' (' + ai.version + ')' : ''}`, platform: 'Signed in with your Claude Platform account' }[ai.mode] || 'Claude API key saved'}</span>
-        <button className="btn ghost" onClick={connect(api.aiDisconnect)}>{ai.mode === 'key' ? 'Remove' : 'Stop using'}</button></div>
-      {ai.mode === 'claude-code' && <p className="hint">Uses the account Claude Code is signed in with, and counts toward its usage. Tools are switched off and your Claude Code settings, hooks and plugins are skipped, so an email can only be read, never acted on.</p>}
+  const c = ai.claude;
+  const names = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot' };
+  return <Card badge={I.spark} badgeCls="ai" title="AI assistants" sub="Read each email and advise which task or issue it belongs to, how urgent it is and what to do next"
+    status={<Status on={ai.connected} />}>
+    <p className="hint">Email text goes to the assistant only for emails you open, plus up to 8 new unread ones per refresh. Every assistant gets the same instructions and the same structured context.
+      {ai.order.length > 1 && <> <b>Auto route:</b> {ai.order.map((p) => names[p]).join(', then ')}. If one fails (signed out, out of quota, too slow), the next one answers and the failed one rests for 10 minutes.</>}</p>
+    <div className="sub">Claude</div>
+    {c ? <>
+      <div className="row"><span>{{ 'claude-code': `Using your Claude Code on this PC${c.version ? ' (' + c.version + ')' : ''}`, platform: 'Signed in with your Claude Platform account' }[c.mode] || 'Claude API key saved'}</span>
+        <button className="btn ghost" onClick={connect(() => api.aiDisconnect('claude'))}>{c.mode === 'key' ? 'Remove' : 'Stop using'}</button></div>
+      {c.mode === 'claude-code' && <p className="hint">Uses the account Claude Code is signed in with, and counts toward its usage. Tools are switched off and your Claude Code settings, hooks and plugins are skipped, so an email can only be read, never acted on.</p>}
     </> : <>
-      <p className="hint">Email text goes to Claude only for emails you open, plus up to 8 new unread ones per refresh.</p>
       <details className="help" open={!S.fromSettings}><summary>Step by step: use Claude Code (2 minutes)</summary><ol className="steps">
         <li>Already use Claude Code in a terminal? Click <b>Use Claude Code</b> below. That's all.</li>
         <li>If not, open <b>PowerShell</b> and run <code>irm https://claude.ai/install.ps1 | iex</code> (the official installer from the <A url="https://code.claude.com/docs">Claude Code docs</A>). Then open a new PowerShell window, type <code>claude</code> and sign in once. The Claude desktop app alone isn't enough: Workmate Desk needs this command-line version.</li>
@@ -175,7 +180,30 @@ function Ai() {
         <label className="lbl">Or an API key from the <A url="https://console.anthropic.com/settings/keys">Claude Console</A><input className="field" id="ai-key" type="password" placeholder="sk-ant-…" spellCheck="false" /></label>
         <div className="row end"><Btn className="btn ghost" busy="Checking…" onClick={connect(() => api.aiConnect(val('ai-key')))}>Save key</Btn></div></details>
     </>}
+    <CliAssistant id="codex" name="Codex" account="ChatGPT" flag="codexMissing"
+      note="Runs in a read-only sandbox with no network, without your Codex settings or rules, and saves nothing."
+      steps={<><li>Install Codex from the <A url="https://developers.openai.com/codex">Codex page</A> (or run <code>npm install -g @openai/codex</code>).</li>
+        <li>Open a new PowerShell window, type <code>codex</code> and sign in with your ChatGPT account once.</li></>}
+      tryConnect={tryConnect} />
+    <CliAssistant id="copilot" name="Copilot" account="GitHub Copilot" flag="copilotMissing"
+      note="Gets no tool permissions, so it can only answer in text, never run commands, read files or browse."
+      steps={<><li>Open PowerShell and run <code>npm install -g @github/copilot</code> (needs <A url="https://nodejs.org">Node.js</A>).</li>
+        <li>Run <code>copilot login</code> and sign in with the GitHub account that has Copilot.</li></>}
+      tryConnect={tryConnect} />
   </Card>;
+}
+
+// Codex and Copilot: both reuse a CLI already signed in on this PC
+function CliAssistant({ id, name, account, flag, note, steps, tryConnect }) {
+  const on = S.cfg.ai[id];
+  return <><div className="sub">{name}</div>
+    {on ? <><div className="row"><span>Using your {name} on this PC ({on.version})</span>
+      <button className="btn ghost" onClick={connect(() => api.aiDisconnect(id))}>Stop using</button></div>
+      <p className="hint">Uses the {account} account {name} is signed in with, and counts toward its usage. {note}</p></>
+      : <><div className="row"><span><b>Use {name} on this PC</b><br /><span className="muted">Reuses your {account} sign-in. No key needed.</span></span>
+        <Btn className="btn primary" busy="Checking…" onClick={tryConnect(() => api.aiCli(id), flag, `${id.toUpperCase()}_MISSING`)}>Use {name}</Btn></div>
+        {S[flag] && <div className="ctx glass-inner"><b>{name} not found</b><ol className="steps">{steps}<li>Click <i>Use {name}</i> again.</li></ol></div>}</>}
+  </>;
 }
 
 function Mcp() {

@@ -844,7 +844,7 @@ function backgroundAnalyze() {
   if (!S.cfg.ai.connected) return;
   const todo = heads(S.emails).filter((m) => m.labelIds.includes('UNREAD') && !S.ai[aiKey(m)] && !isNoise(m)
     && !m.labelIds.some((l) => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS)/.test(l))).slice(0, 8);
-  pool(todo, S.cfg.ai.mode === 'claude-code' ? 1 : 2, (m) => analyze(m)); // one Claude Code process at a time keeps the PC light
+  pool(todo, S.cfg.ai.cli ? 1 : 2, (m) => analyze(m)); // one local AI process at a time keeps the PC light
 }
 
 // leave Settings for the tab you opened it from (first-run setup lands on Mail)

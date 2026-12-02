@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('api', {
   aiConnect: call('ai:connect'),
   aiPlatform: call('ai:platform'),
   aiClaudeCode: call('ai:claudecode'),
+  aiCli: call('ai:cli'),
   aiDisconnect: call('ai:disconnect'),
   analyze: call('ai:analyze'),
   aiCached: call('ai:cached'),

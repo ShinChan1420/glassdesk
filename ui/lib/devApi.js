@@ -8,7 +8,7 @@ const cfg = {
   jira: { connected: false, site: '', email: '', user: null },
   salesforce: { connected: false, clientId: '', loginUrl: '', instanceUrl: '', user: null, port: 47890 },
   asana: { connected: true, user: me, workspaces: [{ gid: 'w1', name: 'Example Co' }], workspaceGid: 'w1' },
-  everhour: { connected: false, user: null }, mcp: { enabled: false }, ai: { connected: false, mode: '' },
+  everhour: { connected: false, user: null }, mcp: { enabled: false }, ai: { connected: false, order: [] },
   ui: { theme: { bg: 'aurora', mode: 'system', dim: 35 }, closeAction: 'ask', pinned: false, widget: false, openAtLogin: false },
 };
 const proj = { gid: 'p1', name: 'Website relaunch' };
@@ -69,6 +69,8 @@ const known = {
   setLinks: (k, gids) => ok({ [k]: gids }), setFilters: (l) => ok(l), setUrgency: (kind, k, level) => ok({ threads: {}, senders: {}, [kind]: { [k]: level } }),
   pin: (on) => ok({ ...cfg.ui, pinned: on }), widget: (on) => ok({ ...(cfg.ui = { ...cfg.ui, widget: on }) }), setTheme: (p) => ok({ ...(cfg.ui = { ...cfg.ui, theme: { ...cfg.ui.theme, ...p } }) }),
   open: (u) => { window.open(u, '_blank', 'noopener'); return ok(); },
+  aiCli: (id) => { const order = [...new Set([...cfg.ai.order, id])]; cfg.ai = { ...cfg.ai, connected: true, order, [id]: { version: 'v1.0.0' } }; return ok({ ...cfg }); },
+  aiDisconnect: (id) => { const order = cfg.ai.order.filter((p) => p !== id); cfg.ai = { ...cfg.ai, connected: !!order.length, order, [id]: undefined }; return ok({ ...cfg }); },
   onUi: noop, onLinks: noop, onTimerChanged: noop, onOpenTask: noop, onCloseRequest: noop,
 };
 export default new Proxy(known, { get: (o, k) => o[k] || (() => ok({})) });
