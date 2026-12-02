@@ -1,7 +1,7 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { S, api, render, useRender, cx, fmtTime, fmtShort, sameDay, DAY, I, Avatar, tasksOn, openLink } from '../lib/core';
 import {
-  boot, loadAll, leaveSetup, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, aiKey, groupUnread, visibleEmails, openMail,
+  boot, loadAll, leaveSetup, closeTask, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, aiKey, groupUnread, visibleEmails, openMail,
   timerGid, stopTimer, evStart, evEnd, declined, isHiddenEv,
 } from '../lib/data';
 import Mail from './Mail';
@@ -28,7 +28,10 @@ export default function App() {
     const onKey = (e) => {
       if (e.key === 'Escape' && S.lightbox) { S.lightbox = null; render(); return; }
       if (e.key === 'Escape' && S.closeAsk) { S.closeAsk = false; render(); return; }
-      if (e.key === 'Escape' && S.view === 'setup' && S.fromSettings && S.cfg.accounts.length && !e.target.matches('input,select,textarea')) { leaveSetup(); return; }
+      if (e.key === 'Escape' && !e.target.matches('input,select,textarea')) {
+        if (S.view === 'setup' && S.fromSettings && S.cfg.accounts.length) { leaveSetup(); return; }
+        if (S.view === 'tasks' && S.taskDetail) { closeTask(); return; }
+      }
       if (S.view !== 'mail' || S.ui.widget || e.target.matches('input,select,textarea')) return;
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       const { list } = visibleEmails();

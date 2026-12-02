@@ -411,6 +411,9 @@ export async function gotoTask(gid) {
   openTask(gid);
 }
 
+// close the detail panel: the board gets the full width again
+export function closeTask() { S.taskSel = null; S.taskDetail = null; S.files = []; render(); }
+
 export async function openTask(gid) {
   if (isJira(gid)) return openJira(gid);
   S.taskSel = gid; S.files = []; S.taskDetail = { gid, loading: true };

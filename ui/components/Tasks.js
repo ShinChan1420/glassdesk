@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import Urgency from '../lib/urgency';
 import { S, api, render, store, toast, Btn, cx, I, Avatar, fmtShort, isJira, tasksOn, allTasks, dueLabel, dueTone, kb, openLink } from '../lib/core';
 import {
-  loadBoard, myColumns, jiraColumns, homeBoard, allBoards, boardName, openTask, moveTask, threadsForTask, openDeps, taskUrl, timerGid, fmtDur, matchesQuery,
+  loadBoard, myColumns, jiraColumns, homeBoard, allBoards, boardName, openTask, closeTask, moveTask, threadsForTask, openDeps, taskUrl, timerGid, fmtDur, matchesQuery,
   startTimer, stopTimer, toggleComplete, loadSections, setSection, setCustomField, postComment, saveCommentEdit, htmlLines, pickJiraTransition,
 } from '../lib/data';
 import { Check, Clock, Resizer, RelatedMail, CommentRow, Composer, UrgencyPicker } from './shared';
@@ -21,9 +21,10 @@ function shownColumns() {
 export default function Tasks() {
   const loading = isProject(S.boardSrc) && (!S.board || S.board.src !== S.boardSrc || S.board.loading);
   const cols = loading ? [] : shownColumns();
-  return <section className="tasks">
+  return <section className={cx('tasks', !S.taskDetail && 'wide')}>
     <div className="pane glass board-pane"><BoardHead count={loading ? '' : `${cols.reduce((n, c) => n + c.tasks.length, 0)} ${S.taskQ.trim() ? 'found' : 'open'}`} /><Board cols={cols} loading={loading} /></div>
-    <aside className="pane glass task-pane"><div className="scroll" key={S.taskDetail?.gid || ''}><TaskDetail /></div><Resizer name="w-task" dir="left" /></aside>
+    {S.taskDetail && <aside className="pane glass task-pane"><button className="icon pane-close" onClick={closeTask} title="Close (Esc)" aria-label="Close task">×</button>
+      <div className="scroll" key={S.taskDetail.gid}><TaskDetail /></div><Resizer name="w-task" dir="left" /></aside>}
   </section>;
 }
 
@@ -107,7 +108,6 @@ function TaskCard({ t }) {
 // ---------- task detail ----------
 function TaskDetail() {
   const d = S.taskDetail;
-  if (!d) return <div className="empty big">Select a task<br /><span className="muted">Read the thread, see related mail and comment as yourself.</span></div>;
   if (d.loading) return <div className="shimmer-lines"><i /><i /><i /></div>;
   if (d.error) return <div className="empty">{d.error}</div>;
   if (d.jira) return <JiraDetail d={d} />;

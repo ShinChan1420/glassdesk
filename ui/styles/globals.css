@@ -321,6 +321,9 @@ code { font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; background
 
 /* tasks: Asana boards */
 .tasks { display: grid; grid-template-columns: minmax(0, 1fr) var(--w-task, 380px); gap: 12px; height: 100%; }
+.tasks.wide { grid-template-columns: minmax(0, 1fr); }
+.pane-close { position: absolute; top: 12px; right: 12px; z-index: 4; font-size: 20px; line-height: 1; }
+.task-pane .t-title { padding-right: 24px; }
 .board-head { display: flex; align-items: center; gap: 12px; padding: 16px 16px 12px; }
 .board-head h2 { font-size: 22px; font-weight: 700; }
 .board { flex: 1; min-height: 0; display: flex; gap: 10px; overflow-x: auto; padding: 0 14px 14px; }
