@@ -635,7 +635,7 @@ body.still .w-more svg { animation: none; }
 .tc-check { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: transparent; display: grid; place-items: center; flex: none; cursor: pointer; box-shadow: inset 0 0 0 1.5px var(--text3); transition: background .15s, color .15s, box-shadow .15s; }
 .tc-check svg { width: 12px; height: 12px; stroke-width: 2.6; }
 .tc-check:hover, .tc-check:focus-visible { color: var(--green); box-shadow: inset 0 0 0 1.5px var(--green); }
-.tc.done .tc-check, .pri-row.done .tc-check { background: var(--green); color: #fff; box-shadow: none; }
+.tc-check.on, .tc.done .tc-check, .pri-row.done .tc-check { background: var(--green); color: #fff; box-shadow: none; }
 .tc.done .tcard, .pri-row.done .focus-item { opacity: .4; transition: opacity .3s; }
 .tc.done .tc-name, .pri-row.done .fi-name { text-decoration: line-through; }
 

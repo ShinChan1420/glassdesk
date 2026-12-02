@@ -340,6 +340,7 @@ async function loadTasks() {
 const boardsOf = (t) => (t.projects?.length ? t.projects : t.parent?.projects || []);
 
 export async function loadBoard(src) {
+  if (S.doneView && S.boardSrc !== src) { S.boardSrc = src; loadDone(); }
   S.boardSrc = src;
   if (src === 'my' || src === 'jira') { render(); return; }
   S.board = { src, loading: true, columns: [] };
@@ -501,14 +502,50 @@ export async function completeTask(gid) {
 }
 
 // the Completed / Mark complete button in the task panel (also reopens)
-export async function toggleComplete() {
+export function toggleComplete() {
   const t = S.taskDetail.task;
-  if (!t.completed) return completeTask(t.gid);
-  await api.asana(`/tasks/${t.gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: false } }) });
-  t.completed = false;
-  if (t.assignee?.gid === S.cfg.asana.user?.gid && !S.tasks.some((x) => x.gid === t.gid)) S.tasks = [...S.tasks, t];
+  return t.completed ? reopenTask(t.gid) : completeTask(t.gid);
+}
+
+// ---------- completed tasks: the board's Completed view, to look back and reopen ----------
+const DONE_DAYS = 30;
+export async function loadDone() {
+  const src = S.boardSrc;
+  S.done = { src, loading: true, tasks: [] }; render();
+  try {
+    let tasks;
+    if (src === 'jira') {
+      const r = await api.jira('/search/jql', { method: 'POST', body: JSON.stringify({ jql: `assignee = currentUser() AND statusCategory = Done AND updated >= -${DONE_DAYS}d ORDER BY updated DESC`, fields: JIRA_FIELDS, maxResults: 100 }) });
+      tasks = (r.issues || []).map((i) => ({ ...Sources.jiraTask(S.cfg.jira.site, i), completed: true }));
+    } else {
+      // completed_since returns open tasks plus those completed since then; keep the completed ones, newest first
+      const since = new Date(Date.now() - DONE_DAYS * DAY).toISOString(), me = S.cfg.asana.user?.gid;
+      const list = await asanaAll(`${src === 'my' ? `/user_task_lists/${S.utl}` : `/projects/${src}`}/tasks?completed_since=${since}&opt_fields=${TASK_FIELDS},completed,completed_at`, 5);
+      tasks = list.filter((t) => t.completed).map((t) => ({ ...t, mine: src === 'my' || t.assignee?.gid === me }))
+        .sort((a, b) => (b.completed_at || '').localeCompare(a.completed_at || ''));
+    }
+    if (S.done.src === src) S.done = { src, loading: false, tasks };
+  } catch (e) { toast(clean(e)); if (S.done.src === src) S.done = { src, loading: false, tasks: [] }; }
   render();
-  toast('Task reopened');
+}
+export function setDoneView(on) {
+  S.doneView = on;
+  if (on) loadDone(); else render();
+}
+
+export async function reopenTask(gid) {
+  const name = (S.done?.tasks.find((x) => x.gid === gid) || S.taskDetail?.task)?.name || 'task';
+  S.completing.add(gid); render();
+  try {
+    if (isJira(gid)) await transitionJira(gid, (x) => x.to?.statusCategory?.key !== 'done');
+    else await api.asana(`/tasks/${gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: false } }) });
+    if (S.done) S.done.tasks = S.done.tasks.filter((x) => x.gid !== gid);
+    if (S.taskDetail?.task?.gid === gid) S.taskDetail.task.completed = false;
+    toast(`Reopened "${name}"`);
+    if (S.boardSrc !== 'my' && S.boardSrc !== 'jira') loadBoard(S.boardSrc); // back on the open board, in its section
+    loadAll(); // and back in My Tasks, Jira, Focus and Priority
+  } catch (e) { toast(`Couldn't reopen it: ${clean(e)}`); }
+  S.completing.delete(gid); render();
 }
 
 export function setSection(pg, sec) {

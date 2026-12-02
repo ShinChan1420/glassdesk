@@ -55,7 +55,8 @@ function asana(path, init) {
   if (path.startsWith('/users/me/user_task_list')) return ok({ data: { gid: 'utl' } });
   if (path.startsWith('/user_task_lists/')) return ok({ data: tasks });
   if (path.startsWith('/projects/utl/sections') || path.startsWith('/projects/p1/sections')) return ok({ data: [sec('s1', 'Doing'), sec('s2', 'To do')] });
-  if (path.startsWith('/projects/p1/tasks')) return ok({ data: [...tasks, ...teamTasks] });
+  if (path.startsWith('/projects/p1/tasks')) return ok({ data: [...tasks, ...teamTasks,
+    ...(path.includes('completed_since=20') ? [{ gid: 'd1', name: 'Draft launch announcement', completed: true, completed_at: day(-2), assignee: me, projects: [{ gid: 'p1', name: 'Website relaunch' }] }] : [])] });
   if (/^\/tasks\/\w+\/stories/.test(path)) return ok({ data: [{ gid: 'c1', type: 'comment', text: 'Looks good so far.', created_at: day(-1), created_by: { gid: 'u2', name: 'Priya Shah' } }] });
   const t = [...tasks, ...teamTasks].find((x) => path.startsWith(`/tasks/${x.gid}`));
   if (t) return ok({ data: t });

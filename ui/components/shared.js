@@ -1,7 +1,7 @@
 // Pieces several screens use. Kept apart from App.js so screens don't import each other.
 import { useEffect, useRef, useState } from 'react';
 import { S, render, store, Btn, cx, I, Avatar, URG_TONE, cap, kb, dueLabel, dueClass } from '../lib/core';
-import { completeTask, gotoMail, gotoTask, threadsForTask, elapsed, fmtClock, addFiles, setUrgency } from '../lib/data';
+import { completeTask, reopenTask, gotoMail, gotoTask, threadsForTask, elapsed, fmtClock, addFiles, setUrgency } from '../lib/data';
 
 // ticks every second, like Everhour, without redrawing the rest of the app
 export function Clock() {
@@ -10,8 +10,9 @@ export function Clock() {
   return <span className="timer-txt">{fmtClock(elapsed())}</span>;
 }
 
-export const Check = ({ t }) => <button className="tc-check" title="Mark complete" aria-label={`Mark ${t.name} complete`} disabled={S.completing.has(t.gid)}
-  onClick={(e) => { e.stopPropagation(); completeTask(t.gid); }}>{I.check}</button>;
+// ticked = completed; clicking it again reopens the task
+export const Check = ({ t }) => <button className={cx('tc-check', t.completed && 'on')} title={t.completed ? 'Reopen' : 'Mark complete'} aria-label={`${t.completed ? 'Reopen' : 'Mark complete'} ${t.name}`}
+  disabled={S.completing.has(t.gid)} onClick={(e) => { e.stopPropagation(); (t.completed ? reopenTask : completeTask)(t.gid); }}>{I.check}</button>;
 
 const LEVELS = [['', 'Auto'], ['urgent', 'Urgent'], ['high', 'High'], ['normal', 'Normal']];
 

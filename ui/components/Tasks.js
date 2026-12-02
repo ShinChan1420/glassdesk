@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import Urgency from '../lib/urgency';
 import { S, api, render, store, toast, Btn, cx, I, Avatar, fmtShort, isJira, tasksOn, allTasks, dueLabel, dueTone, kb, openLink } from '../lib/core';
 import {
-  loadBoard, myColumns, jiraColumns, homeBoard, allBoards, boardName, openTask, closeTask, moveTask, threadsForTask, openDeps, taskUrl, timerGid, fmtDur, matchesQuery,
+  loadBoard, myColumns, jiraColumns, homeBoard, allBoards, boardName, openTask, closeTask, moveTask, setDoneView, threadsForTask, openDeps, taskUrl, timerGid, fmtDur, matchesQuery,
   startTimer, stopTimer, toggleComplete, loadSections, setSection, setCustomField, postComment, saveCommentEdit, htmlLines, pickJiraTransition,
 } from '../lib/data';
 import { Check, Clock, Resizer, RelatedMail, CommentRow, Composer, UrgencyPicker } from './shared';
@@ -13,16 +13,19 @@ const isProject = (src) => src !== 'my' && src !== 'jira';
 function shownColumns() {
   const q = S.taskQ.trim();
   const all = S.teamView || !isProject(S.boardSrc);
-  return (S.boardSrc === 'my' ? myColumns() : S.boardSrc === 'jira' ? jiraColumns() : S.board?.columns || [])
+  const base = S.doneView ? [{ gid: 'done', name: 'Completed in the last 30 days', tasks: S.done?.tasks || [] }]
+    : S.boardSrc === 'my' ? myColumns() : S.boardSrc === 'jira' ? jiraColumns() : S.board?.columns || [];
+  return base
     .map((c) => ({ ...c, tasks: c.tasks.filter((t) => (all || t.mine || t.blocksMe || t.waitsOnMe) && (!q || matchesQuery(t, q))) }))
     .filter((c) => !q || c.tasks.length); // while searching, hide columns with no hits
 }
 
 export default function Tasks() {
-  const loading = isProject(S.boardSrc) && (!S.board || S.board.src !== S.boardSrc || S.board.loading);
+  const loading = S.doneView ? !S.done || S.done.src !== S.boardSrc || S.done.loading
+    : isProject(S.boardSrc) && (!S.board || S.board.src !== S.boardSrc || S.board.loading);
   const cols = loading ? [] : shownColumns();
   return <section className={cx('tasks', !S.taskDetail && 'wide')}>
-    <div className="pane glass board-pane"><BoardHead count={loading ? '' : `${cols.reduce((n, c) => n + c.tasks.length, 0)} ${S.taskQ.trim() ? 'found' : 'open'}`} /><Board cols={cols} loading={loading} /></div>
+    <div className="pane glass board-pane"><BoardHead count={loading ? '' : `${cols.reduce((n, c) => n + c.tasks.length, 0)} ${S.taskQ.trim() ? 'found' : S.doneView ? 'completed' : 'open'}`} /><Board cols={cols} loading={loading} /></div>
     {S.taskDetail && <aside className="pane glass task-pane"><button className="icon pane-close" onClick={closeTask} title="Close (Esc)" aria-label="Close task">×</button>
       <div className="scroll" key={S.taskDetail.gid}><TaskDetail /></div><Resizer name="w-task" dir="left" /></aside>}
   </section>;
@@ -50,6 +53,9 @@ function BoardHead({ count }) {
     {isProject(S.boardSrc) && <div className="seg mini" role="group" aria-label="Whose tasks">
       <button className={S.teamView ? '' : 'on'} onClick={() => setTeam(false)} title="Only tasks assigned to you">Me</button>
       <button className={S.teamView ? 'on' : ''} onClick={() => setTeam(true)} title="Everyone's tasks on this board">Team</button></div>}
+    <div className="seg mini" role="group" aria-label="Open or completed">
+      <button className={S.doneView ? '' : 'on'} onClick={() => setDoneView(false)} title="Tasks still to do">Open</button>
+      <button className={S.doneView ? 'on' : ''} onClick={() => setDoneView(true)} title="Completed in the last 30 days: tick one to reopen it">Completed</button></div>
     <span className="muted">{count}</span>
     <input className="field search" type="search" placeholder="Search tasks" value={S.taskQ} onChange={(e) => { S.taskQ = e.target.value; render(); }} />
   </div>;
@@ -61,12 +67,13 @@ function Board({ cols, loading }) {
   const [dropCol, setDropCol] = useState(null);
   if (!tasksOn()) return <div className="board"><div className="empty big">Connect Asana or Jira in Settings to see your boards.</div></div>;
   if (loading || (S.loading && !allTasks().length)) return <div className="board"><div className="empty">Loading board…</div></div>;
-  const over = (c) => (e) => { if (!dragGid || c.gid === 'none') return; e.preventDefault(); setDropCol(c.gid); };
-  const drop = (c) => (e) => { if (!dragGid || c.gid === 'none') return; e.preventDefault(); setDropCol(null); moveTask(dragGid, c.gid); };
+  const fixed = (c) => !dragGid || c.gid === 'none' || S.doneView;
+  const over = (c) => (e) => { if (fixed(c)) return; e.preventDefault(); setDropCol(c.gid); };
+  const drop = (c) => (e) => { if (fixed(c)) return; e.preventDefault(); setDropCol(null); moveTask(dragGid, c.gid); };
   return <div className="board" onDragEnd={() => { dragGid = null; S.dragging = null; setDropCol(null); render(); }}>
     {cols.length ? cols.map((c) => <div key={c.gid} className={cx('col', dropCol === c.gid && 'drop')} onDragOver={over(c)} onDrop={drop(c)}>
       <div className="col-head"><b>{c.name}</b><span className="muted">{c.tasks.length}</span></div>
-      <div className="col-body">{c.tasks.length ? c.tasks.map((t) => <TaskCard key={t.gid} t={t} />) : <div className="col-empty">No open tasks</div>}</div>
+      <div className="col-body">{c.tasks.length ? c.tasks.map((t) => <TaskCard key={t.gid} t={t} />) : <div className="col-empty">{S.doneView ? 'Nothing completed in the last 30 days' : 'No open tasks'}</div>}</div>
     </div>) : <div className="empty">{S.taskQ.trim() ? 'No matching tasks' : 'This board has no sections.'}</div>}
   </div>;
 }
@@ -86,7 +93,7 @@ function TaskCard({ t }) {
   const someoneElse = !isJira(t.gid) && t.assignee && t.assignee.gid !== S.cfg.asana.user?.gid;
   return <div className={cx('tc', S.completing.has(t.gid) && 'done')}>{!other && <Check t={t} />}
     <button className={cx('tcard', other && 'other', S.taskSel === t.gid && 'sel', !other && S.dragging === t.gid && 'dragging')} onClick={other ? openLink(taskUrl(t)) : () => openTask(t.gid)}
-      draggable={!other} onDragStart={other ? undefined : (e) => {
+      draggable={!other && !t.completed} onDragStart={other || t.completed ? undefined : (e) => {
         dragGid = t.gid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.gid);
         requestAnimationFrame(() => { S.dragging = t.gid; render(); }); // after the browser grabs the drag image
       }}
@@ -99,7 +106,8 @@ function TaskCard({ t }) {
         {t.blocksMe ? <span className="chip red">Blocks you</span> : t.waitsOnMe ? <span className="chip orange">Waiting on you</span> : null}
         {!other && !!blockedBy && <span className="chip red">Blocked by {blockedBy}</span>}
         {!other && !!blocking && <span className="chip purple">Blocking {blocking}</span>}
-        {due && <span className={cx('chip', dueTone(t))}>{dueLabel(t)}</span>}
+        {t.completed ? <span className="chip green">Done{t.completed_at ? ' ' + fmtShort(new Date(t.completed_at)) : ''}</span>
+          : due && <span className={cx('chip', dueTone(t))}>{dueLabel(t)}</span>}
         {!!mails && <span className="chip blue">{I.link}{mails}</span>}
         {someoneElse && <span title={t.assignee.name}><Avatar name={t.assignee.name} cls="xs" /></span>}
       </span></button></div>;

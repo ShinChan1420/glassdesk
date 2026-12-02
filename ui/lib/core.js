@@ -9,7 +9,7 @@ export const S = {
   cfg: null, ui: {}, view: 'mail', fromSettings: false,
   emails: [], tasks: [], events: [], links: {}, urg: { threads: {}, senders: {} }, muted: [], mailNext: {}, acctFilter: '', mailDays: 14, mailMax: 100,
   jira: [], cases: { list: [], q: '', scope: 'mine', sel: null, detail: null, form: null, meta: null, ownerQ: '', owners: [] },
-  timer: null, ehTime: {}, sections: {}, att: {}, files: [], drafts: {}, completing: new Set(), taskQ: '', boardOpened: false, defaultBoard: null, utl: null, mySections: [], boards: [], boardSrc: 'my', board: null, taskSel: null, taskDetail: null, lastLoad: 0, teamView: false,
+  timer: null, ehTime: {}, sections: {}, att: {}, files: [], drafts: {}, completing: new Set(), taskQ: '', boardOpened: false, defaultBoard: null, utl: null, mySections: [], boards: [], boardSrc: 'my', board: null, taskSel: null, taskDetail: null, lastLoad: 0, teamView: false, doneView: false, done: null,
   sel: null, bodies: {}, ai: {}, aiPending: new Set(), aiErr: {},
   filter: 'all', q: '', showNoise: false, loading: false,
   calMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
