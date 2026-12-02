@@ -5,7 +5,7 @@ import {
   visibleEmails, heads, inScope, isNoise, mutes, groupOf, groupUnread, mutedSources, selectedEmail, openMail, loadMore, loadBody, threadDoc,
   aiKey, linkedTasks, analyze, setLinks, setUrgency, createTaskFromMail, caseFromMail, rankedTasks, setMuted, markSelectedRead, matchesQuery,
 } from '../lib/data';
-import { FocusItem, Resizer, TaskRow, LevelChip } from './shared';
+import { FocusItem, Resizer, TaskRow, LevelChip, UrgencyPicker } from './shared';
 
 export default function Mail() {
   return <section className="mail">
@@ -66,14 +66,6 @@ function MailItem({ m }) {
       </span>
     </span>
   </button>;
-}
-
-// Auto | Urgent | High | Normal; autoLevel shows what Auto would pick when a manual choice hides it
-function UrgencyPicker({ kind, k, label, autoLevel }) {
-  const cur = S.urg[kind][k] || '';
-  const opts = [['', autoLevel ? `Auto (${autoLevel})` : 'Auto'], ['urgent', 'Urgent'], ['high', 'High'], ['normal', 'Normal']];
-  return <div className="urg"><span className="muted">{label}</span><div className="seg mini">{opts.map(([v, l]) =>
-    <button key={v} className={cx(cur === v && 'on', v && 'lv-' + v)} onClick={() => setUrgency(kind, k, v)}>{l}</button>)}</div></div>;
 }
 
 // Foldable section; folded, it keeps a one-line summary. What you fold is remembered.

@@ -1,5 +1,5 @@
 import { S, api, render, store, toast, clean, Btn, cx, I, providerName, openLink } from '../lib/core';
-import { loadAll, setTheme, applyTheme, setMuted, rescore } from '../lib/data';
+import { leaveSetup, setTheme, applyTheme, setMuted, rescore } from '../lib/data';
 
 const val = (id) => document.getElementById(id).value; // setup fields are uncontrolled: read when you click
 const A = ({ url, children }) => <a href="#" onClick={openLink(url)}>{children}</a>;
@@ -233,7 +233,6 @@ function MailSettings() {
 }
 
 export default function Setup() {
-  const done = () => { S.view = 'mail'; S.fromSettings = false; render(); loadAll(); };
   return <section className="setup">
     <div className="hero">
       <div className="app-icon">{I.spark}</div>
@@ -251,6 +250,6 @@ export default function Setup() {
         <label className="toggle" style={{ marginTop: 12 }}><input type="checkbox" defaultChecked={store.get('notify') !== false} onChange={(e) => store.set('notify', e.target.checked)} /><span />Notify me about new tasks, Jira issues and urgent email</label>
       </div>
     </>}
-    <div className="row center"><button className="btn primary big" onClick={done} disabled={!S.cfg.accounts.length}>{S.fromSettings ? 'Done' : 'Continue'}</button></div>
+    <div className="row center"><button className="btn primary big" onClick={leaveSetup} disabled={!S.cfg.accounts.length}>{S.fromSettings ? 'Done' : 'Continue'}</button></div>
   </section>;
 }

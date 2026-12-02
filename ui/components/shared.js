@@ -1,7 +1,7 @@
 // Pieces several screens use. Kept apart from App.js so screens don't import each other.
 import { useEffect, useRef, useState } from 'react';
 import { S, render, store, Btn, cx, I, Avatar, URG_TONE, cap, kb, dueLabel, dueClass } from '../lib/core';
-import { completeTask, gotoMail, gotoTask, threadsForTask, elapsed, fmtClock, addFiles } from '../lib/data';
+import { completeTask, gotoMail, gotoTask, threadsForTask, elapsed, fmtClock, addFiles, setUrgency } from '../lib/data';
 
 // ticks every second, like Everhour, without redrawing the rest of the app
 export function Clock() {
@@ -13,7 +13,20 @@ export function Clock() {
 export const Check = ({ t }) => <button className="tc-check" title="Mark complete" aria-label={`Mark ${t.name} complete`} disabled={S.completing.has(t.gid)}
   onClick={(e) => { e.stopPropagation(); completeTask(t.gid); }}>{I.check}</button>;
 
-export const LevelChip = ({ level }) => (level === 'urgent' || level === 'high' ? <span className={cx('chip', URG_TONE[level])}>{cap(level)}</span> : null);
+const LEVELS = [['', 'Auto'], ['urgent', 'Urgent'], ['high', 'High'], ['normal', 'Normal']];
+
+// kind: 'threads' (one email), 'senders' or 'tasks'; autoLevel shows what Auto would pick when a manual choice hides it
+export function UrgencyPicker({ kind, k, label, autoLevel }) {
+  const cur = S.urg[kind]?.[k] || '';
+  return <div className="urg"><span className="muted">{label}</span><div className="seg mini">{LEVELS.map(([v, l]) =>
+    <button key={v} className={cx(cur === v && 'on', v && 'lv-' + v)} onClick={() => setUrgency(kind, k, v)}>{!v && autoLevel ? `Auto (${autoLevel})` : l}</button>)}</div></div>;
+}
+
+// the same choice as a compact menu for list rows
+export const LevelSelect = ({ kind, k }) => <select className={cx('lv-select', S.urg[kind]?.[k] && 'set')} title="Set priority" aria-label="Priority"
+  value={S.urg[kind]?.[k] || ''} onChange={(e) => setUrgency(kind, k, e.target.value)}>{LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>;
+
+export const LevelChip =({ level }) => (level === 'urgent' || level === 'high' ? <span className={cx('chip', URG_TONE[level])}>{cap(level)}</span> : null);
 
 const go = (fn) => (e) => { e.preventDefault(); e.stopPropagation(); fn(); };
 

@@ -1,7 +1,7 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { S, api, render, useRender, cx, fmtTime, fmtShort, sameDay, DAY, I, Avatar, tasksOn, openLink } from '../lib/core';
 import {
-  boot, loadAll, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, aiKey, groupUnread, visibleEmails, openMail,
+  boot, loadAll, leaveSetup, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, aiKey, groupUnread, visibleEmails, openMail,
   timerGid, stopTimer, evStart, evEnd, declined, isHiddenEv,
 } from '../lib/data';
 import Mail from './Mail';
@@ -9,7 +9,7 @@ import Tasks from './Tasks';
 import Calendar from './Calendar';
 import Cases from './Cases';
 import Setup from './Setup';
-import { Clock, Check, FocusItem, LevelChip } from './shared';
+import { Clock, Check, FocusItem, LevelChip, LevelSelect } from './shared';
 
 let booted = false; // React runs effects twice in development; start once
 
@@ -28,6 +28,7 @@ export default function App() {
     const onKey = (e) => {
       if (e.key === 'Escape' && S.lightbox) { S.lightbox = null; render(); return; }
       if (e.key === 'Escape' && S.closeAsk) { S.closeAsk = false; render(); return; }
+      if (e.key === 'Escape' && S.view === 'setup' && S.fromSettings && S.cfg.accounts.length && !e.target.matches('input,select,textarea')) { leaveSetup(); return; }
       if (S.view !== 'mail' || S.ui.widget || e.target.matches('input,select,textarea')) return;
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       const { list } = visibleEmails();
@@ -82,9 +83,10 @@ function Titlebar() {
         <button className="icon" onClick={stopTimer} title="Stop Everhour timer">{I.stop}</button>
       </>}
       {!setup && <button className={cx('icon', S.loading && 'spin')} onClick={loadAll} title="Refresh">{I.refresh}</button>}
+      {setup && S.fromSettings && <button className="btn primary tiny tb-back" onClick={leaveSetup} disabled={!S.cfg.accounts.length} title="Back to Workmate Desk (Esc)">{I.back}Back</button>}
       <button className={cx('icon', S.ui.pinned && 'on')} onClick={async () => { S.ui = await api.pin(!S.ui.pinned); render(); }} title={S.ui.pinned ? 'Unpin from top' : 'Keep on top'}>{I.pin}</button>
       {!setup && <button className={cx('icon', w && 'on')} onClick={async () => { S.ui = await api.widget(!S.ui.widget); render(); }} title={w ? 'Full window' : 'Desktop widget'}>{w ? I.expand : I.widget}</button>}
-      {!setup && !w && <button className="icon" onClick={() => { S.view = 'setup'; S.fromSettings = true; render(); }} title="Settings">{I.gear}</button>}
+      {!setup && !w && <button className="icon" onClick={() => { S.backTo = S.view; S.view = 'setup'; S.fromSettings = true; render(); }} title="Settings">{I.gear}</button>}
     </div>
   </>;
 }
@@ -95,7 +97,7 @@ function Priority() {
   const today = ranked.filter((x) => x.s.rank <= 2), week = ranked.filter((x) => x.s.rank === 3); // overdue, due by tomorrow, linked to mail
   const mails = attentionMail();
   const loading = S.loading && !S.emails.length;
-  const row = (x) => <div key={x.t.gid} className={cx('pri-row', S.completing.has(x.t.gid) && 'done')}><Check t={x.t} /><FocusItem {...x} /></div>;
+  const row = (x) => <div key={x.t.gid} className={cx('pri-row', S.completing.has(x.t.gid) && 'done')}><Check t={x.t} /><FocusItem {...x} /><LevelSelect kind="tasks" k={x.t.gid} /></div>;
   return <section className="prio">
     <div className="pane glass"><div className="pane-head"><div className="ph-row"><h2>Focus today</h2><span className="muted">{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</span></div></div>
       <div className="scroll">{!tasksOn() ? <div className="empty">Connect Asana or Jira in Settings to see tasks here.</div>
@@ -110,14 +112,15 @@ function Priority() {
 function PriorityMail({ m }) {
   const ai = S.ai[aiKey(m)];
   const next = ai?.action_needed && ai.action_needed !== 'None' ? ai.action_needed : '';
-  return <button className={cx('pri-mail', `lv-${m.u.level}`, groupUnread(m) && 'unread')} onClick={() => gotoMail(m.key)}>
+  return <div className="pri-row"><button className={cx('pri-mail', `lv-${m.u.level}`, groupUnread(m) && 'unread')} onClick={() => gotoMail(m.key)}>
     <Avatar name={m.fromName} seed={m.fromAddr} cls="sm" />
     <span className="pm-main"><span className="mi-top"><span className="mi-from">{m.fromName}</span><span className="mi-time">{fmtShort(m.date)}</span></span>
       <span className="mi-subj">{m.subject}</span>
       <span className="muted">{ai?.summary || m.snippet}</span>
       {next && <span className="pm-next"><b>Next:</b> {next}</span>}
       <span className="chips"><LevelChip level={m.u.level} />
-        {m.u.reasons.slice(0, 2).map((r) => <span key={r} className="chip gray">{r}</span>)}</span></span></button>;
+        {m.u.reasons.slice(0, 2).map((r) => <span key={r} className="chip gray">{r}</span>)}</span></span></button>
+    <LevelSelect kind="threads" k={m.key} /></div>;
 }
 
 // ---------- widget ----------

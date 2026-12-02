@@ -68,12 +68,19 @@
     return { score, level, reasons };
   }
 
-  // Asana noise filter: keep tasks that need attention now, hide the rest.
-  function taskSignal(task, linkedGids, now = new Date()) {
+  // Jira's own priority field (Asana tasks have none)
+  const HIGH_PRIORITY = /highest|high|critical|blocker/i;
+
+  // Noise filter: keep tasks that need attention now, hide the rest. A manual level always wins.
+  function taskSignal(task, linkedGids, now = new Date(), manual = '') {
+    if (manual === 'urgent') return { signal: true, why: 'Urgent, set by you', rank: -2 };
+    if (manual === 'high') return { signal: true, why: 'High, set by you', rank: -1 };
+    if (manual === 'normal') return { signal: false, why: 'Normal, set by you', rank: 9 };
     const d = daysUntil(task, now);
     if (d !== null && d < 0) return { signal: true, why: 'Overdue', rank: 0 };
     if (d !== null && d <= 1) return { signal: true, why: d === 0 ? 'Due today' : 'Due tomorrow', rank: 1 };
     if (linkedGids.has(task.gid)) return { signal: true, why: 'Linked to email', rank: 2 };
+    if (HIGH_PRIORITY.test(task.priority || '')) return { signal: true, why: `${task.priority} priority in Jira`, rank: 2 };
     if (d !== null && d <= 7) return { signal: true, why: `Due in ${d} days`, rank: 3 };
     if (task.modified_at && now - new Date(task.modified_at) < 2 * DAY) return { signal: true, why: 'Recently active', rank: 4 };
     return { signal: false, why: d === null ? 'No due date' : `Due in ${d} days`, rank: 9 };
@@ -87,6 +94,6 @@
     return { level, score: MANUAL_SCORE[level], reasons: [threadLevel ? 'Set by you' : 'Your rule for this sender'], manual: threadLevel ? 'thread' : 'sender', auto: u };
   }
 
-  const api = { tokens, matchTasks, scoreEmail, taskSignal, isAsanaNotification, isNotification, dueDate, daysUntil, applyOverride };
+  const api = { tokens, matchTasks, scoreEmail, taskSignal, isAsanaNotification, isNotification, dueDate, daysUntil, applyOverride, HIGH_PRIORITY };
   if (typeof module !== 'undefined') module.exports = api; else root.Urgency = api;
 })(this);

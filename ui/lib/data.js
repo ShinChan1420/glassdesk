@@ -586,7 +586,7 @@ export function addFiles(list) {
 }
 
 // ---------- Jira (issues assigned to me, shown as tasks) ----------
-const JIRA_FIELDS = ['summary', 'status', 'duedate', 'updated', 'project', 'assignee'];
+const JIRA_FIELDS = ['summary', 'status', 'duedate', 'updated', 'project', 'assignee', 'priority'];
 async function loadJira() {
   if (!S.cfg.jira.connected) { S.jira = []; return; }
   let out = [], nextPageToken;
@@ -617,7 +617,7 @@ export async function openJira(gid) {
   const k = gid.slice(5);
   try {
     const [issue, c, tr] = await Promise.all([
-      api.jira(`/issue/${encodeURIComponent(k)}?fields=${JIRA_FIELDS},description,priority,issuetype,reporter&expand=renderedFields`),
+      api.jira(`/issue/${encodeURIComponent(k)}?fields=${JIRA_FIELDS},description,issuetype,reporter&expand=renderedFields`),
       api.jira(`/issue/${encodeURIComponent(k)}/comment?orderBy=-created&maxResults=50&expand=renderedBody`),
       api.jira(`/issue/${encodeURIComponent(k)}/transitions`),
     ]);
@@ -801,7 +801,7 @@ const signalGids = () => new Set([...Object.values(S.links).flat(), ...mailsByTa
 // tasks worth attention now (Focus pane, Priority tab, widget), most pressing first
 export function rankedTasks(maxRank = 9) {
   const linked = signalGids(), now = new Date(), far = 8.64e15;
-  return allTasks().map((t) => ({ t, s: Urgency.taskSignal(t, linked, now), due: +(Urgency.dueDate(t) || far) }))
+  return allTasks().map((t) => ({ t, s: Urgency.taskSignal(t, linked, now, S.urg.tasks?.[t.gid]), due: +(Urgency.dueDate(t) || far) }))
     .filter((x) => maxRank >= 9 || (x.s.signal && x.s.rank <= maxRank))
     .sort((a, b) => a.s.rank - b.s.rank || a.due - b.due);
 }
@@ -842,6 +842,12 @@ function backgroundAnalyze() {
   const todo = heads(S.emails).filter((m) => m.labelIds.includes('UNREAD') && !S.ai[aiKey(m)] && !isNoise(m)
     && !m.labelIds.some((l) => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS)/.test(l))).slice(0, 8);
   pool(todo, S.cfg.ai.mode === 'claude-code' ? 1 : 2, (m) => analyze(m)); // one Claude Code process at a time keeps the PC light
+}
+
+// leave Settings for the tab you opened it from (first-run setup lands on Mail)
+export function leaveSetup() {
+  S.view = S.backTo || 'mail'; S.fromSettings = false;
+  render(); loadAll();
 }
 
 export async function setMuted(list) { S.muted = await api.setFilters(list); render(); }

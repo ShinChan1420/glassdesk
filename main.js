@@ -447,11 +447,12 @@ handle('links:set', (threadId, gids) => {
   return cfg.links;
 });
 
-// manual urgency: kind 'threads' (one email) or 'senders' (rule by address); level '' = back to auto
+// manual urgency: kind 'threads' (one email), 'senders' (rule by address) or 'tasks' (Asana gid / jira:KEY); level '' = back to auto
 handle('urgency:get', () => cfg.urgency);
 handle('urgency:set', (kind, key, level) => {
-  if (!['threads', 'senders'].includes(kind) || !['', 'urgent', 'high', 'normal'].includes(level)) throw new Error('Bad urgency value');
-  if (level) cfg.urgency[kind][key] = level; else delete cfg.urgency[kind][key];
+  if (!['threads', 'senders', 'tasks'].includes(kind) || !['', 'urgent', 'high', 'normal'].includes(level)) throw new Error('Bad urgency value');
+  const map = (cfg.urgency[kind] ||= {}); // saved settings from before 'tasks' existed don't have it
+  if (level) map[key] = level; else delete map[key];
   saveCfg();
   return cfg.urgency;
 });

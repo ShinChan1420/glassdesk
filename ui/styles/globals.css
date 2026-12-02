@@ -646,6 +646,13 @@ body.still .w-more svg { animation: none; }
 .pm-next { font-size: 12px; color: var(--text); }
 .pri-mail.unread .mi-from, .pri-mail.unread .mi-subj { font-weight: 700; }
 .pri-mail .chips { margin-top: 4px; }
+.pri-row > .pri-mail { flex: 1; min-width: 0; }
+/* per-row priority menu: quiet until set or hovered */
+.lv-select { flex: none; align-self: center; font: inherit; font-size: 12px; color: var(--text2); background: transparent; border: 1px solid var(--hair); border-radius: 8px; padding: 2px 4px; opacity: .55; transition: opacity .15s; }
+.pri-row:hover .lv-select, .lv-select:focus, .lv-select.set { opacity: 1; }
+.lv-select.set { color: var(--text); background: var(--fill); }
+.lv-select option { color: #1d1d1f; }
+.tb-back { margin-right: 4px; }
 @media (max-width: 900px) { .prio { grid-template-columns: 1fr; overflow-y: auto; } }
 
 /* Next.js wraps the app in #__next; let the titlebar and #app stay direct flex children of body */

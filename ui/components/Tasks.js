@@ -5,7 +5,7 @@ import {
   loadBoard, myColumns, jiraColumns, homeBoard, allBoards, boardName, openTask, moveTask, threadsForTask, openDeps, taskUrl, timerGid, fmtDur, matchesQuery,
   startTimer, stopTimer, toggleComplete, loadSections, setSection, setCustomField, postComment, saveCommentEdit, htmlLines, pickJiraTransition,
 } from '../lib/data';
-import { Check, Clock, Resizer, RelatedMail, CommentRow, Composer } from './shared';
+import { Check, Clock, Resizer, RelatedMail, CommentRow, Composer, UrgencyPicker } from './shared';
 
 const isProject = (src) => src !== 'my' && src !== 'jira';
 
@@ -124,6 +124,7 @@ function TaskDetail() {
     <div className="row"><Btn className="btn tiny cc" busy="Opening Claude Code…" title="Opens Claude Code in a new terminal with this task's description, comments, blockers and linked emails"
       onClick={async () => { const dir = await api.handoff(t.gid); toast(`Claude Code opened with this task. Its notes go in ${dir.split('\\').slice(-2).join('\\')}`); }}>{I.spark}Work on this in Claude Code</Btn></div>
     <StatusControls t={t} />
+    <UrgencyPicker kind="tasks" k={t.gid} label="Priority in Workmate Desk" />
     {t.notes && <><div className="sub">Description</div><p className="t-notes">{t.notes}</p></>}
     <Attachments gid={t.gid} />
     <DepList title="Blocked by" deps={t.dependencies} />
@@ -203,7 +204,7 @@ function JiraDetail({ d }) {
   const chip = (x, cls = 'gray') => (x ? <span className={cx('chip', cls)}>{x}</span> : null);
   return <>
     <h1 className="t-title">{f.summary}</h1>
-    <div className="chips">{chip(d.issue.key, 'blue')}{chip(f.issuetype?.name)}{chip(f.priority?.name, /highest|high|critical|blocker/i.test(f.priority?.name || '') ? 'orange' : 'gray')}
+    <div className="chips">{chip(d.issue.key, 'blue')}{chip(f.issuetype?.name)}{chip(f.priority?.name, Urgency.HIGH_PRIORITY.test(f.priority?.name || '') ? 'orange' : 'gray')}
       <span className={cx('chip', dueTone(t))}>{dueLabel(t)}</span>{chip(f.project?.name, 'blue')}</div>
     <div className="row"><button className="btn ghost tiny" onClick={openLink(t.permalink_url)}>{I.ext}Open in Jira</button></div>
     <div className="status-grid">
@@ -212,6 +213,7 @@ function JiraDetail({ d }) {
       <label className="lbl inline"><span className="st-label">Assignee</span><span>{f.assignee?.displayName || 'Unassigned'}</span></label>
       {f.reporter && <label className="lbl inline"><span className="st-label">Reporter</span><span>{f.reporter.displayName}</span></label>}
     </div>
+    <UrgencyPicker kind="tasks" k={t.gid} label="Priority in Workmate Desk" />
     {d.issue.renderedFields?.description && <><div className="sub">Description</div><p className="t-notes">{htmlLines(d.issue.renderedFields.description)}</p></>}
     <RelatedMail gid={t.gid} />
     <div className="sub">Comments {d.comments.length || ''}</div>

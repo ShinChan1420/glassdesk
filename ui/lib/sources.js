@@ -46,7 +46,7 @@
       due_on: f.duedate || null, modified_at: f.updated || null, notes: '',
       projects: f.project ? [{ gid: `jira:${f.project.key}`, name: f.project.name }] : [],
       permalink_url: `${site}/browse/${i.key}`, status: f.status?.name || '', statusCat: f.status?.statusCategory?.key || '',
-      assignee: f.assignee ? { name: f.assignee.displayName } : null,
+      assignee: f.assignee ? { name: f.assignee.displayName } : null, priority: f.priority?.name || '',
     };
   }
 

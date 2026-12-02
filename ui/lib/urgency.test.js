@@ -38,6 +38,11 @@ assert.strictEqual(U.taskSignal(task('o', 'old', '2026-11-01'), linked, now).why
 assert.strictEqual(U.taskSignal(task('x', 'l', null), linked, now).signal, true);
 assert.strictEqual(U.taskSignal(task('n', 'n', null, '2026-10-01'), linked, now).signal, false);
 assert.strictEqual(U.taskSignal(task('f', 'f', '2026-12-30'), linked, now).signal, false);
+// Jira's own high priority counts; a manual level beats everything, Normal hides even an overdue task
+assert.strictEqual(U.taskSignal({ ...task('j', 'j', null), priority: 'Highest' }, linked, now).rank, 2);
+assert.strictEqual(U.taskSignal({ ...task('j', 'j', null), priority: 'Medium' }, linked, now).signal, false);
+assert.strictEqual(U.taskSignal(task('f', 'f', '2026-12-30'), linked, now, 'urgent').rank, -2);
+assert.strictEqual(U.taskSignal(task('o', 'old', '2026-11-01'), linked, now, 'normal').signal, false);
 
 // manual override: email beats sender rule beats auto; no override keeps auto
 const auto = { level: 'urgent', score: 7, reasons: ['Starred'] };
