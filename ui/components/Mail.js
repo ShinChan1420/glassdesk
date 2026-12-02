@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import Urgency from '../lib/urgency';
-import { S, api, render, store, toast, clean, Btn, cx, I, Avatar, fmtShort, providerName, acctOf, allTasks, taskById, tasksOn, openLink, URG_TONE, cap } from '../lib/core';
+import { S, api, render, store, toast, clean, Btn, cx, I, Avatar, fmtShort, providerName, acctOf, allTasks, taskById, tasksOn, openLink, URG_TONE, cap, kb } from '../lib/core';
 import {
-  visibleEmails, heads, inScope, isNoise, mutes, groupOf, groupUnread, mutedSources, selectedEmail, openMail, loadMore, loadBody, threadDoc,
+  visibleEmails, heads, inScope, isNoise, mutes, groupOf, groupUnread, mutedSources, selectedEmail, openMail, loadMore, loadBody, threadDoc, saveAttachment,
   aiKey, linkedTasks, analyze, setLinks, setUrgency, createTaskFromMail, caseFromMail, rankedTasks, setMuted, markSelectedRead, matchesQuery,
 } from '../lib/data';
 import { FocusItem, Resizer, TaskRow, LevelChip, UrgencyPicker } from './shared';
@@ -154,13 +154,23 @@ function MailBody({ m }) {
   useEffect(() => {
     let live = true;
     setDoc(null);
-    loadBody(m).then((b) => live && setDoc({ html: threadDoc(b) }), (e) => live && setDoc({ err: clean(e) }));
+    loadBody(m).then((body) => live && setDoc({ html: threadDoc(body), files: threadFiles(body) }), (e) => live && setDoc({ err: clean(e) }));
     return () => { live = false; };
   }, [m.key]);
   if (!doc) return <div className="paper loading">Loading…</div>;
   if (doc.err) return <div className="paper loading">{doc.err}</div>;
-  return <iframe className="paper" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={doc.html} title="Email conversation" />;
+  return <>
+    {!!doc.files.length && <div className="mail-att"><div className="sub">Attachments {doc.files.length}</div>
+      {doc.files.map((attachment, index) => <a key={index} href="#" className="att-file" title={`Download ${attachment.name}`}
+        onClick={(event) => { event.preventDefault(); saveAttachment(m, attachment).catch((error) => toast(clean(error))); }}>
+        {I.clip}<span>{attachment.name}</span><span className="muted">{attachment.size ? kb(attachment.size) : ''}</span></a>)}</div>}
+    <iframe className="paper" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={doc.html} title="Email conversation" />
+  </>;
 }
+
+// newest first; a file forwarded again further down the thread is listed once
+const threadFiles = (body) => [...new Map([...body.messages].reverse().flatMap((message) => message.files)
+  .map((attachment) => [`${attachment.name}|${attachment.size}`, attachment])).values()];
 
 function Focus() {
   if (!tasksOn()) return <div className="empty">Connect Asana or Jira in Settings to see tasks here.</div>;

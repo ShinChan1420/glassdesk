@@ -276,6 +276,8 @@ code { font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; background
 .shimmer-lines i:nth-child(2) { width: 80%; } .shimmer-lines i:nth-child(3) { width: 55%; }
 #detail-body { margin-top: 16px; }
 .paper { display: block; width: 100%; height: max(480px, 68vh); border: 0; border-radius: var(--r-md); background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, .08); }
+.mail-att { margin: 0 0 10px; }
+.mail-att .sub { margin-top: 0; }
 .paper.loading { display: grid; place-items: center; color: #8e8e93; height: 200px; }
 
 .focus-item { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border-radius: 12px; color: var(--text); }

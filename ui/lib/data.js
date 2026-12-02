@@ -90,55 +90,102 @@ export async function loadMore() {
   rescore(); render();
 }
 
-const b64 = (d) => d.replace(/-/g, '+').replace(/_/g, '/');
-const decodePart = (d) => new TextDecoder().decode(Uint8Array.from(atob(b64(d)), (c) => c.charCodeAt(0)));
-const partHeader = (p, name) => p?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || '';
+const base64UrlToBase64 = (base64Url) => base64Url.replace(/-/g, '+').replace(/_/g, '/');
+const base64ToBytes = (base64Text) => Uint8Array.from(atob(base64UrlToBase64(base64Text)), (character) => character.charCodeAt(0));
+const decodePart = (base64Text) => new TextDecoder().decode(base64ToBytes(base64Text));
+const partHeader = (part, headerName) => part?.headers?.find((header) => header.name.toLowerCase() === headerName.toLowerCase())?.value || '';
+const stripAngleBrackets = (text) => (text || '').replace(/[<>]/g, '');
 
-// The whole conversation, oldest first, with every picture as a data: URL:
-// inline ones (cid:, e.g. signatures and pasted screenshots) and picture attachments.
+const PICTURE_TYPE_BY_EXTENSION = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
+// some mailers label pictures application/octet-stream; the file name still says what they are
+const pictureType = (contentType, fileName) => (/^image\/(png|jpe?g|gif|webp|bmp)$/i.test(contentType || '')
+  ? contentType
+  : PICTURE_TYPE_BY_EXTENSION[(fileName.match(/\.(\w+)$/) || [])[1]?.toLowerCase()] || '');
+
+// Gmail answers {data}, Graph answers {contentBytes, contentId}
+const fetchAttachment = async (account, attachment) => {
+  if (attachment.inlineData) return { data: attachment.inlineData };
+  if (attachment.downloadUrl) return api.mail(account, attachment.downloadUrl);
+  return {};
+};
+
+// Every picture becomes a data: URL, newest message first so signature logos in older replies can't use up the budget.
+async function loadPictures(account, messages) {
+  let remainingPictures = 40; // ponytail: 40 pictures of up to 10 MB per thread; lazy loading if threads outgrow it
+  const pictures = [...messages].reverse().flatMap((message) => message.images)
+    .filter((picture) => (picture.size || 0) <= 10 * 1024 * 1024 && remainingPictures-- > 0);
+  await Promise.all(pictures.map(async (picture) => {
+    const response = await fetchAttachment(account, picture).catch(() => ({}));
+    if (response.contentId) picture.contentId = stripAngleBrackets(response.contentId);
+    const base64Content = response.data || response.contentBytes;
+    if (base64Content) picture.url = `data:${picture.type};base64,${base64UrlToBase64(base64Content)}`;
+  }));
+  for (const message of messages) { // inline pictures are part of the message, not attachments
+    message.files = message.files.filter((file) => !file.contentId || !message.html.includes(`cid:${file.contentId}`));
+  }
+  return messages;
+}
+
+// The whole conversation, oldest first; each message keeps its pictures (inline cid: and attached) and downloadable files.
 async function gmailThread(email) {
-  const th = await api.mail(email.acct, `${GMAIL}/threads/${email.threadId}?format=full`);
-  let budget = 30; // ponytail: at most 30 pictures (5 MB each) per thread
-  return Promise.all(th.messages.map(async (m) => {
-    const msg = { id: m.id, from: partHeader(m.payload, 'From'), date: new Date(+m.internalDate), snippet: decodeEntities(m.snippet), html: '', text: '', images: [] };
-    const walk = (p) => {
-      if (!p) return;
-      if (p.mimeType?.startsWith('image/')) msg.images.push({ part: p, cid: partHeader(p, 'Content-ID').replace(/[<>]/g, ''), name: p.filename || 'image' });
-      else if (p.body?.data && !p.filename) {
-        if (p.mimeType === 'text/html' && !msg.html) msg.html = decodePart(p.body.data);
-        if (p.mimeType === 'text/plain' && !msg.text) msg.text = decodePart(p.body.data);
+  const thread = await api.mail(email.acct, `${GMAIL}/threads/${email.threadId}?format=full`);
+  return loadPictures(email.acct, thread.messages.map((gmailMessage) => {
+    const message = { id: gmailMessage.id, from: partHeader(gmailMessage.payload, 'From'), date: new Date(+gmailMessage.internalDate), snippet: decodeEntities(gmailMessage.snippet), html: '', text: '', images: [], files: [] };
+    const walk = (part) => {
+      if (!part) return;
+      const fileName = part.filename || '', partBody = part.body || {};
+      const imageType = pictureType(part.mimeType, fileName);
+      const attachment = {
+        name: fileName || 'image', type: imageType || part.mimeType, size: partBody.size, contentId: stripAngleBrackets(partHeader(part, 'Content-ID')),
+        inlineData: partBody.data, downloadUrl: partBody.attachmentId && `${GMAIL}/messages/${gmailMessage.id}/attachments/${partBody.attachmentId}`,
+      };
+      if (imageType) message.images.push(attachment);
+      if (fileName && (partBody.data || partBody.attachmentId)) message.files.push(attachment);
+      else if (!imageType && partBody.data) {
+        if (part.mimeType === 'text/html' && !message.html) message.html = decodePart(partBody.data);
+        if (part.mimeType === 'text/plain' && !message.text) message.text = decodePart(partBody.data);
       }
-      (p.parts || []).forEach(walk);
+      (part.parts || []).forEach(walk);
     };
-    walk(m.payload);
-    await Promise.all(msg.images.map(async (im) => {
-      if (budget-- <= 0 || (im.part.body?.size || 0) > 5 * 1024 * 1024) return;
-      let data = im.part.body?.data;
-      if (!data && im.part.body?.attachmentId) data = (await api.mail(email.acct, `${GMAIL}/messages/${m.id}/attachments/${im.part.body.attachmentId}`).catch(() => ({}))).data;
-      if (data) im.url = `data:${im.part.mimeType};base64,${b64(data)}`;
-    }));
-    return msg;
+    walk(gmailMessage.payload);
+    return message;
   }));
 }
 
-const odataStr = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const odataString = (text) => `'${String(text).replace(/'/g, "''")}'`;
 async function outlookThread(email) {
   // no $orderby: Graph rejects it together with a conversationId filter
-  const r = await api.mail(email.acct, `${GRAPH}/messages?$filter=conversationId eq ${odataStr(email.threadId)}&$select=id,from,receivedDateTime,bodyPreview,body,hasAttachments&$top=50`);
-  const list = (r.value || []).sort((x, y) => new Date(x.receivedDateTime) - new Date(y.receivedDateTime));
-  let budget = 30;
-  return Promise.all(list.map(async (m) => {
-    const body = m.body || {};
-    const msg = { id: m.id, from: Sources.addrLine(m.from), date: new Date(m.receivedDateTime), snippet: m.bodyPreview || '', html: body.contentType === 'html' ? body.content : '', text: body.contentType === 'text' ? body.content : '', images: [] };
-    if (!m.hasAttachments && !msg.html.includes('cid:')) return msg;
-    const base = `${GRAPH}/messages/${encodeURIComponent(m.id)}/attachments`;
-    const att = await api.mail(email.acct, `${base}?$select=id,name,contentType,size,isInline`).catch(() => ({ value: [] }));
-    await Promise.all(att.value.filter((x) => x.contentType?.startsWith('image/') && x.size <= 5 * 1024 * 1024 && budget-- > 0).map(async (x) => {
-      const f = await api.mail(email.acct, `${base}/${encodeURIComponent(x.id)}`).catch(() => null);
-      if (f?.contentBytes) msg.images.push({ cid: (f.contentId || '').replace(/[<>]/g, ''), name: x.name || 'image', url: `data:${x.contentType};base64,${f.contentBytes}` });
-    }));
-    return msg;
-  }));
+  const response = await api.mail(email.acct, `${GRAPH}/messages?$filter=conversationId eq ${odataString(email.threadId)}&$select=id,from,receivedDateTime,bodyPreview,body,hasAttachments&$top=50`);
+  const outlookMessages = (response.value || []).sort((first, second) => new Date(first.receivedDateTime) - new Date(second.receivedDateTime));
+  return loadPictures(email.acct, await Promise.all(outlookMessages.map(async (outlookMessage) => {
+    const messageBody = outlookMessage.body || {};
+    const message = {
+      id: outlookMessage.id, from: Sources.addrLine(outlookMessage.from), date: new Date(outlookMessage.receivedDateTime), snippet: outlookMessage.bodyPreview || '',
+      html: messageBody.contentType === 'html' ? messageBody.content : '', text: messageBody.contentType === 'text' ? messageBody.content : '', images: [], files: [],
+    };
+    if (!outlookMessage.hasAttachments && !message.html.includes('cid:')) return message; // hasAttachments is false when every attachment is inline
+    const attachmentsUrl = `${GRAPH}/messages/${encodeURIComponent(outlookMessage.id)}/attachments`;
+    const listing = await api.mail(email.acct, `${attachmentsUrl}?$select=id,name,contentType,size,isInline`).catch(() => ({ value: [] }));
+    for (const listed of listing.value) {
+      if (!/fileAttachment/.test(listed['@odata.type'] || 'fileAttachment')) continue; // attached emails and cloud links have no bytes
+      const fileName = listed.name || 'attachment', imageType = pictureType(listed.contentType, fileName);
+      const attachment = { name: fileName, type: imageType || listed.contentType, size: listed.size, downloadUrl: `${attachmentsUrl}/${encodeURIComponent(listed.id)}` };
+      if (imageType) message.images.push(attachment);
+      message.files.push(attachment);
+    }
+    return message;
+  })));
+}
+
+export async function saveAttachment(email, attachment) {
+  const response = await fetchAttachment(email.acct, attachment);
+  const base64Content = response.data || response.contentBytes;
+  if (!base64Content) throw new Error(`Could not download ${attachment.name}`);
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([base64ToBytes(base64Content)], { type: attachment.type || 'application/octet-stream' }));
+  link.download = attachment.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
 export async function loadBody(email) {
@@ -158,7 +205,7 @@ export async function loadBody(email) {
 // Split a message into what's new and the quoted history (Gmail, Outlook web/desktop, Apple Mail, Yahoo, Thunderbird).
 const QUOTE_SEL = '.gmail_quote, .gmail_attr, blockquote[type="cite"], #divRplyFwdMsg, #appendonsend, .yahoo_quoted, [id^="OLK_SRC_BODY_SECTION"], .moz-cite-prefix, .OutlookMessageHeader';
 function splitHtml(html, images) {
-  for (const im of images) if (im.cid && im.url) html = html.split(`cid:${im.cid}`).join(im.url);
+  for (const picture of images) if (picture.contentId && picture.url) html = html.split(`cid:${picture.contentId}`).join(picture.url);
   const doc = new DOMParser().parseFromString(html, 'text/html'); // inert: nothing runs
   const styles = [...doc.querySelectorAll('style')].map((x) => x.outerHTML).join('');
   const root = doc.body;
@@ -189,8 +236,8 @@ export function threadDoc(body) {
   const msgs = [...body.messages].reverse(); // newest first, like Apple Mail
   const blocks = msgs.map((m, i) => {
     const part = m.html ? splitHtml(m.html, m.images) : splitText(m.text || m.snippet);
-    const inline = new Set(m.images.filter((im) => im.cid && (m.html || '').includes(`cid:${im.cid}`)));
-    const gallery = m.images.filter((im) => im.url && !inline.has(im));
+    const inline = new Set(m.images.filter((picture) => picture.contentId && (m.html || '').includes(`cid:${picture.contentId}`)));
+    const gallery = m.images.filter((picture) => picture.url && !inline.has(picture));
     const name = m.from.replace(/<[^>]+>/, '').replace(/"/g, '').trim() || m.from;
     const addr = (m.from.match(/<([^>]+)>/) || [, m.from])[1];
     return `${part.styles}<details class="gd-msg" ${i === 0 ? 'open' : ''}>
@@ -198,7 +245,7 @@ export function threadDoc(body) {
         <span class="gd-who"><b>${esc(name)}</b><span class="gd-when">${m.date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span></span>
         <span class="gd-snip">${esc(m.snippet)}</span></summary>
       <div class="gd-body">${part.main}
-        ${gallery.length ? `<div class="gd-gallery">${gallery.map((im) => `<img src="${im.url}" alt="${esc(im.name)}" title="${esc(im.name)}">`).join('')}</div>` : ''}
+        ${gallery.length ? `<div class="gd-gallery">${gallery.map((picture) => `<img src="${picture.url}" alt="${esc(picture.name)}" title="${esc(picture.name)}">`).join('')}</div>` : ''}
         ${part.quoted ? `<details class="gd-quoted"><summary title="Show quoted text">•••</summary>${part.quoted}</details>` : ''}
       </div></details>`;
   }).join('');
@@ -273,7 +320,7 @@ async function markRead(m) {
   const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
     if (m.provider === 'microsoft') {
-      const r = await api.mail(m.acct, `${GRAPH}/messages?$filter=conversationId eq ${odataStr(m.threadId)} and isRead eq false&$select=id&$top=50`);
+      const r = await api.mail(m.acct, `${GRAPH}/messages?$filter=conversationId eq ${odataString(m.threadId)} and isRead eq false&$select=id&$top=50`);
       await Promise.all((r.value || []).map((x) => api.mail(m.acct, `${GRAPH}/messages/${encodeURIComponent(x.id)}`, json('PATCH', { isRead: true }))));
     } else await api.mail(m.acct, `${GMAIL}/threads/${m.threadId}/modify`, json('POST', { removeLabelIds: ['UNREAD'] }));
   } catch (e) {
