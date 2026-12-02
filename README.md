@@ -21,6 +21,22 @@ To try it without installing:
 npm start
 ```
 
+### macOS and Linux
+
+Build on the system you're targeting (electron-builder can't make a Mac app on Windows):
+
+```bash
+npm install
+npm run dist:mac     # on a Mac: dist/Workmate Desk <version> <arch>.dmg
+npm run dist:linux   # on Linux: dist/Workmate-Desk-<version>-<arch>.AppImage
+```
+
+CI builds all three (Windows installer, macOS dmg, Linux AppImage) on every push to main and keeps them as run artifacts for 14 days.
+
+The Mac build isn't signed. The first time, right-click the app and choose Open. Signing and notarisation need an Apple Developer ID. On Linux, make the AppImage executable (`chmod +x`) and run it. "Open when I sign in" adds it to `~/.config/autostart`.
+
+Keys are encrypted with the system's own store: the Keychain on macOS, and the desktop keyring (GNOME Keyring or KWallet) on Linux. "Work on this in Claude Code" opens Terminal on macOS and the default terminal on Linux. The Command Palette dock is Windows only.
+
 ## First-run setup
 
 The first screen has step-by-step instructions with direct links for every service. They are summarised here.
