@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import Urgency from '../lib/urgency';
-import { S, api, render, store, toast, clean, Btn, cx, I, Avatar, fmtShort, providerName, acctOf, allTasks, tasksOn, dueLabel, dueClass, openLink } from '../lib/core';
+import { S, api, render, store, toast, clean, Btn, cx, I, Avatar, fmtShort, providerName, acctOf, allTasks, taskById, tasksOn, openLink, URG_TONE, cap } from '../lib/core';
 import {
   visibleEmails, heads, inScope, isNoise, mutes, groupOf, groupUnread, mutedSources, selectedEmail, openMail, loadMore, loadBody, threadDoc,
-  aiKey, linkedTasks, analyze, setLinks, setUrgency, createTaskFromMail, caseFromMail, gotoTask, rankedTasks, setMuted, markSelectedRead,
+  aiKey, linkedTasks, analyze, setLinks, setUrgency, createTaskFromMail, caseFromMail, rankedTasks, setMuted, markSelectedRead, matchesQuery,
 } from '../lib/data';
-import { FocusItem, Resizer } from './App';
+import { FocusItem, Resizer, TaskRow, LevelChip } from './shared';
 
 export default function Mail() {
   return <section className="mail">
@@ -59,28 +59,13 @@ function MailItem({ m }) {
       {S.cfg.accounts.length > 1 && <span className="mi-src"><span className={cx('src', m.provider)}>{providerName(m.provider)}</span>{m.mailbox}</span>}
       <span className="chips">
         {n > 1 && <span className="chip gray">×{n}</span>}
-        {m.u.level === 'urgent' ? <span className="chip red">Urgent</span> : m.u.level === 'high' ? <span className="chip orange">High</span> : null}
+        <LevelChip level={m.u.level} />
         {!!linked && <span className="chip blue">{I.link}{linked}</span>}
         {!!ai?.suggestions?.length && !linked && <span className="chip purple">{I.spark}Task match</span>}
         {S.aiPending.has(aiKey(m)) && <span className="chip gray shimmer">Reading…</span>}
       </span>
     </span>
   </button>;
-}
-
-export function TaskRow({ t, children }) {
-  return <div className="task-row">
-    <span className={cx('tdot', dueClass(t))} />
-    <span className="tr-main"><a href="#" onClick={(e) => { e.preventDefault(); gotoTask(t.gid); }}>{t.name}</a>
-      <span className="muted">{dueLabel(t)}{t.projects?.[0] ? ' · ' + t.projects[0].name : ''}</span></span>
-    {children}</div>;
-}
-
-// every typed word must appear in the task name or its project names (any order, any case)
-export function matchesQuery(t, q) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = `${t.name} ${(t.projects || []).map((p) => p.name).join(' ')}`.toLowerCase();
-  return words.every((w) => hay.includes(w));
 }
 
 // Auto | Urgent | High | Normal; autoLevel shows what Auto would pick when a manual choice hides it
@@ -99,16 +84,15 @@ function Fold({ name, cls, head, hint, children, dflt }) {
 // a button inside a fold header acts without folding it
 const inSummary = (fn) => (e) => { e.preventDefault(); e.stopPropagation(); fn(); };
 
-const URG_TONE = { urgent: 'red', high: 'orange', normal: 'gray', low: 'gray' };
-const cap = (x) => x[0].toUpperCase() + x.slice(1);
 
 function DetailHead() {
+  const [linkQ, setLinkQ] = useState(''); // the pane remounts per email, so this resets
   const m = selectedEmail();
   if (!m) return <div className="empty big">Select an email<br /><span className="muted">Urgent mail is marked red. Linked tasks and Jira issues show up here.</span></div>;
   const linked = linkedTasks(m);
   const linkedSet = new Set(linked.map((t) => t.gid));
   const k = aiKey(m), ai = S.ai[k];
-  const link = (gid) => { S.linkQ = ''; setLinks(m.key, [...(S.links[m.key] || []), gid]); };
+  const link = (gid) => { setLinkQ(''); setLinks(m.key, [...(S.links[m.key] || []), gid]); };
   const linkBtn = (t) => <button className="btn tiny" onClick={() => link(t.gid)}>Link</button>;
 
   let aiCard;
@@ -126,7 +110,7 @@ function DetailHead() {
       head={<>{I.spark}<b>AI context</b><span className={cx('chip', URG_TONE[ai.urgency])}>{cap(ai.urgency)}</span><button className="btn tiny ghost" onClick={inSummary(() => analyze(m, true))} title="Analyse again">{I.refresh}</button></>}>
       <p className="summary">{ai.summary}</p>
       <p className="muted">{ai.urgency_reason}{ai.action_needed && ai.action_needed !== 'None' && <> · <b>Next:</b> {ai.action_needed}</>}</p>
-      {sugg.length ? <><div className="sub">Might belong to</div>{sugg.map((s) => { const t = allTasks().find((x) => x.gid === s.task_gid); return t && <div key={t.gid}>
+      {sugg.length ? <><div className="sub">Might belong to</div>{sugg.map((s) => { const t = taskById(s.task_gid); return t && <div key={t.gid}>
         <TaskRow t={t}><span className={cx('conf', s.confidence)} title={s.reason}>{s.confidence}</span>{linkBtn(t)}</TaskRow><p className="reason">{s.reason}</p></div>; })}</>
         : <p className="muted">No existing task looks related.</p>}
       {ai.new_task?.suggested && S.cfg.asana.connected && <div className="row"><span className="muted">No task yet: “{ai.new_task.name}”</span><Btn className="btn tiny" busy="Creating…" onClick={() => createTaskFromMail(m, ai.new_task.name)}>Create task</Btn></div>}
@@ -135,9 +119,8 @@ function DetailHead() {
     aiCard = <Fold name="ai" cls="ai" head={<>{I.spark}<b>AI context</b><button className="btn tiny" onClick={inSummary(() => analyze(m, true))}>Analyse</button></>} hint="Not read yet" dflt />;
   }
 
-  const tone = m.u.level === 'urgent' ? 'red' : m.u.level === 'high' ? 'orange' : 'gray';
-  const unlinked = allTasks().filter((t) => !linkedSet.has(t.gid));
-  const hits = S.linkQ.trim() ? unlinked.filter((t) => matchesQuery(t, S.linkQ)) : [];
+  const unlinked = allTasks().length - linked.length;
+  const hits = linkQ.trim() ? allTasks().filter((t) => !linkedSet.has(t.gid) && matchesQuery(t, linkQ)) : [];
   const acct = acctOf(m.acct);
   const muted = isNoise(m);
   return <>
@@ -154,7 +137,7 @@ function DetailHead() {
         {S.cfg.salesforce.connected && <button className="btn ghost" onClick={() => caseFromMail(m)}>Create Salesforce case</button>}</div>
     </div>
     <Fold name="urg" cls="urg" head={<>{I.flag}<b>Urgency</b><span className={cx('chip', URG_TONE[m.u.level] || 'gray')}>{cap(m.u.level)}</span></>} hint={m.u.reasons.join(' · ') || 'Automatic'} dflt={false}>
-      <div className="chips">{m.u.reasons.map((r) => <span key={r} className={cx('chip', tone)}>{r}</span>)}</div>
+      <div className="chips">{m.u.reasons.map((r) => <span key={r} className={cx('chip', URG_TONE[m.u.level])}>{r}</span>)}</div>
       <UrgencyPicker kind="threads" k={m.key} label="This email" autoLevel={m.u.manual === 'thread' ? m.u.auto?.level : null} />
       <UrgencyPicker kind="senders" k={m.fromAddr} label={`All mail from ${m.fromName}`} />
     </Fold>
@@ -162,9 +145,9 @@ function DetailHead() {
     {tasksOn() && <Fold name="link" cls="links" head={<>{I.link}<b>Linked tasks</b><span className="count-pill">{linked.length}</span></>} hint={linked.map((t) => t.name).join(' · ') || 'None yet'} dflt>
       {linked.length ? linked.map((t) => <TaskRow key={t.gid} t={t}><button className="btn tiny ghost" onClick={() => setLinks(m.key, (S.links[m.key] || []).filter((g) => g !== t.gid))}>Unlink</button></TaskRow>)
         : <p className="muted">None yet. Saved on this PC.</p>}
-      {!!unlinked.length && <>
-        <input className="field search" type="search" placeholder={`Search your ${unlinked.length} tasks and issues to link…`} value={S.linkQ} onChange={(e) => { S.linkQ = e.target.value; render(); }} style={{ marginTop: 10 }} />
-        {S.linkQ.trim() && <div className="search-results">
+      {unlinked > 0 && <>
+        <input className="field search" type="search" placeholder={`Search your ${unlinked} tasks and issues to link…`} value={linkQ} onChange={(e) => setLinkQ(e.target.value)} style={{ marginTop: 10 }} />
+        {linkQ.trim() && <div className="search-results">
           {hits.slice(0, 8).map((t) => <TaskRow key={t.gid} t={t}>{linkBtn(t)}</TaskRow>)}
           {hits.length > 8 && <p className="muted">{hits.length - 8} more, keep typing to narrow down</p>}
           {!hits.length && <p className="muted">No matching task</p>}</div>}

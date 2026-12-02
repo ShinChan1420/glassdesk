@@ -1,17 +1,15 @@
 import { useState, useSyncExternalStore } from 'react';
 import Urgency from './urgency';
-import devApi from './devApi';
-
-// window.api comes from preload.js; in a plain browser (npm run dev:ui) a fake one with sample data stands in
-export const api = new Proxy({}, { get: (_, k) => (window.api || devApi)[k] });
+// window.api comes from preload.js; in a plain browser (npm run dev:ui) a fake one with sample data stands in, never in a build
+export const api = window.api || (process.env.NODE_ENV !== 'production' ? require('./devApi').default : undefined);
 
 export const DAY = 86400000;
 
 export const S = {
   cfg: null, ui: {}, view: 'mail', fromSettings: false,
   emails: [], tasks: [], events: [], links: {}, urg: { threads: {}, senders: {} }, muted: [], mailNext: {}, acctFilter: '', mailDays: 14, mailMax: 100,
-  jira: [], cases: { list: [], q: '', scope: 'mine', sel: null, detail: null, form: null, meta: null, draft: '', ownerQ: '', owners: [] },
-  timer: null, ehTime: {}, sections: {}, att: {}, files: [], editing: null, editDraft: '', linkQ: '', taskQ: '', boardQ: '', boardMenu: false, boardOpened: false, defaultBoard: null, utl: null, mySections: [], boards: [], boardSrc: 'my', board: null, taskSel: null, taskDetail: null, draft: '', lastLoad: 0, teamView: false,
+  jira: [], cases: { list: [], q: '', scope: 'mine', sel: null, detail: null, form: null, meta: null, ownerQ: '', owners: [] },
+  timer: null, ehTime: {}, sections: {}, att: {}, files: [], completing: new Set(), taskQ: '', boardOpened: false, defaultBoard: null, utl: null, mySections: [], boards: [], boardSrc: 'my', board: null, taskSel: null, taskDetail: null, lastLoad: 0, teamView: false,
   sel: null, bodies: {}, ai: {}, aiPending: new Set(), aiErr: {},
   filter: 'all', q: '', showNoise: false, loading: false,
   calMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -62,7 +60,12 @@ export const fmtShort = (d) => {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
 };
 export const allTasks = () => [...S.tasks, ...S.jira]; // Asana tasks and Jira issues, same shape
-export const taskById = (gid) => allTasks().find((t) => t.gid === gid);
+// tasks by gid, rebuilt only when S.tasks or S.jira is replaced (so replace those arrays, don't push into them)
+let byId = new Map(), byIdFrom = [];
+export const taskById = (gid) => {
+  if (byIdFrom[0] !== S.tasks || byIdFrom[1] !== S.jira) { byId = new Map(allTasks().map((t) => [t.gid, t])); byIdFrom = [S.tasks, S.jira]; }
+  return byId.get(gid);
+};
 export const isJira = (gid) => String(gid || '').startsWith('jira:');
 export const tasksOn = () => S.cfg.asana.connected || S.cfg.jira.connected;
 export const acctOf = (id) => S.cfg.accounts.find((a) => a.id === id);
@@ -77,6 +80,8 @@ export const dueLabel = (t) => {
   return `Due ${Urgency.dueDate(t).toLocaleDateString([], { day: 'numeric', month: 'short' })}`;
 };
 export const dueClass = (t) => { const d = Urgency.daysUntil(t, new Date()); return d === null ? '' : d < 0 ? 'overdue' : d <= 1 ? 'soon' : ''; };
+export const URG_TONE = { urgent: 'red', high: 'orange', normal: 'gray', low: 'gray' };
+export const cap = (x) => x[0].toUpperCase() + x.slice(1);
 export const dueTone = (t) => ({ overdue: 'red', soon: 'orange' }[dueClass(t)] || 'gray');
 export const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 export const cx = (...c) => c.filter(Boolean).join(' ');

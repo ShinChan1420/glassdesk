@@ -1,9 +1,7 @@
 import Urgency from '../lib/urgency';
 import { S, render, store, cx, I, key, sameDay, fmtTime, htmlToText, allTasks, isJira, dueClass, openLink } from '../lib/core';
-import { calGrid, itemsByDay, setCalMonth, setHidden, isHiddenEv, declined, evStart, evEnd, gotoMail, gotoTask, showTasks } from '../lib/data';
-import { Resizer } from './App';
-import { TaskRow } from './Mail';
-import { RelatedMail } from './Tasks';
+import { calGrid, itemsByDay, setCalMonth, setHidden, isHiddenEv, declined, evStart, evEnd, gotoTask, showTasks } from '../lib/data';
+import { Resizer, TaskRow, MiniMail, RelatedMail } from './shared';
 
 const pick = (it, day) => (e) => {
   e.stopPropagation();
@@ -57,8 +55,6 @@ export default function Calendar() {
     </div><Resizer name="w-cal" dir="left" /></aside>
   </section>;
 }
-
-const MiniMail = ({ m }) => <a href="#" className="mini-mail" onClick={(e) => { e.preventDefault(); e.stopPropagation(); gotoMail(m.key); }}><b>{m.fromName}</b> {m.subject}</a>;
 
 function DayItem({ it }) {
   const open = S.calItem?.kind === it.kind && S.calItem?.id === it.id;

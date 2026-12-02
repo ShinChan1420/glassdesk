@@ -1,81 +1,72 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Urgency from '../lib/urgency';
 import { S, api, render, store, toast, Btn, cx, I, Avatar, fmtShort, isJira, tasksOn, allTasks, dueLabel, dueTone, kb, openLink } from '../lib/core';
 import {
-  loadBoard, myColumns, jiraColumns, homeBoard, allBoards, boardName, openTask, moveTask, threadsForTask, openDeps, taskUrl, timerGid, fmtDur,
-  startTimer, stopTimer, toggleComplete, loadSections, setSection, setCustomField, postComment, saveCommentEdit, addFiles, htmlLines, pickJiraTransition, gotoMail,
+  loadBoard, myColumns, jiraColumns, homeBoard, allBoards, boardName, openTask, moveTask, threadsForTask, openDeps, taskUrl, timerGid, fmtDur, matchesQuery,
+  startTimer, stopTimer, toggleComplete, loadSections, setSection, setCustomField, postComment, saveCommentEdit, htmlLines, pickJiraTransition,
 } from '../lib/data';
-import { Check, Clock, Resizer } from './App';
-import { matchesQuery } from './Mail';
+import { Check, Clock, Resizer, RelatedMail, CommentRow, Composer } from './shared';
+
+const isProject = (src) => src !== 'my' && src !== 'jira';
+
+// the columns as shown: Me view of a project board keeps my tasks plus other people's that block or wait on mine
+function shownColumns() {
+  const q = S.taskQ.trim();
+  const all = S.teamView || !isProject(S.boardSrc);
+  return (S.boardSrc === 'my' ? myColumns() : S.boardSrc === 'jira' ? jiraColumns() : S.board?.columns || [])
+    .map((c) => ({ ...c, tasks: c.tasks.filter((t) => (all || t.mine || t.blocksMe || t.waitsOnMe) && (!q || matchesQuery(t, q))) }))
+    .filter((c) => !q || c.tasks.length); // while searching, hide columns with no hits
+}
 
 export default function Tasks() {
-  // a click outside the board picker closes it
-  useEffect(() => {
-    const close = (e) => { if (S.boardMenu && !e.target.closest('.bpick')) { S.boardMenu = false; render(); } };
-    document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
-  }, []);
+  const loading = isProject(S.boardSrc) && (!S.board || S.board.src !== S.boardSrc || S.board.loading);
+  const cols = loading ? [] : shownColumns();
   return <section className="tasks">
-    <div className="pane glass board-pane"><BoardHead /><Board /></div>
-    <aside className="pane glass task-pane"><div className="scroll" id="task-detail" key={S.taskDetail?.gid || ''}><TaskDetail /></div><Resizer name="w-task" dir="left" /></aside>
+    <div className="pane glass board-pane"><BoardHead count={loading ? '' : `${cols.reduce((n, c) => n + c.tasks.length, 0)} ${S.taskQ.trim() ? 'found' : 'open'}`} /><Board cols={cols} loading={loading} /></div>
+    <aside className="pane glass task-pane"><div className="scroll" key={S.taskDetail?.gid || ''}><TaskDetail /></div><Resizer name="w-task" dir="left" /></aside>
   </section>;
 }
 
-const pickBoard = (gid) => { S.boardMenu = false; S.pickedBoard = true; loadBoard(gid); };
-
-function BoardHead() {
-  const q = S.boardQ.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = allBoards().filter((b) => q.every((w) => b.name.toLowerCase().includes(w)));
+function BoardHead({ count }) {
+  const [menu, setMenu] = useState(false);
+  const [q, setQ] = useState('');
+  const rows = allBoards().filter((b) => matchesQuery(b, q));
+  const pick = (gid) => { setMenu(false); S.pickedBoard = true; loadBoard(gid); };
   const setDefault = (e, gid) => { e.stopPropagation(); S.defaultBoard = gid; store.set('defaultBoard', gid); render(); toast(`${boardName(gid)} is now your default board`); };
-  const project = !['my', 'jira'].includes(S.boardSrc);
   const setTeam = (on) => { S.teamView = on; store.set('teamView', on); render(); };
   return <div className="board-head"><h2>Tasks</h2>
-    <div className="bpick">
-      <button className="field board-pick" onClick={() => { S.boardMenu = !S.boardMenu; S.boardQ = ''; render(); }}>{boardName(S.boardSrc)} <span className="caret">▾</span></button>
-      {S.boardMenu && <div className="bmenu"><input className="field search" type="search" autoFocus placeholder={`Search ${allBoards().length} boards`} value={S.boardQ}
-        onChange={(e) => { S.boardQ = e.target.value; render(); }} onKeyDown={(e) => { if (e.key === 'Enter' && rows[0]) pickBoard(rows[0].gid); }} />
-        <div className="bm-list">{rows.length ? rows.map((b) => <div key={b.gid} className={cx('bm-row', b.gid === S.boardSrc && 'cur')} onClick={() => pickBoard(b.gid)}>
+    {/* leaving the picker (click elsewhere, Tab, Escape) closes it */}
+    <div className="bpick" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false); }}>
+      <button className="field board-pick" onClick={() => { setMenu(!menu); setQ(''); }}>{boardName(S.boardSrc)} <span className="caret">▾</span></button>
+      {menu && <div className="bmenu"><input className="field search" type="search" autoFocus placeholder={`Search ${allBoards().length} boards`} value={q}
+        onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && rows[0]) pick(rows[0].gid); if (e.key === 'Escape') setMenu(false); }} />
+        <div className="bm-list" tabIndex={-1}>{rows.length ? rows.map((b) => <div key={b.gid} className={cx('bm-row', b.gid === S.boardSrc && 'cur')} onClick={() => pick(b.gid)}>
           <span className="bm-name">{b.name}</span><span className="muted">{b.n}</span>
           <button className={cx('star', b.gid === homeBoard() && 'on')} onClick={(e) => setDefault(e, b.gid)} title={b.gid === homeBoard() ? 'Default board' : 'Make this my default board'}>{b.gid === S.defaultBoard ? '★' : '☆'}</button>
         </div>) : <div className="col-empty">No board matches</div>}</div></div>}
     </div>
-    {S.boardSrc !== homeBoard() && <button className="btn tiny ghost" onClick={() => pickBoard(homeBoard())} title={`Back to ${boardName(S.defaultBoard)}`}>★ Default</button>}
-    {project && <div className="seg mini" role="group" aria-label="Whose tasks">
+    {S.boardSrc !== homeBoard() && <button className="btn tiny ghost" onClick={() => pick(homeBoard())} title={`Back to ${boardName(S.defaultBoard)}`}>★ Default</button>}
+    {isProject(S.boardSrc) && <div className="seg mini" role="group" aria-label="Whose tasks">
       <button className={S.teamView ? '' : 'on'} onClick={() => setTeam(false)} title="Only tasks assigned to you">Me</button>
       <button className={S.teamView ? 'on' : ''} onClick={() => setTeam(true)} title="Everyone's tasks on this board">Team</button></div>}
-    <span className="muted" id="board-count">{boardCount()}</span>
+    <span className="muted">{count}</span>
     <input className="field search" type="search" placeholder="Search tasks" value={S.taskQ} onChange={(e) => { S.taskQ = e.target.value; render(); }} />
   </div>;
 }
 
 let dragGid = null;
 
-// the columns as shown: Me view of a project board keeps my tasks plus other people's that block or wait on mine
-function shownColumns() {
-  const q = S.taskQ.trim();
-  const me = S.cfg.asana.user?.gid, mine = new Set(S.tasks.map((t) => t.gid));
-  const all = S.teamView || S.boardSrc === 'my' || S.boardSrc === 'jira';
-  const shown = (t) => all || t.assignee?.gid === me || mine.has(t.gid) || t.blocksMe || t.waitsOnMe;
-  return (S.boardSrc === 'my' ? myColumns() : S.boardSrc === 'jira' ? jiraColumns() : S.board?.columns || [])
-    .map((c) => ({ ...c, tasks: c.tasks.filter((t) => shown(t) && (!q || matchesQuery(t, q))) }))
-    .filter((c) => !q || c.tasks.length); // while searching, hide columns with no hits
-}
-const boardCount = () => `${shownColumns().reduce((n, c) => n + c.tasks.length, 0)} ${S.taskQ.trim() ? 'found' : 'open'}`;
-
-function Board() {
+function Board({ cols, loading }) {
   const [dropCol, setDropCol] = useState(null);
   if (!tasksOn()) return <div className="board"><div className="empty big">Connect Asana or Jira in Settings to see your boards.</div></div>;
-  const loading = !['my', 'jira'].includes(S.boardSrc) && (!S.board || S.board.src !== S.boardSrc || S.board.loading);
   if (loading || (S.loading && !allTasks().length)) return <div className="board"><div className="empty">Loading board…</div></div>;
-  const q = S.taskQ.trim();
-  const cols = shownColumns();
   const over = (c) => (e) => { if (!dragGid || c.gid === 'none') return; e.preventDefault(); setDropCol(c.gid); };
   const drop = (c) => (e) => { if (!dragGid || c.gid === 'none') return; e.preventDefault(); setDropCol(null); moveTask(dragGid, c.gid); };
-  return <div className="board" id="board" onDragEnd={() => { dragGid = null; S.dragging = null; setDropCol(null); render(); }}>
+  return <div className="board" onDragEnd={() => { dragGid = null; S.dragging = null; setDropCol(null); render(); }}>
     {cols.length ? cols.map((c) => <div key={c.gid} className={cx('col', dropCol === c.gid && 'drop')} onDragOver={over(c)} onDrop={drop(c)}>
       <div className="col-head"><b>{c.name}</b><span className="muted">{c.tasks.length}</span></div>
       <div className="col-body">{c.tasks.length ? c.tasks.map((t) => <TaskCard key={t.gid} t={t} />) : <div className="col-empty">No open tasks</div>}</div>
-    </div>) : <div className="empty">{q ? 'No matching tasks' : 'This board has no sections.'}</div>}
+    </div>) : <div className="empty">{S.taskQ.trim() ? 'No matching tasks' : 'This board has no sections.'}</div>}
   </div>;
 }
 
@@ -92,7 +83,7 @@ function TaskCard({ t }) {
   const other = !S.teamView && (t.blocksMe || t.waitsOnMe);
   const blockedBy = openDeps(t.dependencies).length, blocking = openDeps(t.dependents).length;
   const someoneElse = !isJira(t.gid) && t.assignee && t.assignee.gid !== S.cfg.asana.user?.gid;
-  return <div className={cx('tc', S.completing?.has(t.gid) && 'done')}>{!other && <Check t={t} />}
+  return <div className={cx('tc', S.completing.has(t.gid) && 'done')}>{!other && <Check t={t} />}
     <button className={cx('tcard', other && 'other', S.taskSel === t.gid && 'sel', !other && S.dragging === t.gid && 'dragging')} onClick={other ? openLink(taskUrl(t)) : () => openTask(t.gid)}
       draggable={!other} onDragStart={other ? undefined : (e) => {
         dragGid = t.gid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.gid);
@@ -140,13 +131,8 @@ function TaskDetail() {
     <RelatedMail gid={t.gid} />
     <div className="sub">Comments {d.comments.length || ''}</div>
     {d.comments.length ? d.comments.map((c) => <Comment key={c.gid} c={c} />) : <p className="muted">No comments yet.</p>}
-    <Composer files placeholder={`Comment as ${S.cfg.asana.user?.name || 'you'}… paste or drop pictures and files here (Ctrl+Enter to post)`} />
+    <Composer files onPost={postComment} placeholder={`Comment as ${S.cfg.asana.user?.name || 'you'}… paste or drop pictures and files here (Ctrl+Enter to post)`} />
   </>;
-}
-
-export function RelatedMail({ gid }) {
-  const mails = threadsForTask(gid);
-  return mails.length ? <><div className="sub">Related mail</div>{mails.map((m) => <a key={m.key} href="#" className="mini-mail" onClick={(e) => { e.preventDefault(); gotoMail(m.key); }}><b>{m.fromName}</b> {m.subject}</a>)}</> : null;
 }
 
 function EverhourControls({ gid }) {
@@ -193,45 +179,22 @@ function Attachments({ gid }) {
 
 // your own comments can be edited in place (Asana only lets the author edit a comment)
 function Comment({ c }) {
+  const [draft, setDraft] = useState(null); // null: not editing
   const mine = c.created_by?.gid && c.created_by.gid === S.cfg.asana.user?.gid;
-  const editing = mine && S.editing === c.gid;
-  const ref = useRef(null);
-  useEffect(() => { if (editing) { const ta = ref.current; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } }, [editing]);
-  const save = () => saveCommentEdit(c, S.editDraft);
-  return <div className="comment">
-    {c.created_by ? <Avatar name={c.created_by.name} cls="sm" /> : <span className="avatar sm" style={{ '--h': 7 }}>{I.spark}</span>}
-    <div><div><b>{c.created_by?.name || 'Asana automation'}</b> <span className="muted">{fmtShort(new Date(c.created_at))}{c.is_edited ? ' · edited' : ''}</span>
-      {mine && !editing && <button className="link-btn" onClick={() => { S.editing = c.gid; S.editDraft = c.text; render(); }}>Edit</button>}</div>
-      {editing ? <>
-        <textarea className="field" ref={ref} rows={3} value={S.editDraft} onChange={(e) => { S.editDraft = e.target.value; render(); }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); save().catch((err) => toast(err.message)); } if (e.key === 'Escape') { S.editing = null; render(); } }} />
-        <div className="row end"><button className="btn tiny ghost" onClick={() => { S.editing = null; render(); }}>Cancel</button><Btn className="btn tiny primary" busy="Saving…" onClick={save}>Save</Btn></div>
-      </> : <p>{c.text}</p>}</div>
-  </div>;
-}
-
-// comment box; Asana's also takes pasted, dropped or picked files
-function Composer({ files, placeholder }) {
-  const [drop, setDrop] = useState(false);
-  const btn = useRef(null);
-  const post = () => postComment(S.draft);
-  const paste = (e) => {
-    if (!files || !e.clipboardData?.files?.length) return;
-    if (!e.clipboardData.getData('text')) e.preventDefault(); // a pure picture/file paste: don't also paste text
-    addFiles(e.clipboardData.files);
+  const save = async () => { await saveCommentEdit(c, draft); setDraft(null); };
+  const keys = (e) => {
+    if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); save().catch((err) => toast(err.message)); }
+    if (e.key === 'Escape') setDraft(null);
   };
-  const dragOver = (e) => { if (files && e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDrop(true); } };
-  const dropped = (e) => { if (!files || !e.dataTransfer?.files?.length) return; e.preventDefault(); setDrop(false); addFiles(e.dataTransfer.files); };
-  return <div className={cx('composer', drop && 'drop')} onDragOver={dragOver} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDrop(false); }} onDrop={dropped}>
-    <textarea className="field" rows={3} placeholder={placeholder} value={S.draft} onPaste={paste}
-      onChange={(e) => { S.draft = e.target.value; render(); }} onKeyDown={(e) => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); btn.current?.click(); } }} />
-    {files && <div className="pending">{S.files.map((f, i) => <span key={i} className="pend">{f.preview ? <img src={f.preview} alt="" /> : I.clip}<span>{f.name}</span><span className="muted">{kb(f.size)}</span>
-      <button className="chip-x" title="Remove" onClick={() => { S.files = S.files.filter((_, j) => j !== i); render(); }}>×</button></span>)}</div>}
-    <div className="row end">
-      {files && <label className="btn ghost tiny attach-btn" title="Attach files">{I.clip}Attach<input type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} /></label>}
-      <Btn className="btn primary tiny" busy={S.files.length ? 'Uploading…' : 'Posting…'} onClick={post} ref={btn}>Comment</Btn>
-    </div>
-  </div>;
+  return <CommentRow name={c.created_by?.name || 'Asana automation'} avatar={!c.created_by && <span className="avatar sm" style={{ '--h': 7 }}>{I.spark}</span>}
+    meta={`${fmtShort(new Date(c.created_at))}${c.is_edited ? ' · edited' : ''}`}
+    action={mine && draft === null && <button className="link-btn" onClick={() => setDraft(c.text)}>Edit</button>}>
+    {draft === null ? <p>{c.text}</p> : <>
+      <textarea className="field" rows={3} autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={keys}
+        onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)} />
+      <div className="row end"><button className="btn tiny ghost" onClick={() => setDraft(null)}>Cancel</button><Btn className="btn tiny primary" busy="Saving…" onClick={save}>Save</Btn></div>
+    </>}
+  </CommentRow>;
 }
 
 // ---------- Jira issue ----------
@@ -252,9 +215,8 @@ function JiraDetail({ d }) {
     {d.issue.renderedFields?.description && <><div className="sub">Description</div><p className="t-notes">{htmlLines(d.issue.renderedFields.description)}</p></>}
     <RelatedMail gid={t.gid} />
     <div className="sub">Comments {d.comments.length || ''}</div>
-    {d.comments.length ? d.comments.map((c) => <div key={c.id} className="comment"><Avatar name={c.author?.displayName || 'Jira'} cls="sm" />
-      <div><div><b>{c.author?.displayName || 'Jira'}</b> <span className="muted">{fmtShort(new Date(c.created))}</span></div><p>{c.renderedBody ? htmlLines(c.renderedBody) : c.plain || ''}</p></div></div>)
+    {d.comments.length ? d.comments.map((c) => <CommentRow key={c.id} name={c.author?.displayName || 'Jira'} meta={fmtShort(new Date(c.created))}><p>{c.renderedBody ? htmlLines(c.renderedBody) : c.plain || ''}</p></CommentRow>)
       : <p className="muted">No comments yet.</p>}
-    <Composer placeholder={`Comment as ${S.cfg.jira.user?.name || 'you'}… (Ctrl+Enter to post)`} />
+    <Composer onPost={postComment} placeholder={`Comment as ${S.cfg.jira.user?.name || 'you'}… (Ctrl+Enter to post)`} />
   </>;
 }

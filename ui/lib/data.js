@@ -2,7 +2,7 @@
 // functions mutate S, then call render().
 import Urgency from './urgency';
 import Sources from './sources';
-import { S, api, render, toast, store, clean, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, acctOf, primaryGoogle } from './core';
+import { S, api, render, toast, store, clean, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, acctOf, primaryGoogle, providerName } from './core';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const GRAPH = 'https://graph.microsoft.com/v1.0/me';
@@ -10,7 +10,6 @@ const GCAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); // only for the email iframe document
 
 // ---------- mail ----------
-function header(msg, name) { return msg.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || ''; }
 
 // Each account fetches up to `want` threads not in `known` (mail keys), newest first. `cursor` '' = first page.
 // next: where to resume ('' or a page token / Graph nextLink), or null when that inbox is exhausted.
@@ -61,7 +60,7 @@ async function fetchOutlook(a, want, cursor, known) {
 
 // every account in parallel, merged newest first; one failing account doesn't empty the inbox
 // ponytail: "Load more" takes `want` from every account that has more, not `want` in total
-export async function fetchMail(want, cursors, known) {
+async function fetchMail(want, cursors, known) {
   const rs = await Promise.all(S.cfg.accounts.filter((a) => cursors[a.id] !== null).map((a) =>
     (a.provider === 'microsoft' ? fetchOutlook : fetchGmail)(a, want, cursors[a.id] || '', known)
       .then((r) => ({ id: a.id, ...r }))
@@ -92,7 +91,7 @@ export async function loadMore() {
 
 const b64 = (d) => d.replace(/-/g, '+').replace(/_/g, '/');
 const decodePart = (d) => new TextDecoder().decode(Uint8Array.from(atob(b64(d)), (c) => c.charCodeAt(0)));
-const partHeader = (p, name) => p.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || '';
+const partHeader = (p, name) => p?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || '';
 
 // The whole conversation, oldest first, with every picture as a data: URL:
 // inline ones (cid:, e.g. signatures and pasted screenshots) and picture attachments.
@@ -100,7 +99,7 @@ async function gmailThread(email) {
   const th = await api.mail(email.acct, `${GMAIL}/threads/${email.threadId}?format=full`);
   let budget = 30; // ponytail: at most 30 pictures (5 MB each) per thread
   return Promise.all(th.messages.map(async (m) => {
-    const msg = { id: m.id, from: header(m, 'From'), date: new Date(+m.internalDate), snippet: decodeEntities(m.snippet), html: '', text: '', images: [] };
+    const msg = { id: m.id, from: partHeader(m.payload, 'From'), date: new Date(+m.internalDate), snippet: decodeEntities(m.snippet), html: '', text: '', images: [] };
     const walk = (p) => {
       if (!p) return;
       if (p.mimeType?.startsWith('image/')) msg.images.push({ part: p, cid: partHeader(p, 'Content-ID').replace(/[<>]/g, ''), name: p.filename || 'image' });
@@ -237,7 +236,10 @@ export function mutedSources(list) {
 
 // Same sender + same subject (ignoring Re:/Fwd:) = one row. Gmail sometimes files the same email,
 // e.g. a calendar update sent twice, as separate threads; opening the row marks all of them read.
-const dupKey = (m) => `${m.fromAddr}|${m.subject.replace(/^((re|fwd?|fw)\s*:\s*)+/i, '').trim().toLowerCase()}`;
+export const baseSubject = (m) => m.subject.replace(/^((re|fwd?|fw)\s*:\s*)+/i, '').trim();
+// what a task or case made from an email says about it
+const mailNotes = (m, line) => `From: ${m.from}\n${line}\n${providerName(m.provider)}: ${m.webUrl}\n\n${S.ai[aiKey(m)]?.summary || m.snippet}`;
+const dupKey = (m) => `${m.fromAddr}|${baseSubject(m).toLowerCase()}`;
 let groupMap = new Map(), groupedFrom = null;
 function regroup() {
   if (groupedFrom === S.emails) return;
@@ -281,7 +283,6 @@ async function markRead(m) {
 export const markSelectedRead = () => { const m = selectedEmail(); if (m) markRead(m); };
 
 export function openMail(k) {
-  if (S.sel !== k) S.linkQ = '';
   S.sel = k;
   render();
   const m = selectedEmail();
@@ -357,12 +358,13 @@ export async function loadBoard(src) {
       const col = byGid.get(t.memberships?.find((m) => m.project?.gid === src)?.section?.gid);
       if (col) colOf.set(t.gid, col);
       const isMine = t.assignee?.gid === me || mine.has(t.gid);
+      t.mine = isMine;
       t.blocksMe = !isMine && (t.dependents || []).some((d) => mine.has(d.gid));
       t.waitsOnMe = !isMine && (t.dependencies || []).some((d) => mine.has(d.gid));
       if (col) { col.tasks.push(t); placed.add(t.gid); }
     }
     // my subtasks go in their parent's column (the project endpoint only lists top-level tasks)
-    for (const t of S.tasks) if (!placed.has(t.gid) && t.parent && colOf.has(t.parent.gid)) colOf.get(t.parent.gid).tasks.push(t);
+    for (const t of S.tasks) if (!placed.has(t.gid) && t.parent && colOf.has(t.parent.gid)) colOf.get(t.parent.gid).tasks.push({ ...t, mine: true });
     if (S.boardSrc === src) S.board = { src, loading: false, columns: cols };
   } catch (e) { toast(clean(e)); S.board = { src, loading: false, columns: [] }; }
   render();
@@ -410,7 +412,7 @@ export async function gotoTask(gid) {
 
 export async function openTask(gid) {
   if (isJira(gid)) return openJira(gid);
-  S.taskSel = gid; S.draft = ''; S.editing = null; S.files = []; S.taskDetail = { gid, loading: true };
+  S.taskSel = gid; S.files = []; S.taskDetail = { gid, loading: true };
   loadAttachments(gid);
   loadTaskTime(gid);
   render();
@@ -425,13 +427,13 @@ export async function openTask(gid) {
 }
 
 export async function createTaskFromMail(m, name) {
-  name ||= m.subject.replace(/^((re|fwd?|fw)\s*:\s*)+/i, '');
-  const notes = `From: ${m.from}\nSubject: ${m.subject}\n${m.provider === 'microsoft' ? 'Outlook' : 'Gmail'}: ${m.webUrl}\n\n${S.ai[aiKey(m)]?.summary || m.snippet}`;
+  name ||= baseSubject(m);
+  const notes = mailNotes(m, `Subject: ${m.subject}`);
   const r = await api.asana('/tasks?opt_fields=name,due_on,due_at,notes,permalink_url,modified_at,projects.name', {
     method: 'POST',
     body: JSON.stringify({ data: { name, notes, assignee: S.cfg.asana.user.gid, workspace: S.cfg.asana.workspaceGid } }),
   });
-  S.tasks.push(r.data);
+  S.tasks = [...S.tasks, r.data]; // a new array: taskById caches by array
   await setLinks(m.key, [...(S.links[m.key] || []), r.data.gid]);
   toast(`Created “${name}” in Asana and linked it`);
 }
@@ -483,26 +485,26 @@ function dropTask(gid) {
 // Like Asana: the tick turns green and the row fades while it saves, then leaves; it stays if the save fails
 export async function completeTask(gid) {
   const name = (taskById(gid) || boardCopies(gid)[0])?.name || 'task';
-  S.completing = new Set(S.completing).add(gid); render();
+  S.completing.add(gid); render();
   try {
     if (isJira(gid)) await transitionJira(gid, (x) => x.to?.statusCategory?.key === 'done'); // also drops it from S.jira
     else await api.asana(`/tasks/${gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: true } }) });
     dropTask(gid);
     if (S.taskSel === gid) { if (isJira(gid)) openJira(gid); else if (S.taskDetail?.task) S.taskDetail.task.completed = true; }
-    toast(`Completed "${name}"`);
+    toast(S.taskSel === gid && !isJira(gid) ? `Completed "${name}". Click Completed to reopen it.` : `Completed "${name}"`);
   } catch (e) { toast(`Couldn't complete it: ${clean(e)}`); }
   S.completing.delete(gid); render();
 }
 
 // the Completed / Mark complete button in the task panel (also reopens)
 export async function toggleComplete() {
-  const t = S.taskDetail.task, done = !t.completed;
-  await api.asana(`/tasks/${t.gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: done } }) });
-  t.completed = done;
-  if (done) dropTask(t.gid);
-  else if (t.assignee?.gid === S.cfg.asana.user?.gid && !S.tasks.some((x) => x.gid === t.gid)) S.tasks.push(t);
+  const t = S.taskDetail.task;
+  if (!t.completed) return completeTask(t.gid);
+  await api.asana(`/tasks/${t.gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: false } }) });
+  t.completed = false;
+  if (t.assignee?.gid === S.cfg.asana.user?.gid && !S.tasks.some((x) => x.gid === t.gid)) S.tasks = [...S.tasks, t];
   render();
-  toast(done ? `Completed "${t.name}". Click Completed to reopen it.` : 'Task reopened');
+  toast('Task reopened');
 }
 
 export function setSection(pg, sec) {
@@ -536,7 +538,7 @@ export async function postComment(text) {
   if (isJira(gid)) {
     if (!text) throw new Error('Write a comment first');
     const r = await api.jira(`/issue/${encodeURIComponent(gid.slice(5))}/comment?expand=renderedBody`, { method: 'POST', body: JSON.stringify({ body: Sources.adf(text) }) });
-    if (S.taskDetail?.gid === gid) { S.taskDetail.comments.push({ ...r, plain: text }); S.draft = ''; render(); }
+    if (S.taskDetail?.gid === gid) { S.taskDetail.comments.push({ ...r, plain: text }); render(); }
     toast('Comment posted to Jira');
     return;
   }
@@ -546,7 +548,7 @@ export async function postComment(text) {
   const r = await api.asana(`/tasks/${gid}/stories?opt_fields=type,text,created_at,created_by.name,is_edited`, {
     method: 'POST', body: JSON.stringify({ data: { text } }),
   });
-  if (S.taskDetail?.gid === gid) { S.taskDetail.comments.push(r.data); S.draft = ''; render(); }
+  if (S.taskDetail?.gid === gid) { S.taskDetail.comments.push(r.data); render(); }
   toast('Comment posted to Asana');
 }
 
@@ -557,7 +559,7 @@ export async function saveCommentEdit(c, text) {
     await api.asana(`/stories/${c.gid}`, { method: 'PUT', body: JSON.stringify({ data: { text } }) });
     c.text = text; c.is_edited = true;
   }
-  S.editing = null; render(); toast('Comment updated in Asana');
+  render(); toast('Comment updated in Asana');
 }
 
 // ---------- task attachments ----------
@@ -609,7 +611,7 @@ export function jiraColumns() {
 }
 
 export async function openJira(gid) {
-  S.taskSel = gid; S.draft = ''; S.files = []; S.taskDetail = { gid, loading: true };
+  S.taskSel = gid; S.files = []; S.taskDetail = { gid, loading: true };
   render();
   const k = gid.slice(5);
   try {
@@ -669,7 +671,7 @@ export const fmtClock = (s) => [Math.floor(s / 3600), Math.floor((s % 3600) / 60
 export const fmtDur = (s) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`; };
 const ehError = (e) => (clean(e) === 'NOT_IN_EVERHOUR' ? "This task isn't in Everhour yet. Connect its Asana project in Everhour first." : clean(e));
 
-export async function loadTimer() {
+async function loadTimer() {
   if (!S.cfg.everhour?.connected) { S.timer = null; return; }
   const t = await api.everhour('/timers/current');
   S.timer = t?.status === 'active' ? { ...t, at: Date.now() } : null;
@@ -693,6 +695,13 @@ export async function stopTimer() {
   S.timer = null; render();
   if (gid) loadTaskTime(gid);
   toast('Timer stopped, time saved to Everhour');
+}
+
+// every typed word must appear in the task name or its project names (any order, any case)
+export function matchesQuery(t, q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = `${t.name} ${(t.projects || []).map((p) => p.name).join(' ')}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
 }
 
 // ---------- calendar ----------
@@ -722,7 +731,7 @@ function calRange() {
   return [from, to];
 }
 
-export async function loadEvents() {
+async function loadEvents() {
   const g = primaryGoogle();
   if (!g) { S.events = []; return; }
   const [from, to] = calRange();
@@ -756,15 +765,19 @@ export function itemsByDay() {
 export const aiKey = (m) => `${m.key}:${m.id}`; // account + thread + newest message: a new reply means a fresh read
 export const linkedTasks = (m) => (S.links[m.key] || []).map(taskById).filter(Boolean);
 
-export function relatedTasks(m) {
+function relatedTasks(m) {
   const out = new Map();
   linkedTasks(m).forEach((t) => out.set(t.gid, t));
   (S.ai[aiKey(m)]?.suggestions || []).filter((s) => s.confidence === 'high').forEach((s) => { const t = taskById(s.task_gid); if (t) out.set(t.gid, t); });
   if (Urgency.isAsanaNotification(m.from)) Urgency.matchTasks(m, S.tasks).forEach((t) => out.set(t.gid, t));
   return [...out.values()];
 }
-export const threadsForTask = (gid) => S.emails.filter((m) => (S.links[m.key] || []).includes(gid) || relatedTasks(m).some((t) => t.gid === gid));
 
+// emails per task gid (linked or related), rebuilt by rescore: matching every task against every email per redraw is too slow
+let mailsByTask = new Map();
+export const threadsForTask = (gid) => mailsByTask.get(gid) || [];
+
+// call after emails, links, AI reads, urgency rules or tasks change
 export function rescore() {
   const now = new Date();
   const soon = new Set();
@@ -772,24 +785,24 @@ export function rescore() {
     const st = evStart(e);
     if (st > now && st - now < DAY) (e.attendees || []).forEach((a) => !a.self && soon.add(a.email.toLowerCase()));
   }
+  const byTask = new Map();
   for (const m of S.emails) {
-    const auto = Urgency.scoreEmail(m, { linkedTasks: relatedTasks(m), meetingSoonWith: soon, ai: S.ai[aiKey(m)], now });
+    const related = relatedTasks(m);
+    const auto = Urgency.scoreEmail(m, { linkedTasks: related, meetingSoonWith: soon, ai: S.ai[aiKey(m)], now });
     m.u = Urgency.applyOverride(auto, S.urg.threads[m.key], S.urg.senders[m.fromAddr]);
+    for (const gid of new Set([...(S.links[m.key] || []), ...related.map((t) => t.gid)])) byTask.set(gid, [...(byTask.get(gid) || []), m]);
   }
+  mailsByTask = byTask;
 }
 
-export function signalGids() {
-  const s = new Set(Object.values(S.links).flat());
-  for (const m of S.emails) relatedTasks(m).forEach((t) => s.add(t.gid));
-  return s;
-}
+const signalGids = () => new Set([...Object.values(S.links).flat(), ...mailsByTask.keys()]);
 
 // tasks worth attention now (Focus pane, Priority tab, widget), most pressing first
 export function rankedTasks(maxRank = 9) {
   const linked = signalGids(), now = new Date(), far = 8.64e15;
-  return allTasks().map((t) => ({ t, s: Urgency.taskSignal(t, linked, now) }))
+  return allTasks().map((t) => ({ t, s: Urgency.taskSignal(t, linked, now), due: +(Urgency.dueDate(t) || far) }))
     .filter((x) => maxRank >= 9 || (x.s.signal && x.s.rank <= maxRank))
-    .sort((a, b) => a.s.rank - b.s.rank || (Urgency.dueDate(a.t) || far) - (Urgency.dueDate(b.t) || far));
+    .sort((a, b) => a.s.rank - b.s.rank || a.due - b.due);
 }
 export const attentionMail = () => heads(S.emails).filter((m) => m.u && m.u.level !== 'normal' && !isNoise(m)).sort((a, b) => b.u.score - a.u.score);
 
@@ -912,7 +925,7 @@ export async function caseMeta() {
 export async function openCase(id) {
   if (!Sources.sfId(id)) return;
   const c = S.cases;
-  c.sel = id; c.form = null; c.draft = ''; c.ownerQ = ''; c.owners = []; c.detail = { id, loading: true };
+  c.sel = id; c.form = null; c.ownerQ = ''; c.owners = []; c.detail = { id, loading: true };
   render();
   try {
     const [rec, com] = await Promise.all([
@@ -956,7 +969,6 @@ export async function commentCase(text) {
   text = text.trim();
   if (!text) throw new Error('Write a comment first');
   await api.sf('/sobjects/CaseComment', { method: 'POST', body: JSON.stringify({ ParentId: id, CommentBody: text }) });
-  S.cases.draft = '';
   toast('Comment posted to Salesforce');
   openCase(id);
 }
@@ -966,8 +978,8 @@ export async function caseFromMail(m) {
   try { meta = await caseMeta(); } catch (e) { toast(clean(e)); return; }
   const urgent = m.u?.level === 'urgent' && meta.priority.find((p) => /critical|urgent|high/i.test(p));
   S.cases.form = {
-    Subject: m.subject.replace(/^((re|fwd?|fw)\s*:\s*)+/i, ''), fromMail: m.subject, Priority: urgent || meta.defPriority,
-    Description: `From: ${m.from}\nReceived: ${m.date.toLocaleString()} in ${m.mailbox}\n${m.provider === 'microsoft' ? 'Outlook' : 'Gmail'}: ${m.webUrl}\n\n${S.ai[aiKey(m)]?.summary || m.snippet}`,
+    Subject: baseSubject(m), fromMail: m.subject, Priority: urgent || meta.defPriority,
+    Description: mailNotes(m, `Received: ${m.date.toLocaleString()} in ${m.mailbox}`),
   };
   S.view = 'cases'; render();
   if (!S.cases.loaded) loadCases();
@@ -991,11 +1003,8 @@ export async function setTheme(patch) { S.ui = await api.setTheme(patch); applyT
 
 // ---------- start-up ----------
 export async function boot() {
-  S.cfg = await api.config();
+  [S.cfg, S.links, S.urg, S.muted, S.pic] = await Promise.all([api.config(), api.links(), api.urgency(), api.filters(), api.wallpaper()]);
   S.ui = S.cfg.ui;
-  S.links = await api.links();
-  S.urg = await api.urgency();
-  S.muted = await api.filters();
   S.mailDays = store.get('mailDays') ?? 14;
   S.mailMax = store.get('mailMax') ?? 100;
   S.teamView = store.get('teamView') === true;
@@ -1007,7 +1016,6 @@ export async function boot() {
   // urgent-mail notices recorded before multi-account used bare Gmail thread ids
   const seen = store.get('seenUrgent'), g = primaryGoogle();
   if (g && seen?.some((k) => !k.includes('|'))) store.set('seenUrgent', seen.map((k) => (k.includes('|') ? k : Sources.mailKey(g.id, k))));
-  S.pic = await api.wallpaper();
   applyTheme();
   api.onUi((ui) => { S.ui = ui; render(); });
   api.onLinks((links) => { S.links = links; rescore(); render(); });

@@ -1,8 +1,8 @@
-import { S, api, render, store, toast, clean, Btn, cx, I, providerName } from '../lib/core';
-import { loadAll, setTheme, applyTheme, setMuted } from '../lib/data';
+import { S, api, render, store, toast, clean, Btn, cx, I, providerName, openLink } from '../lib/core';
+import { loadAll, setTheme, applyTheme, setMuted, rescore } from '../lib/data';
 
 const val = (id) => document.getElementById(id).value; // setup fields are uncontrolled: read when you click
-const A = ({ url, children }) => <a href="#" onClick={(e) => { e.preventDefault(); api.open(url); }}>{children}</a>;
+const A = ({ url, children }) => <a href="#" onClick={openLink(url)}>{children}</a>;
 const connect = (fn) => async () => { S.cfg = await fn(); render(); };
 
 const BG_CHOICES = [['aurora', 'Aurora'], ['morandi', 'Morandi'], ['mist', 'Mist'], ['graphite', 'Graphite'], ['transparent', 'Transparent'], ['picture', 'Your picture']];
@@ -41,7 +41,7 @@ function Accounts() {
     S.cfg = await api.accountRemove(id);
     S.emails = S.emails.filter((m) => m.acct !== id); delete S.mailNext[id];
     if (S.acctFilter === id) S.acctFilter = '';
-    render();
+    rescore(); render();
   };
   return <Card badge="✉" badgeCls="g" title="Mail accounts" sub="Gmail and Outlook in one inbox, as many accounts as you like. Calendar comes from your first Gmail account."
     status={list.length ? <span className="status ok">{list.length} connected</span> : <span className="status">Required</span>}>
@@ -213,7 +213,7 @@ function Everhour() {
 }
 
 function MailSettings() {
-  const setRange = (k, storeKey) => (e) => { S[k] = +e.target.value; store.set(storeKey, S[k]); S.emails = []; render(); }; // start fresh with the new range on the next load
+  const setRange = (k, storeKey) => (e) => { S[k] = +e.target.value; store.set(storeKey, S[k]); S.emails = []; rescore(); render(); }; // start fresh with the new range on the next load
   const add = () => {
     const v = val('mute-add').trim().toLowerCase().replace(/^@/, '');
     if (!/^[^\s@]+(@[^\s@]+)?\.[^\s@]+$/.test(v) && !/^[^\s@]+@[^\s@]+$/.test(v)) { toast('Enter an email address or a domain like everhour.com'); return; }

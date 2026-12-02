@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { S, api, render, useRender, store, cx, fmtTime, fmtShort, sameDay, DAY, I, Avatar, tasksOn, openLink, dueClass } from '../lib/core';
+import { S, api, render, useRender, cx, fmtTime, fmtShort, sameDay, DAY, I, Avatar, tasksOn, openLink } from '../lib/core';
 import {
-  boot, loadAll, gotoMail, gotoTask, showTasks, showCases, completeTask, rankedTasks, attentionMail, aiKey, groupUnread, visibleEmails, openMail,
-  timerGid, elapsed, fmtClock, stopTimer, evStart, evEnd, declined, isHiddenEv,
+  boot, loadAll, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, aiKey, groupUnread, visibleEmails, openMail,
+  timerGid, stopTimer, evStart, evEnd, declined, isHiddenEv,
 } from '../lib/data';
 import Mail from './Mail';
 import Tasks from './Tasks';
 import Calendar from './Calendar';
 import Cases from './Cases';
 import Setup from './Setup';
+import { Clock, Check, FocusItem, LevelChip } from './shared';
 
 let booted = false; // React runs effects twice in development; start once
 
@@ -27,7 +28,6 @@ export default function App() {
     const onKey = (e) => {
       if (e.key === 'Escape' && S.lightbox) { S.lightbox = null; render(); return; }
       if (e.key === 'Escape' && S.closeAsk) { S.closeAsk = false; render(); return; }
-      if (e.key === 'Escape' && S.boardMenu) { S.boardMenu = false; render(); return; }
       if (S.view !== 'mail' || S.ui.widget || e.target.matches('input,select,textarea')) return;
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       const { list } = visibleEmails();
@@ -43,19 +43,12 @@ export default function App() {
   const widget = S.ui.widget && S.view !== 'setup';
   const View = { priority: Priority, mail: Mail, calendar: Calendar, tasks: Tasks, cases: Cases, setup: Setup }[S.view] || Mail;
   return <>
-    <header className="titlebar" id="titlebar"><Titlebar /></header>
+    <header className="titlebar"><Titlebar /></header>
     <main id="app">{widget ? <Widget /> : <View />}</main>
     <div id="toast" className={S.toastOn ? 'show' : ''} role="status" aria-live="polite">{S.toast}</div>
     {S.closeAsk && <CloseDialog />}
-    {S.lightbox && <div className="lightbox" id="lightbox" onClick={() => { S.lightbox = null; render(); }}><img src={S.lightbox.src} alt={S.lightbox.name} /><span className="lb-name">{S.lightbox.name}</span></div>}
+    {S.lightbox && <div className="lightbox" onClick={() => { S.lightbox = null; render(); }}><img src={S.lightbox.src} alt={S.lightbox.name} /><span className="lb-name">{S.lightbox.name}</span></div>}
   </>;
-}
-
-// ticks every second, like Everhour, without redrawing the rest of the app
-export function Clock() {
-  const [, tick] = useState(0);
-  useEffect(() => { const t = setInterval(() => { if (!document.hidden) tick((n) => n + 1); }, 1000); return () => clearInterval(t); }, []);
-  return <span className="timer-txt">{fmtClock(elapsed())}</span>;
 }
 
 const TABS = [['priority', 'Priority'], ['mail', 'Mail'], ['calendar', 'Calendar'], ['tasks', 'Tasks']];
@@ -88,20 +81,13 @@ function Titlebar() {
   </>;
 }
 
-export const Check = ({ t }) => <button className="tc-check" title="Mark complete" aria-label={`Mark ${t.name} complete`} disabled={S.completing?.has(t.gid)}
-  onClick={(e) => { e.stopPropagation(); completeTask(t.gid); }}>{I.check}</button>;
-
-// one task in Focus, Priority and the widget
-export const FocusItem = ({ t, s }) => <a href="#" className="focus-item" onClick={(e) => { e.preventDefault(); gotoTask(t.gid); }}>
-  <span className={cx('tdot', dueClass(t))} /><span><span className="fi-name">{t.name}</span><span className="muted">{s.why}{t.projects?.[0] ? ' · ' + t.projects[0].name : ''}</span></span></a>;
-
 // ---------- Priority: what to do today and which mail needs you ----------
 function Priority() {
   const ranked = rankedTasks(3);
   const today = ranked.filter((x) => x.s.rank <= 2), week = ranked.filter((x) => x.s.rank === 3); // overdue, due by tomorrow, linked to mail
   const mails = attentionMail();
   const loading = S.loading && !S.emails.length;
-  const row = (x) => <div key={x.t.gid} className={cx('pri-row', S.completing?.has(x.t.gid) && 'done')}><Check t={x.t} /><FocusItem {...x} /></div>;
+  const row = (x) => <div key={x.t.gid} className={cx('pri-row', S.completing.has(x.t.gid) && 'done')}><Check t={x.t} /><FocusItem {...x} /></div>;
   return <section className="prio">
     <div className="pane glass"><div className="pane-head"><div className="ph-row"><h2>Focus today</h2><span className="muted">{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</span></div></div>
       <div className="scroll">{!tasksOn() ? <div className="empty">Connect Asana or Jira in Settings to see tasks here.</div>
@@ -122,7 +108,7 @@ function PriorityMail({ m }) {
       <span className="mi-subj">{m.subject}</span>
       <span className="muted">{ai?.summary || m.snippet}</span>
       {next && <span className="pm-next"><b>Next:</b> {next}</span>}
-      <span className="chips"><span className={cx('chip', m.u.level === 'urgent' ? 'red' : 'orange')}>{m.u.level === 'urgent' ? 'Urgent' : 'High'}</span>
+      <span className="chips"><LevelChip level={m.u.level} />
         {m.u.reasons.slice(0, 2).map((r) => <span key={r} className="chip gray">{r}</span>)}</span></span></button>;
 }
 
@@ -183,7 +169,7 @@ function CloseDialog() {
     if (remember) S.ui = await api.setCloseAction(choice);
     if (choice === 'quit') api.quit(); else { S.ui = await api.widget(true); render(); }
   };
-  return <div className="modal-back" id="close-dialog"><div className="modal glass" role="dialog" aria-modal="true" aria-labelledby="close-title">
+  return <div className="modal-back"><div className="modal glass" role="dialog" aria-modal="true" aria-labelledby="close-title">
     <div className="app-icon sm">{I.spark}</div>
     <h2 id="close-title">Close Workmate Desk?</h2>
     <p>Keep it on your desktop as a widget, or quit it completely. You won't get notifications while it's closed.</p>
@@ -193,30 +179,4 @@ function CloseDialog() {
       <button className="btn ghost" onClick={() => choose('quit')}>Quit</button>
       <button className="btn ghost" onClick={() => choose('cancel')}>Cancel</button>
     </div></div></div>;
-}
-
-// ---------- resizable panes (drag the edge; double-click resets) ----------
-export function Resizer({ name, dir }) {
-  const down = (e) => {
-    const h = e.currentTarget, pane = h.parentElement, sign = dir === 'left' ? -1 : 1;
-    const startX = e.clientX, startW = pane.getBoundingClientRect().width, prop = `--${name}`;
-    // Pointer events only: cancelling pointerdown suppresses the legacy mouse events, so mixing the two
-    // would never see the release and leave the drag stuck on. Any way the drag can end, ends it.
-    e.preventDefault();
-    try { h.setPointerCapture(e.pointerId); } catch {} // keeps the release even if it happens outside the window
-    document.body.classList.add('resizing'); // also stops the email iframe from swallowing the drag
-    const move = (ev) => document.documentElement.style.setProperty(prop, `${Math.round(Math.max(220, Math.min(900, startW + (ev.clientX - startX) * sign)))}px`);
-    const end = () => {
-      window.removeEventListener('pointermove', move);
-      ['pointerup', 'pointercancel', 'blur'].forEach((t) => window.removeEventListener(t, end));
-      h.removeEventListener('lostpointercapture', end);
-      document.body.classList.remove('resizing');
-      store.set('size' + prop, document.documentElement.style.getPropertyValue(prop));
-    };
-    window.addEventListener('pointermove', move);
-    ['pointerup', 'pointercancel', 'blur'].forEach((t) => window.addEventListener(t, end));
-    h.addEventListener('lostpointercapture', end);
-  };
-  const reset = () => { document.documentElement.style.removeProperty(`--${name}`); store.set(`size--${name}`, null); };
-  return <div className={cx('resizer', dir)} onPointerDown={down} onDoubleClick={reset} title="Drag to resize, double-click to reset" />;
 }

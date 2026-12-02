@@ -1,7 +1,6 @@
-import { useRef } from 'react';
-import { S, render, toast, clean, Btn, cx, I, Avatar, fmtShort, openLink } from '../lib/core';
+import { S, render, toast, clean, Btn, cx, I, fmtShort, openLink } from '../lib/core';
 import { loadCases, searchCasesSoon, searchOwnersSoon, openCase, caseMeta, patchCase, createCase, commentCase, caseUrl } from '../lib/data';
-import { Resizer } from './App';
+import { Resizer, CommentRow, Composer } from './shared';
 
 const CASE_SCOPES = [['mine', 'My open'], ['open', 'All open'], ['all', 'All']];
 const prioTone = (p) => (/critical|urgent/i.test(p || '') ? 'red' : /high/i.test(p || '') ? 'orange' : 'gray');
@@ -27,7 +26,7 @@ export default function Cases() {
         : <div className="empty">No cases here</div>}</div>
       <Resizer name="w-list" dir="right" />
     </div>
-    <div className="pane glass detail-pane"><div className="scroll" id="case-detail" key={c.form ? 'form' : c.sel || ''}>{c.form ? <CaseForm /> : <CaseDetail />}</div></div>
+    <div className="pane glass detail-pane"><div className="scroll" key={c.form ? 'form' : c.sel || ''}>{c.form ? <CaseForm /> : <CaseDetail />}</div></div>
   </section>;
 }
 
@@ -46,7 +45,6 @@ function CaseForm() {
 
 function CaseDetail() {
   const c = S.cases, d = c.detail;
-  const btn = useRef(null);
   if (!d) return <div className="empty big">Select a case<br /><span className="muted">Change its status, priority or owner, and comment as yourself.</span></div>;
   if (d.loading) return <div className="shimmer-lines"><i /><i /><i /></div>;
   if (d.error) return <div className="empty">{d.error}</div>;
@@ -71,13 +69,8 @@ function CaseDetail() {
     </div>
     {r.Description && <><div className="sub">Description</div><p className="t-notes">{r.Description}</p></>}
     <div className="sub">Comments {d.comments.length || ''}</div>
-    {d.comments.length ? d.comments.map((x) => <div key={x.Id} className="comment"><Avatar name={x.CreatedBy?.Name || 'Salesforce'} cls="sm" />
-      <div><div><b>{x.CreatedBy?.Name || 'Salesforce'}</b> <span className="muted">{fmtShort(new Date(x.CreatedDate))}{x.IsPublished ? ' · public' : ''}</span></div><p>{x.CommentBody || ''}</p></div></div>)
+    {d.comments.length ? d.comments.map((x) => <CommentRow key={x.Id} name={x.CreatedBy?.Name || 'Salesforce'} meta={`${fmtShort(new Date(x.CreatedDate))}${x.IsPublished ? ' · public' : ''}`}><p>{x.CommentBody || ''}</p></CommentRow>)
       : <p className="muted">No comments yet.</p>}
-    <div className="composer">
-      <textarea className="field" rows={3} placeholder={`Internal comment as ${S.cfg.salesforce.user?.name || 'you'}… (Ctrl+Enter to post)`} value={c.draft}
-        onChange={(e) => { c.draft = e.target.value; render(); }} onKeyDown={(e) => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); btn.current?.click(); } }} />
-      <div className="row end"><Btn ref={btn} className="btn primary tiny" busy="Posting…" onClick={() => commentCase(c.draft)}>Comment</Btn></div>
-    </div>
+    <Composer onPost={commentCase} placeholder={`Internal comment as ${S.cfg.salesforce.user?.name || 'you'}… (Ctrl+Enter to post)`} />
   </>;
 }
