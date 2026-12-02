@@ -1,8 +1,8 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { S, api, render, useRender, cx, fmtTime, fmtShort, sameDay, DAY, I, Avatar, tasksOn, openLink } from '../lib/core';
+import { state, api, render, useRender, classNames, formatTime, formatShortDate, sameDay, DAY, icons, Avatar, tasksOn, openLink } from '../lib/core';
 import {
   boot, loadAll, leaveSetup, closeTask, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, aiKey, groupUnread, visibleEmails, openMail,
-  timerGid, stopTimer, evStart, evEnd, declined, isHiddenEv,
+  timerGid, stopTimer, eventStart, eventEnd, declined, isHiddenEvent,
 } from '../lib/data';
 import Mail from './Mail';
 import Tasks from './Tasks';
@@ -23,73 +23,73 @@ export default function App() {
     window.addEventListener('focus', still); window.addEventListener('blur', still);
     return () => { window.removeEventListener('focus', still); window.removeEventListener('blur', still); };
   }, []);
-  useLayoutEffect(() => { document.body.classList.toggle('is-widget', !!S.ui.widget && S.view !== 'setup'); }); // before paint: no frame with the wrong layout
+  useLayoutEffect(() => { document.body.classList.toggle('is-widget', !!state.ui.widget && state.view !== 'setup'); }); // before paint: no frame with the wrong layout
   useEffect(() => {
-    const onKey = (e) => {
-      if (e.key === 'Escape' && S.lightbox) { S.lightbox = null; render(); return; }
-      if (e.key === 'Escape' && S.closeAsk) { S.closeAsk = false; render(); return; }
-      if (e.key === 'Escape' && !e.target.matches('input,select,textarea')) {
-        if (S.view === 'setup' && S.fromSettings && S.cfg.accounts.length) { leaveSetup(); return; }
-        if (S.view === 'tasks' && S.taskDetail) { closeTask(); return; }
+    const onKey = (keyEvent) => {
+      if (keyEvent.key === 'Escape' && state.lightbox) { state.lightbox = null; render(); return; }
+      if (keyEvent.key === 'Escape' && state.closeAsk) { state.closeAsk = false; render(); return; }
+      if (keyEvent.key === 'Escape' && !keyEvent.target.matches('input,select,textarea')) {
+        if (state.view === 'setup' && state.fromSettings && state.config.accounts.length) { leaveSetup(); return; }
+        if (state.view === 'tasks' && state.taskDetail) { closeTask(); return; }
       }
-      if (S.view !== 'mail' || S.ui.widget || e.target.matches('input,select,textarea')) return;
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      if (state.view !== 'mail' || state.ui.widget || keyEvent.target.matches('input,select,textarea')) return;
+      if (keyEvent.key !== 'ArrowDown' && keyEvent.key !== 'ArrowUp') return;
       const { list } = visibleEmails();
-      const i = list.findIndex((m) => m.key === S.sel);
-      const n = list[Math.max(0, Math.min(list.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
-      if (n) { e.preventDefault(); openMail(n.key); requestAnimationFrame(() => document.querySelector('.mail-item.sel')?.scrollIntoView({ block: 'nearest' })); }
+      const selectedIndex = list.findIndex((email) => email.key === state.selection);
+      const nextEmail = list[Math.max(0, Math.min(list.length - 1, selectedIndex + (keyEvent.key === 'ArrowDown' ? 1 : -1)))];
+      if (nextEmail) { keyEvent.preventDefault(); openMail(nextEmail.key); requestAnimationFrame(() => document.querySelector('.mail-item.sel')?.scrollIntoView({ block: 'nearest' })); }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  if (!S.cfg) return null;
-  const widget = S.ui.widget && S.view !== 'setup';
-  const View = { priority: Priority, mail: Mail, calendar: Calendar, tasks: Tasks, cases: Cases, setup: Setup }[S.view] || Mail;
+  if (!state.config) return null;
+  const widget = state.ui.widget && state.view !== 'setup';
+  const View = { priority: Priority, mail: Mail, calendar: Calendar, tasks: Tasks, cases: Cases, setup: Setup }[state.view] || Mail;
   return <>
     <header className="titlebar"><Titlebar /></header>
-    <main id="app"><Guard key={widget ? 'widget' : S.view}>{widget ? <Widget /> : <View />}</Guard></main>
-    <div id="toast" className={S.toastOn ? 'show' : ''} role="status" aria-live="polite">{S.toast}</div>
-    {S.closeAsk && <CloseDialog />}
-    {S.lightbox && <div className="lightbox" onClick={() => { S.lightbox = null; render(); }}><img src={S.lightbox.src} alt={S.lightbox.name} /><span className="lb-name">{S.lightbox.name}</span></div>}
+    <main id="app"><Guard key={widget ? 'widget' : state.view}>{widget ? <Widget /> : <View />}</Guard></main>
+    <div id="toast" className={state.toastOn ? 'show' : ''} role="status" aria-live="polite">{state.toast}</div>
+    {state.closeAsk && <CloseDialog />}
+    {state.lightbox && <div className="lightbox" onClick={() => { state.lightbox = null; render(); }}><img src={state.lightbox.source} alt={state.lightbox.name} /><span className="lb-name">{state.lightbox.name}</span></div>}
   </>;
 }
 
 // a render error breaks this screen only; switching tabs (new key) tries again
 class Guard extends Component {
-  state = { err: null };
-  static getDerivedStateFromError(err) { return { err }; }
-  componentDidCatch(err) { console.error(err); }
-  render() { return this.state.err ? <div className="empty big">Something went wrong on this screen.<br /><span className="muted">{String(this.state.err.message || this.state.err)}</span></div> : this.props.children; }
+  state = { error: null };
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { console.error(error); }
+  render() { return this.state.error ? <div className="empty big">Something went wrong on this screen.<br /><span className="muted">{String(this.state.error.message || this.state.error)}</span></div> : this.props.children; }
 }
 
 const TABS = [['priority', 'Priority'], ['mail', 'Mail'], ['calendar', 'Calendar'], ['tasks', 'Tasks']];
 function goTab(tab) {
   if (tab === 'tasks') return showTasks();
   if (tab === 'cases') return showCases();
-  S.view = tab; render();
+  state.view = tab; render();
 }
 
 function Titlebar() {
-  const setup = S.view === 'setup';
-  const w = S.ui.widget && !setup;
-  const tabs = [...TABS, ...(S.cfg.salesforce.connected ? [['cases', 'Cases']] : [])];
+  const setup = state.view === 'setup';
+  const isWidget = state.ui.widget && !setup;
+  const tabs = [...TABS, ...(state.config.salesforce.connected ? [['cases', 'Cases']] : [])];
   return <>
-    <div className="tb-app" title="Workmate Desk"><span className="tb-icon">{I.spark}</span>{w ? '' : 'Workmate Desk'}</div>
-    {w || setup ? <div /> : <div className="seg" role="tablist">
-      {tabs.map(([v, l]) => <button key={v} className={S.view === v ? 'on' : ''} onClick={() => goTab(v)}>{l}</button>)}
+    <div className="tb-app" title="Workmate Desk"><span className="tb-icon">{icons.spark}</span>{isWidget ? '' : 'Workmate Desk'}</div>
+    {isWidget || setup ? <div /> : <div className="seg" role="tablist">
+      {tabs.map(([view, label]) => <button key={view} className={state.view === view ? 'on' : ''} onClick={() => goTab(view)}>{label}</button>)}
     </div>}
     <div className="tb-actions">
-      {S.timer && !setup && <>
-        <button className="timer-pill" onClick={() => timerGid() && gotoTask(timerGid())} title={`Tracking in Everhour: ${S.timer.task?.name || ''}`}>
-          <span className="rec" /><Clock />{!w && <span className="tp-name">{S.timer.task?.name || 'Timer'}</span>}</button>
-        <button className="icon" onClick={stopTimer} title="Stop Everhour timer">{I.stop}</button>
+      {state.timer && !setup && <>
+        <button className="timer-pill" onClick={() => timerGid() && gotoTask(timerGid())} title={`Tracking in Everhour: ${state.timer.task?.name || ''}`}>
+          <span className="rec" /><Clock />{!isWidget && <span className="tp-name">{state.timer.task?.name || 'Timer'}</span>}</button>
+        <button className="icon" onClick={stopTimer} title="Stop Everhour timer">{icons.stop}</button>
       </>}
-      {!setup && <button className={cx('icon', S.loading && 'spin')} onClick={loadAll} title="Refresh">{I.refresh}</button>}
-      {setup && S.fromSettings && <button className="btn primary tiny tb-back" onClick={leaveSetup} disabled={!S.cfg.accounts.length} title="Back to Workmate Desk (Esc)">{I.back}Back</button>}
-      <button className={cx('icon', S.ui.pinned && 'on')} onClick={async () => { S.ui = await api.pin(!S.ui.pinned); render(); }} title={S.ui.pinned ? 'Unpin from top' : 'Keep on top'}>{I.pin}</button>
-      {!setup && <button className={cx('icon', w && 'on')} onClick={async () => { S.ui = await api.widget(!S.ui.widget); render(); }} title={w ? 'Full window' : 'Desktop widget'}>{w ? I.expand : I.widget}</button>}
-      {!setup && !w && <button className="icon" onClick={() => { S.backTo = S.view; S.view = 'setup'; S.fromSettings = true; render(); }} title="Settings">{I.gear}</button>}
+      {!setup && <button className={classNames('icon', state.loading && 'spin')} onClick={loadAll} title="Refresh">{icons.refresh}</button>}
+      {setup && state.fromSettings && <button className="btn primary tiny tb-back" onClick={leaveSetup} disabled={!state.config.accounts.length} title="Back to Workmate Desk (Esc)">{icons.back}Back</button>}
+      <button className={classNames('icon', state.ui.pinned && 'on')} onClick={async () => { state.ui = await api.pin(!state.ui.pinned); render(); }} title={state.ui.pinned ? 'Unpin from top' : 'Keep on top'}>{icons.pin}</button>
+      {!setup && <button className={classNames('icon', isWidget && 'on')} onClick={async () => { state.ui = await api.widget(!state.ui.widget); render(); }} title={isWidget ? 'Full window' : 'Desktop widget'}>{isWidget ? icons.expand : icons.widget}</button>}
+      {!setup && !isWidget && <button className="icon" onClick={() => { state.backTo = state.view; state.view = 'setup'; state.fromSettings = true; render(); }} title="Settings">{icons.gear}</button>}
     </div>
   </>;
 }
@@ -97,80 +97,80 @@ function Titlebar() {
 // ---------- Priority: what to do today and which mail needs you ----------
 function Priority() {
   const ranked = rankedTasks(3);
-  const today = ranked.filter((x) => x.s.rank <= 2), week = ranked.filter((x) => x.s.rank === 3); // overdue, due by tomorrow, linked to mail
+  const today = ranked.filter((rankedTask) => rankedTask.signal.rank <= 2), week = ranked.filter((rankedTask) => rankedTask.signal.rank === 3); // overdue, due by tomorrow, linked to mail
   const mails = attentionMail();
-  const loading = S.loading && !S.emails.length;
-  const row = (x) => <div key={x.t.gid} className={cx('pri-row', S.completing.has(x.t.gid) && 'done')}><Check t={x.t} /><FocusItem {...x} /><LevelSelect kind="tasks" k={x.t.gid} /></div>;
+  const loading = state.loading && !state.emails.length;
+  const renderRow = (rankedTask) => <div key={rankedTask.task.gid} className={classNames('pri-row', state.completing.has(rankedTask.task.gid) && 'done')}><Check task={rankedTask.task} /><FocusItem {...rankedTask} /><LevelSelect kind="tasks" itemKey={rankedTask.task.gid} /></div>;
   return <section className="prio">
     <div className="pane glass"><div className="pane-head"><div className="ph-row"><h2>Focus today</h2><span className="muted">{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</span></div></div>
       <div className="scroll">{!tasksOn() ? <div className="empty">Connect Asana or Jira in Settings to see tasks here.</div>
         : loading && !ranked.length ? <div className="empty">Loading tasks…</div>
-        : <>{today.length ? today.map(row) : <div className="empty">Nothing due today. All clear.</div>}
-          {!!week.length && <><div className="sub">Later this week {week.length}</div>{week.map(row)}</>}</>}</div></div>
+        : <>{today.length ? today.map(renderRow) : <div className="empty">Nothing due today. All clear.</div>}
+          {!!week.length && <><div className="sub">Later this week {week.length}</div>{week.map(renderRow)}</>}</>}</div></div>
     <div className="pane glass"><div className="pane-head"><div className="ph-row"><h2>Emails that need you</h2><span className="muted">{mails.length || ''}</span></div></div>
-      <div className="scroll">{loading ? <div className="empty">Loading mail…</div> : mails.length ? mails.map((m) => <PriorityMail key={m.key} m={m} />) : <div className="empty">No email needs you right now.</div>}</div></div>
+      <div className="scroll">{loading ? <div className="empty">Loading mail…</div> : mails.length ? mails.map((email) => <PriorityMail key={email.key} email={email} />) : <div className="empty">No email needs you right now.</div>}</div></div>
   </section>;
 }
 
-function PriorityMail({ m }) {
-  const ai = S.ai[aiKey(m)];
-  const next = ai?.action_needed && ai.action_needed !== 'None' ? ai.action_needed : '';
-  return <div className="pri-row"><button className={cx('pri-mail', `lv-${m.u.level}`, groupUnread(m) && 'unread')} onClick={() => gotoMail(m.key)}>
-    <Avatar name={m.fromName} seed={m.fromAddr} cls="sm" />
-    <span className="pm-main"><span className="mi-top"><span className="mi-from">{m.fromName}</span><span className="mi-time">{fmtShort(m.date)}</span></span>
-      <span className="mi-subj">{m.subject}</span>
-      <span className="muted">{ai?.summary || m.snippet}</span>
+function PriorityMail({ email }) {
+  const aiAnalysis = state.ai[aiKey(email)];
+  const next = aiAnalysis?.action_needed && aiAnalysis.action_needed !== 'None' ? aiAnalysis.action_needed : '';
+  return <div className="pri-row"><button className={classNames('pri-mail', `lv-${email.urgency.level}`, groupUnread(email) && 'unread')} onClick={() => gotoMail(email.key)}>
+    <Avatar name={email.fromName} seed={email.fromAddress} className="sm" />
+    <span className="pm-main"><span className="mi-top"><span className="mi-from">{email.fromName}</span><span className="mi-time">{formatShortDate(email.date)}</span></span>
+      <span className="mi-subj">{email.subject}</span>
+      <span className="muted">{aiAnalysis?.summary || email.snippet}</span>
       {next && <span className="pm-next"><b>Next:</b> {next}</span>}
-      <span className="chips"><LevelChip level={m.u.level} />
-        {m.u.reasons.slice(0, 2).map((r) => <span key={r} className="chip gray">{r}</span>)}</span></span></button>
-    <LevelSelect kind="threads" k={m.key} /></div>;
+      <span className="chips"><LevelChip level={email.urgency.level} />
+        {email.urgency.reasons.slice(0, 2).map((reason) => <span key={reason} className="chip gray">{reason}</span>)}</span></span></button>
+    <LevelSelect kind="threads" itemKey={email.key} /></div>;
 }
 
 // ---------- widget ----------
 // A widget list shows everything; past 5 rows it scrolls (sized to exactly 5 rows), with a fade and an "N more" hint
-function WList({ items, row, empty }) {
+function WList({ items, row: renderRow, empty }) {
   if (!items.length) return <p className="muted">{empty}</p>;
   const more = items.length - 5;
-  return <><div className={cx('w-list', more > 0 && 'scrolls')}>{items.map(row)}</div>
-    {more > 0 && <div className="scroll-hint">{I.down}<span>{more} more</span></div>}</>;
+  return <><div className={classNames('w-list', more > 0 && 'scrolls')}>{items.map(renderRow)}</div>
+    {more > 0 && <div className="scroll-hint">{icons.down}<span>{more} more</span></div>}</>;
 }
-const atEnd = (el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+const atEnd = (listElement) => listElement.scrollTop + listElement.clientHeight >= listElement.scrollHeight - 4;
 
 function Widget() {
-  const ref = useRef(null);
+  const widgetRef = useRef(null);
   const now = new Date();
   // everything still to come in the next 24 hours (not all-day, declined or hidden by you)
-  const upcoming = S.events.filter((e) => evEnd(e) > now && evStart(e) - now < DAY && !e.start.date && !declined(e) && !isHiddenEv(e)).sort((a, b) => evStart(a) - evStart(b));
+  const upcoming = state.events.filter((calendarEvent) => eventEnd(calendarEvent) > now && eventStart(calendarEvent) - now < DAY && !calendarEvent.start.date && !declined(calendarEvent) && !isHiddenEvent(calendarEvent)).sort((firstEvent, secondEvent) => eventStart(firstEvent) - eventStart(secondEvent));
   const urgent = attentionMail();
-  const due = rankedTasks(3);
-  const when = (e) => {
-    const mins = Math.round((evStart(e) - now) / 60000);
-    return mins <= 0 ? 'Now' : mins < 60 ? `in ${mins} min` : sameDay(evStart(e), now) ? fmtTime(evStart(e)) : `Tomorrow ${fmtTime(evStart(e))}`;
+  const dueTasks = rankedTasks(3);
+  const when = (calendarEvent) => {
+    const minutes = Math.round((eventStart(calendarEvent) - now) / 60000);
+    return minutes <= 0 ? 'Now' : minutes < 60 ? `in ${minutes} min` : sameDay(eventStart(calendarEvent), now) ? formatTime(eventStart(calendarEvent)) : `Tomorrow ${formatTime(eventStart(calendarEvent))}`;
   };
-  const markMore = () => { const w = ref.current; if (w) w.classList.toggle('has-more', w.scrollTop + w.clientHeight < w.scrollHeight - 4); };
-  const fit = () => {
-    ref.current?.querySelectorAll('.w-list.scrolls').forEach((el) => {
-      const rows = el.children;
-      el.style.maxHeight = `${rows[5].getBoundingClientRect().top - rows[0].getBoundingClientRect().top}px`;
-      el.classList.toggle('at-end', atEnd(el));
+  const markMore = () => { const widgetSection = widgetRef.current; if (widgetSection) widgetSection.classList.toggle('has-more', widgetSection.scrollTop + widgetSection.clientHeight < widgetSection.scrollHeight - 4); };
+  const fitListHeights = () => {
+    widgetRef.current?.querySelectorAll('.w-list.scrolls').forEach((listElement) => {
+      const rows = listElement.children;
+      listElement.style.maxHeight = `${rows[5].getBoundingClientRect().top - rows[0].getBoundingClientRect().top}px`;
+      listElement.classList.toggle('at-end', atEnd(listElement));
     });
     markMore();
   };
-  useLayoutEffect(fit);
-  useEffect(() => { window.addEventListener('resize', fit); return () => window.removeEventListener('resize', fit); }, []);
-  const onScroll = (e) => { if (e.target.classList.contains('w-list')) e.target.classList.toggle('at-end', atEnd(e.target)); markMore(); };
-  return <section className="widget" ref={ref} onScrollCapture={onScroll}>
-    {S.timer && <div className="glass w-card"><h3><span className="rec" />Tracking</h3><div className="w-next"><span className="w-when"><Clock /></span><b>{S.timer.task?.name || 'Timer'}</b>
-      <button className="btn tiny" onClick={stopTimer}>{I.stop}Stop</button></div></div>}
+  useLayoutEffect(fitListHeights);
+  useEffect(() => { window.addEventListener('resize', fitListHeights); return () => window.removeEventListener('resize', fitListHeights); }, []);
+  const onScroll = (scrollEvent) => { if (scrollEvent.target.classList.contains('w-list')) scrollEvent.target.classList.toggle('at-end', atEnd(scrollEvent.target)); markMore(); };
+  return <section className="widget" ref={widgetRef} onScrollCapture={onScroll}>
+    {state.timer && <div className="glass w-card"><h3><span className="rec" />Tracking</h3><div className="w-next"><span className="w-when"><Clock /></span><b>{state.timer.task?.name || 'Timer'}</b>
+      <button className="btn tiny" onClick={stopTimer}>{icons.stop}Stop</button></div></div>}
     <div className="glass w-card"><h3>Up next <span className="count blue">{upcoming.length || ''}</span></h3>
-      <WList items={upcoming} empty="No more meetings today" row={(e, i) => <div key={e.id} className={cx('w-ev', i === 0 && 'first')}><span className="w-when">{when(e)}</span><span className="w-ev-name">{e.summary || '(busy)'}</span>
-        {e.hangoutLink && <button className="btn tiny" onClick={openLink(e.hangoutLink)}>Join</button>}</div>} /></div>
+      <WList items={upcoming} empty="No more meetings today" row={(calendarEvent, index) => <div key={calendarEvent.id} className={classNames('w-ev', index === 0 && 'first')}><span className="w-when">{when(calendarEvent)}</span><span className="w-ev-name">{calendarEvent.summary || '(busy)'}</span>
+        {calendarEvent.hangoutLink && <button className="btn tiny" onClick={openLink(calendarEvent.hangoutLink)}>Join</button>}</div>} /></div>
     <div className="glass w-card"><h3>Needs attention <span className="count">{urgent.length || ''}</span></h3>
-      <WList items={urgent} empty="Inbox is calm" row={(m) => <button key={m.key} className={cx('w-mail', `lv-${m.u.level}`)} onClick={() => gotoMail(m.key)}><Avatar name={m.fromName} seed={m.fromAddr} cls="sm" />
-        <span><b>{m.fromName}</b><span className="muted">{S.ai[aiKey(m)]?.summary || m.subject}</span></span></button>} /></div>
-    {tasksOn() && <div className="glass w-card"><h3>Due soon <span className="count orange">{due.length || ''}</span></h3>
-      <WList items={due} empty="Nothing due" row={(x) => <FocusItem key={x.t.gid} {...x} />} /></div>}
-    <div className="w-more">{I.down}<span>More below</span></div>
+      <WList items={urgent} empty="Inbox is calm" row={(email) => <button key={email.key} className={classNames('w-mail', `lv-${email.urgency.level}`)} onClick={() => gotoMail(email.key)}><Avatar name={email.fromName} seed={email.fromAddress} className="sm" />
+        <span><b>{email.fromName}</b><span className="muted">{state.ai[aiKey(email)]?.summary || email.subject}</span></span></button>} /></div>
+    {tasksOn() && <div className="glass w-card"><h3>Due soon <span className="count orange">{dueTasks.length || ''}</span></h3>
+      <WList items={dueTasks} empty="Nothing due" row={(rankedTask) => <FocusItem key={rankedTask.task.gid} {...rankedTask} />} /></div>}
+    <div className="w-more">{icons.down}<span>More below</span></div>
   </section>;
 }
 
@@ -178,16 +178,16 @@ function Widget() {
 function CloseDialog() {
   const [remember, setRemember] = useState(false);
   const choose = async (choice) => {
-    S.closeAsk = false; render();
+    state.closeAsk = false; render();
     if (choice === 'cancel') return;
-    if (remember) S.ui = await api.setCloseAction(choice);
-    if (choice === 'quit') api.quit(); else { S.ui = await api.widget(true); render(); }
+    if (remember) state.ui = await api.setCloseAction(choice);
+    if (choice === 'quit') api.quit(); else { state.ui = await api.widget(true); render(); }
   };
   return <div className="modal-back"><div className="modal glass" role="dialog" aria-modal="true" aria-labelledby="close-title">
-    <div className="app-icon sm">{I.spark}</div>
+    <div className="app-icon sm">{icons.spark}</div>
     <h2 id="close-title">Close Workmate Desk?</h2>
     <p>Keep it on your desktop as a widget, or quit it completely. You won't get notifications while it's closed.</p>
-    <label className="check"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Don't ask again</label>
+    <label className="check"><input type="checkbox" checked={remember} onChange={(changeEvent) => setRemember(changeEvent.target.checked)} /> Don't ask again</label>
     <div className="modal-actions">
       <button className="btn primary" autoFocus onClick={() => choose('widget')}>Turn into widget</button>
       <button className="btn ghost" onClick={() => choose('quit')}>Quit</button>

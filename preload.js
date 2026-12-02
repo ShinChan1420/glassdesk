@@ -1,21 +1,21 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
+const call = (channel) => (...callArguments) => ipcRenderer.invoke(channel, ...callArguments);
 
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform, // win32 | darwin | linux: the title bar puts the window buttons on the matching side
   config: call('config:get'),
   googleConnect: call('google:connect'),
-  msConnect: call('ms:connect'),
+  microsoftConnect: call('ms:connect'),
   accountReconnect: call('account:reconnect'),
   accountRemove: call('account:remove'),
   mail: call('mail:fetch'),
   jiraConnect: call('jira:connect'),
   jiraDisconnect: call('jira:disconnect'),
   jira: call('jira:fetch'),
-  sfConnect: call('sf:connect'),
-  sfDisconnect: call('sf:disconnect'),
-  sf: call('sf:fetch'),
+  salesforceConnect: call('sf:connect'),
+  salesforceDisconnect: call('sf:disconnect'),
+  salesforce: call('sf:fetch'),
   asanaConnect: call('asana:connect'),
   asanaWorkspace: call('asana:workspace'),
   asanaDisconnect: call('asana:disconnect'),
@@ -48,14 +48,14 @@ contextBridge.exposeInMainWorld('api', {
   handoff: call('handoff:task'),
   mcpEnable: call('mcp:enable'),
   mcpDisable: call('mcp:disable'),
-  onLinks: (fn) => ipcRenderer.on('links:changed', (_e, links) => fn(links)),
-  onTimerChanged: (fn) => ipcRenderer.on('timer:changed', () => fn()),
-  onOpenTask: (fn) => ipcRenderer.on('open-task', (_e, gid) => fn(gid)),
+  onLinks: (listener) => ipcRenderer.on('links:changed', (_ipcEvent, links) => listener(links)),
+  onTimerChanged: (listener) => ipcRenderer.on('timer:changed', () => listener()),
+  onOpenTask: (listener) => ipcRenderer.on('open-task', (_ipcEvent, gid) => listener(gid)),
   setTheme: call('ui:theme'),
   pickWallpaper: call('wallpaper:pick'),
   wallpaper: call('wallpaper:get'),
   quit: call('win:quit'),
   setCloseAction: call('ui:closeAction'),
-  onCloseRequest: (fn) => ipcRenderer.on('close-request', () => fn()),
-  onUi: (fn) => ipcRenderer.on('ui:changed', (_e, ui) => fn(ui)),
+  onCloseRequest: (listener) => ipcRenderer.on('close-request', () => listener()),
+  onUi: (listener) => ipcRenderer.on('ui:changed', (_ipcEvent, ui) => listener(ui)),
 });

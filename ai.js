@@ -2,26 +2,26 @@
 // advisory suggestions (which tasks it relates to, urgency, summary). Nothing is
 // written anywhere; the user decides whether to link.
 const Anthropic = require('@anthropic-ai/sdk').default;
-const { z } = require('zod');
+const { z: zod } = require('zod');
 const { betaZodOutputFormat } = require('@anthropic-ai/sdk/helpers/beta/zod');
 const { spawn } = require('child_process');
-const os = require('os');
-const fs = require('fs');
+const operatingSystem = require('os');
+const fileSystem = require('fs');
 const path = require('path');
 
-const Analysis = z.object({
-  summary: z.string().describe('One sentence: what this email wants from the user'),
-  urgency: z.enum(['urgent', 'high', 'normal', 'low']),
-  urgency_reason: z.string().describe('Short reason for the urgency level'),
-  action_needed: z.string().describe('The concrete next action for the user, or "None"'),
-  suggestions: z.array(z.object({
-    task_gid: z.string(),
-    confidence: z.enum(['high', 'medium', 'low']),
-    reason: z.string().describe('Why this email relates to the task, in one sentence'),
+const Analysis = zod.object({
+  summary: zod.string().describe('One sentence: what this email wants from the user'),
+  urgency: zod.enum(['urgent', 'high', 'normal', 'low']),
+  urgency_reason: zod.string().describe('Short reason for the urgency level'),
+  action_needed: zod.string().describe('The concrete next action for the user, or "None"'),
+  suggestions: zod.array(zod.object({
+    task_gid: zod.string(),
+    confidence: zod.enum(['high', 'medium', 'low']),
+    reason: zod.string().describe('Why this email relates to the task, in one sentence'),
   })).describe('Tasks or Jira issues this email relates to, best first. Empty if none fit.'),
-  new_task: z.object({
-    suggested: z.boolean(),
-    name: z.string().describe('Task name to create if suggested, else empty'),
+  new_task: zod.object({
+    suggested: zod.boolean(),
+    name: zod.string().describe('Task name to create if suggested, else empty'),
   }),
 });
 
@@ -61,16 +61,16 @@ You triage one email for a busy professional. You compare it with their open wor
 // (or ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN if set) and refreshes the token itself.
 let client, clientKey;
 const getClient = (apiKey) => {
-  const k = apiKey || 'platform';
-  if (!client || clientKey !== k) { client = new Anthropic(apiKey ? { apiKey } : {}); clientKey = k; }
+  const requestedKey = apiKey || 'platform';
+  if (!client || clientKey !== requestedKey) { client = new Anthropic(apiKey ? { apiKey } : {}); clientKey = requestedKey; }
   return client;
 };
 
 function userContent({ email, tasks, today }) {
-  const items = tasks.map((t) => ({
-    id: t.gid, title: t.name, source: t.source === 'jira' ? 'jira' : 'asana',
-    project: t.projects?.map((p) => p.name).join(', ') || null, status: t.status || null, priority: t.priority || null,
-    due: t.due_on || (t.due_at ? t.due_at.slice(0, 10) : null), notes: (t.notes || '').slice(0, 300) || null,
+  const items = tasks.map((task) => ({
+    id: task.gid, title: task.name, source: task.source === 'jira' ? 'jira' : 'asana',
+    project: task.projects?.map((project) => project.name).join(', ') || null, status: task.status || null, priority: task.priority || null,
+    due: task.due_on || (task.due_at ? task.due_at.slice(0, 10) : null), notes: (task.notes || '').slice(0, 300) || null,
   }));
   return `<today>${today}</today>
 
@@ -88,18 +88,18 @@ ${email.body.slice(0, 12000)}
 }
 
 // CLIs without a separate system prompt get the instructions first, then the inputs
-const { $schema, ...analysisSchema } = z.toJSONSchema(Analysis); // some validators reject the draft-2020 $schema tag
+const { $schema, ...analysisSchema } = zod.toJSONSchema(Analysis); // some validators reject the draft-2020 $schema tag
 const ANALYSIS_SCHEMA = JSON.stringify(analysisSchema);
 const fullPrompt = (input, withSchema) => `${SYSTEM}${withSchema ? `\n\n# Output format\nReply with only the JSON object, no code fence, matching this JSON Schema:\n${ANALYSIS_SCHEMA}` : ''}\n\n${userContent(input)}`;
 
-function keepKnownTasks(out, tasks) {
-  const known = new Set(tasks.map((t) => t.gid));
-  out.suggestions = out.suggestions.filter((s) => known.has(s.task_gid)); // drop hallucinated gids
-  return out;
+function keepKnownTasks(analysis, tasks) {
+  const known = new Set(tasks.map((task) => task.gid));
+  analysis.suggestions = analysis.suggestions.filter((suggestion) => known.has(suggestion.task_gid)); // drop hallucinated gids
+  return analysis;
 }
 
 async function analyzeEmail(apiKey, input) {
-  const res = await getClient(apiKey).beta.messages.parse({
+  const response = await getClient(apiKey).beta.messages.parse({
     model: 'claude-opus-5-5',
     max_tokens: 4000,
     betas: ['server-side-fallback-2026-07-01'],
@@ -108,26 +108,26 @@ async function analyzeEmail(apiKey, input) {
     system: SYSTEM,
     messages: [{ role: 'user', content: userContent(input) }],
   });
-  if (res.stop_reason === 'refusal') throw new Error('The AI declined to analyse this email');
-  if (!res.parsed_output) throw new Error('The AI returned an unreadable answer, try again');
-  return keepKnownTasks(res.parsed_output, input.tasks);
+  if (response.stop_reason === 'refusal') throw new Error('The AI declined to analyse this email');
+  if (!response.parsed_output) throw new Error('The AI returned an unreadable answer, try again');
+  return keepKnownTasks(response.parsed_output, input.tasks);
 }
 
-// Runs a CLI with the prompt on stdin (too long for a Windows command line); resolves { code, out, err }.
-function run({ cmd, pre = [] }, args, stdin, { name, missing = `${name.toUpperCase()}_MISSING`, cwd = os.tmpdir(), env = process.env, timeoutMs = 3 * 60 * 1000 }) {
+// Runs a CLI with the prompt on stdin (too long for a Windows command line); resolves { code, out, error }.
+function runCli({ command, prefixArguments: prefixArguments = [] }, cliArguments, stdin, { name, missing = `${name.toUpperCase()}_MISSING`, cwd: workingDirectory = operatingSystem.tmpdir(), env: environment = process.env, timeoutMilliseconds: timeoutMilliseconds = 3 * 60 * 1000 }) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, [...pre, ...args], { cwd, env, windowsHide: true });
-    let out = '', err = '';
-    const timer = setTimeout(() => { p.kill(); reject(new Error(`${name} took too long, try again`)); }, timeoutMs);
-    p.stdout.on('data', (d) => { out += d; });
-    p.stderr.on('data', (d) => { err += d; });
-    p.on('error', () => { clearTimeout(timer); reject(new Error(missing)); });
-    p.on('close', (code) => { clearTimeout(timer); resolve({ code, out, err }); });
-    p.stdin.on('error', () => {}); // the CLI may exit before reading all of it; 'close' reports why
-    p.stdin.end(stdin);
+    const childProcess = spawn(command, [...prefixArguments, ...cliArguments], { cwd: workingDirectory, env: environment, windowsHide: true });
+    let output = '', errorOutput = '';
+    const timer = setTimeout(() => { childProcess.kill(); reject(new Error(`${name} took too long, try again`)); }, timeoutMilliseconds);
+    childProcess.stdout.on('data', (chunk) => { output += chunk; });
+    childProcess.stderr.on('data', (chunk) => { errorOutput += chunk; });
+    childProcess.on('error', () => { clearTimeout(timer); reject(new Error(missing)); });
+    childProcess.on('close', (code) => { clearTimeout(timer); resolve({ code, out: output, error: errorOutput }); });
+    childProcess.stdin.on('error', () => {}); // the CLI may exit before reading all of it; 'close' reports why
+    childProcess.stdin.end(stdin);
   });
 }
-const lastLine = (s) => s.trim().split('\n').pop()?.trim() || '';
+const lastLine = (text) => text.trim().split('\n').pop()?.trim() || '';
 
 function checked(data, input, name) {
   const parsed = Analysis.safeParse(data);
@@ -140,33 +140,33 @@ function checked(data, input, name) {
 // Email text is untrusted, so every tool is switched off (--tools "") and the user's
 // CLAUDE.md, hooks, plugins and MCP servers are skipped (--safe-mode).
 async function analyzeWithClaudeCode(input) {
-  const { exe } = await findClaude();
-  const env = { ...process.env };
-  delete env.CLAUDECODE; // allow running even when Workmate Desk itself was started from a Claude Code terminal
-  const { code, out, err } = await run({ cmd: exe }, ['-p', '--safe-mode', '--tools', '', '--no-session-persistence',
-    '--output-format', 'json', '--json-schema', ANALYSIS_SCHEMA, '--system-prompt', SYSTEM], userContent(input), { name: 'Claude Code', missing: 'CLAUDE_MISSING', env });
-  let res;
-  try { res = JSON.parse(out); } catch { throw new Error(lastLine(err) || 'Claude Code returned no answer'); }
-  if (code !== 0 || res.is_error) throw new Error(res.result || lastLine(err) || `Claude Code exited with ${code}`);
-  let data = res.structured_output;
-  if (data === undefined) try { data = JSON.parse(res.result); } catch { data = null; }
+  const { executablePath } = await findClaude();
+  const environment = { ...process.env };
+  delete environment.CLAUDECODE; // allow running even when Workmate Desk itself was started from a Claude Code terminal
+  const { code, out: output, error: errorOutput } = await runCli({ command: executablePath }, ['-p', '--safe-mode', '--tools', '', '--no-session-persistence',
+    '--output-format', 'json', '--json-schema', ANALYSIS_SCHEMA, '--system-prompt', SYSTEM], userContent(input), { name: 'Claude Code', missing: 'CLAUDE_MISSING', env: environment });
+  let cliResult;
+  try { cliResult = JSON.parse(output); } catch { throw new Error(lastLine(errorOutput) || 'Claude Code returned no answer'); }
+  if (code !== 0 || cliResult.is_error) throw new Error(cliResult.result || lastLine(errorOutput) || `Claude Code exited with ${code}`);
+  let data = cliResult.structured_output;
+  if (data === undefined) try { data = JSON.parse(cliResult.result); } catch { data = null; }
   return checked(data, input, 'Claude Code');
 }
 
-const IS_WIN = process.platform === 'win32';
+const IS_WINDOWS = process.platform === 'win32';
 const pathDirs = () => (process.env.PATH || '').split(path.delimiter).filter(Boolean);
-const isExecutable = (f) => { try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile(); } catch { return false; } };
+const isExecutable = (filePath) => { try { fileSystem.accessSync(filePath, fileSystem.constants.X_OK); return fileSystem.statSync(filePath).isFile(); } catch { return false; } };
 
 // A CLI on PATH as something spawnable without a shell: on macOS and Linux the file itself (npm's links
 // run through their #! line); on Windows the .exe, or the target behind npm's .cmd launcher.
 function onPath(name) {
-  if (!IS_WIN) { const f = pathDirs().map((d) => path.join(d, name)).find(isExecutable); return f ? { cmd: f } : null; }
-  for (const dir of pathDirs()) {
-    const exe = path.join(dir, `${name}.exe`);
-    if (fs.existsSync(exe)) return { cmd: exe };
-    const shim = path.join(dir, `${name}.cmd`);
-    const m = fs.existsSync(shim) && fs.readFileSync(shim, 'utf8').match(/"%dp0%\\([^"]+?\.(exe|js|mjs|cjs))"/i);
-    if (m && fs.existsSync(path.join(dir, m[1]))) return m[2].toLowerCase() === 'exe' ? { cmd: path.join(dir, m[1]) } : { cmd: 'node', pre: [path.join(dir, m[1])] };
+  if (!IS_WINDOWS) { const executablePath = pathDirs().map((directory) => path.join(directory, name)).find(isExecutable); return executablePath ? { command: executablePath } : null; }
+  for (const directory of pathDirs()) {
+    const executablePath = path.join(directory, `${name}.exe`);
+    if (fileSystem.existsSync(executablePath)) return { command: executablePath };
+    const shim = path.join(directory, `${name}.cmd`);
+    const launcherMatch = fileSystem.existsSync(shim) && fileSystem.readFileSync(shim, 'utf8').match(/"%dp0%\\([^"]+?\.(exe|js|mjs|cjs))"/i);
+    if (launcherMatch && fileSystem.existsSync(path.join(directory, launcherMatch[1]))) return launcherMatch[2].toLowerCase() === 'exe' ? { command: path.join(directory, launcherMatch[1]) } : { command: 'node', prefixArguments: [path.join(directory, launcherMatch[1])] };
   }
   return null;
 }
@@ -174,15 +174,15 @@ function onPath(name) {
 async function cliVersion(name) {
   const cli = onPath(name);
   if (!cli) throw new Error(`${name.toUpperCase()}_MISSING`);
-  const { code, out } = await run(cli, ['--version'], '', { name, timeoutMs: 20000 });
+  const { code, out: output } = await runCli(cli, ['--version'], '', { name, timeoutMilliseconds: 20000 });
   if (code !== 0) throw new Error(`${name.toUpperCase()}_MISSING`);
-  return 'v' + (out.match(/\d+(\.\d+)+/)?.[0] || out.trim());
+  return 'v' + (output.match(/\d+(\.\d+)+/)?.[0] || output.trim());
 }
 
 // Each CLI runs in an empty temp folder, so there is nothing on disk for an email to point it at.
-async function inTempDir(fn) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workmate-ai-'));
-  try { return await fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+async function inTemporaryDirectory(callback) {
+  const temporaryDirectory = fileSystem.mkdtempSync(path.join(operatingSystem.tmpdir(), 'workmate-ai-'));
+  try { return await callback(temporaryDirectory); } finally { fileSystem.rmSync(temporaryDirectory, { recursive: true, force: true }); }
 }
 
 // Codex mode: the user's signed-in Codex CLI (ChatGPT account). Email text is untrusted and a read-only
@@ -190,66 +190,66 @@ async function inTempDir(fn) {
 // exec-policy rules are skipped, nothing is saved, and --output-schema holds the answer to the schema.
 const CODEX_TOOLS_OFF = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'computer_use', 'browser_use', 'browser_use_external',
   'in_app_browser', 'image_generation', 'memories', 'hooks', 'view_image', 'goals', 'skill_search', 'tool_suggest'];
-const analyzeWithCodex = (input) => inTempDir(async (dir) => {
+const analyzeWithCodex = (input) => inTemporaryDirectory(async (temporaryDirectory) => {
   const cli = onPath('codex');
   if (!cli) throw new Error('CODEX_MISSING');
-  const schema = path.join(dir, 'schema.json'), answer = path.join(dir, 'answer.json');
-  fs.writeFileSync(schema, ANALYSIS_SCHEMA);
-  const { code, err } = await run(cli, ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
-    '--sandbox', 'read-only', '-C', dir, '-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"', '--color', 'never',
-    ...CODEX_TOOLS_OFF.flatMap((f) => ['--disable', f]),
-    '--output-schema', schema, '-o', answer, '-'], fullPrompt(input), { name: 'Codex', cwd: dir });
-  if (code !== 0 || !fs.existsSync(answer)) throw new Error(lastLine(err) || `Codex exited with ${code}`);
-  return checked(JSON.parse(fs.readFileSync(answer, 'utf8')), input, 'Codex');
+  const schema = path.join(temporaryDirectory, 'schema.json'), answer = path.join(temporaryDirectory, 'answer.json');
+  fileSystem.writeFileSync(schema, ANALYSIS_SCHEMA);
+  const { code, error: errorOutput } = await runCli(cli, ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
+    '--sandbox', 'read-only', '-C', temporaryDirectory, '-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"', '--color', 'never',
+    ...CODEX_TOOLS_OFF.flatMap((feature) => ['--disable', feature]),
+    '--output-schema', schema, '-o', answer, '-'], fullPrompt(input), { name: 'Codex', cwd: temporaryDirectory });
+  if (code !== 0 || !fileSystem.existsSync(answer)) throw new Error(lastLine(errorOutput) || `Codex exited with ${code}`);
+  return checked(JSON.parse(fileSystem.readFileSync(answer, 'utf8')), input, 'Codex');
 });
 
 // Copilot mode: the user's signed-in GitHub Copilot CLI. Every built-in tool kind is denied explicitly, and with
 // no allow flags non-interactive mode denies anything else (MCP tools too); the schema goes in the prompt.
-const analyzeWithCopilot = (input) => inTempDir(async (dir) => {
+const analyzeWithCopilot = (input) => inTemporaryDirectory(async (temporaryDirectory) => {
   const cli = onPath('copilot');
   if (!cli) throw new Error('COPILOT_MISSING');
-  const { code, out, err } = await run(cli, ['-s', '--no-ask-user', '--deny-tool', 'shell, write, read, url, memory'], fullPrompt(input, true), { name: 'Copilot', cwd: dir });
-  const json = out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1);
-  if (code !== 0 || !json) throw new Error(lastLine(err) || lastLine(out) || `Copilot exited with ${code}`);
-  try { return checked(JSON.parse(json), input, 'Copilot'); } catch (e) { throw new Error(e instanceof SyntaxError ? 'Copilot returned an unreadable answer, try again' : e.message); }
+  const { code, out: output, error: errorOutput } = await runCli(cli, ['-s', '--no-ask-user', '--deny-tool', 'shell, write, read, url, memory'], fullPrompt(input, true), { name: 'Copilot', cwd: temporaryDirectory });
+  const json = output.slice(output.indexOf('{'), output.lastIndexOf('}') + 1);
+  if (code !== 0 || !json) throw new Error(lastLine(errorOutput) || lastLine(output) || `Copilot exited with ${code}`);
+  try { return checked(JSON.parse(json), input, 'Copilot'); } catch (error) { throw new Error(error instanceof SyntaxError ? 'Copilot returned an unreadable answer, try again' : error.message); }
 });
 
 // A computer can have several Claude Code installs (npm, winget, Homebrew, native). Find every one on PATH,
 // including the real exe behind npm's claude.cmd launcher on Windows, and use the newest version.
-function versionOf(exe) {
+function versionOf(executablePath) {
   return new Promise((resolve) => {
-    const p = spawn(exe, ['--version'], { windowsHide: true });
-    let out = '';
-    p.stdout.on('data', (d) => { out += d; });
-    p.on('error', () => resolve(null));
-    p.on('close', (code) => resolve(code === 0 ? out.trim() : null));
+    const childProcess = spawn(executablePath, ['--version'], { windowsHide: true });
+    let output = '';
+    childProcess.stdout.on('data', (chunk) => { output += chunk; });
+    childProcess.on('error', () => resolve(null));
+    childProcess.on('close', (code) => resolve(code === 0 ? output.trim() : null));
   });
 }
 
 function claudeCandidates() {
   const found = [];
-  const dirs = pathDirs().concat(path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.claude', 'local'));
-  if (!IS_WIN) return [...new Set(dirs.map((d) => path.join(d, 'claude')).filter(isExecutable).map((f) => fs.realpathSync(f)))];
-  for (const dir of dirs) {
-    const exe = path.join(dir, 'claude.exe');
-    if (fs.existsSync(exe)) found.push(exe);
-    const cmd = path.join(dir, 'claude.cmd');
-    if (fs.existsSync(cmd)) {
-      const m = fs.readFileSync(cmd, 'utf8').match(/"%dp0%\\([^"]+?\.exe)"/i);
-      if (m && fs.existsSync(path.join(dir, m[1]))) found.push(path.join(dir, m[1]));
+  const dirs = pathDirs().concat(path.join(operatingSystem.homedir(), '.local', 'bin'), path.join(operatingSystem.homedir(), '.claude', 'local'));
+  if (!IS_WINDOWS) return [...new Set(dirs.map((directory) => path.join(directory, 'claude')).filter(isExecutable).map((filePath) => fileSystem.realpathSync(filePath)))];
+  for (const directory of dirs) {
+    const executablePath = path.join(directory, 'claude.exe');
+    if (fileSystem.existsSync(executablePath)) found.push(executablePath);
+    const launcherPath = path.join(directory, 'claude.cmd');
+    if (fileSystem.existsSync(launcherPath)) {
+      const launcherMatch = fileSystem.readFileSync(launcherPath, 'utf8').match(/"%dp0%\\([^"]+?\.exe)"/i);
+      if (launcherMatch && fileSystem.existsSync(path.join(directory, launcherMatch[1]))) found.push(path.join(directory, launcherMatch[1]));
     }
   }
   return [...new Set(found)];
 }
 
-const semver = (v) => (v.match(/\d+(\.\d+)*/)?.[0] || '0').split('.').map(Number);
-const newer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+const semver = (version) => (version.match(/\d+(\.\d+)*/)?.[0] || '0').split('.').map(Number);
+const newer = (candidateVersion, currentVersion) => { const candidateParts = semver(candidateVersion), currentParts = semver(currentVersion); for (let index = 0; index < 3; index++) if ((candidateParts[index] || 0) !== (currentParts[index] || 0)) return (candidateParts[index] || 0) > (currentParts[index] || 0); return false; };
 
 let claude; // { exe, version }, found once per app run
 async function findClaude() {
   if (claude) return claude;
-  const all = await Promise.all(claudeCandidates().map(async (exe) => ({ exe, version: await versionOf(exe) })));
-  claude = all.filter((c) => c.version).reduce((best, c) => (!best || newer(c.version, best.version) ? c : best), null);
+  const candidates = await Promise.all(claudeCandidates().map(async (executablePath) => ({ executablePath, version: await versionOf(executablePath) })));
+  claude = candidates.filter((candidate) => candidate.version).reduce((best, candidate) => (!best || newer(candidate.version, best.version) ? candidate : best), null);
   if (!claude) throw new Error('CLAUDE_MISSING');
   return claude;
 }

@@ -1,76 +1,76 @@
-import { S, render, toast, clean, Btn, cx, I, fmtShort, openLink } from '../lib/core';
+import { state, render, toast, errorText, BusyButton, classNames, icons, formatShortDate, openLink } from '../lib/core';
 import { loadCases, searchCasesSoon, searchOwnersSoon, openCase, caseMeta, patchCase, createCase, commentCase, caseUrl } from '../lib/data';
 import { Resizer, CommentRow, Composer } from './shared';
 
 const CASE_SCOPES = [['mine', 'My open'], ['open', 'All open'], ['all', 'All']];
-const prioTone = (p) => (/critical|urgent/i.test(p || '') ? 'red' : /high/i.test(p || '') ? 'orange' : 'gray');
+const priorityTone = (priority) => (/critical|urgent/i.test(priority || '') ? 'red' : /high/i.test(priority || '') ? 'orange' : 'gray');
 
 export default function Cases() {
-  const c = S.cases;
+  const cases = state.cases;
   const newCase = async () => {
-    try { await caseMeta(); } catch (e) { toast(clean(e)); return; }
-    c.form = { Subject: '', Description: '', Priority: c.meta.defPriority }; render();
+    try { await caseMeta(); } catch (error) { toast(errorText(error)); return; }
+    cases.form = { Subject: '', Description: '', Priority: cases.meta.defaultPriority }; render();
   };
   return <section className="cases">
     <div className="pane glass list-pane">
       <div className="pane-head">
         <div className="ph-row"><h2>Cases</h2><button className="btn tiny primary" onClick={newCase}>New case</button></div>
-        <input className="field search" type="search" placeholder="Search subject or case number" value={c.q} onChange={(e) => { c.q = e.target.value; render(); searchCasesSoon(); }} />
-        <div className="seg small">{CASE_SCOPES.map(([v, l]) => <button key={v} className={c.scope === v ? 'on' : ''} onClick={() => { c.scope = v; loadCases(); }}>{l}</button>)}</div>
+        <input className="field search" type="search" placeholder="Search subject or case number" value={cases.query} onChange={(changeEvent) => { cases.query = changeEvent.target.value; render(); searchCasesSoon(); }} />
+        <div className="seg small">{CASE_SCOPES.map(([scope, label]) => <button key={scope} className={cases.scope === scope ? 'on' : ''} onClick={() => { cases.scope = scope; loadCases(); }}>{label}</button>)}</div>
       </div>
-      <div className="scroll" id="cases-list">{c.error ? <div className="empty">{c.error}</div> : !c.loaded ? <div className="empty">Loading cases…</div>
-        : c.list.length ? c.list.map((r) => <button key={r.Id} className={cx('mail-item', c.sel === r.Id && 'sel')} onClick={() => openCase(r.Id)}>
-          <span className="mi"><span className="mi-top"><span className="mi-from">{r.CaseNumber}{r.Account?.Name ? ' · ' + r.Account.Name : ''}</span><span className="mi-time">{fmtShort(new Date(r.LastModifiedDate))}</span></span>
-            <span className="mi-subj">{r.Subject || '(no subject)'}</span>
-            <span className="chips"><span className={cx('chip', r.IsClosed ? 'green' : 'blue')}>{r.Status}</span>{r.Priority && <span className={cx('chip', prioTone(r.Priority))}>{r.Priority}</span>}{r.Owner?.Name && <span className="chip gray">{r.Owner.Name}</span>}</span></span></button>)
+      <div className="scroll" id="cases-list">{cases.error ? <div className="empty">{cases.error}</div> : !cases.loaded ? <div className="empty">Loading cases…</div>
+        : cases.list.length ? cases.list.map((caseRecord) => <button key={caseRecord.Id} className={classNames('mail-item', cases.selection === caseRecord.Id && 'sel')} onClick={() => openCase(caseRecord.Id)}>
+          <span className="mi"><span className="mi-top"><span className="mi-from">{caseRecord.CaseNumber}{caseRecord.Account?.Name ? ' · ' + caseRecord.Account.Name : ''}</span><span className="mi-time">{formatShortDate(new Date(caseRecord.LastModifiedDate))}</span></span>
+            <span className="mi-subj">{caseRecord.Subject || '(no subject)'}</span>
+            <span className="chips"><span className={classNames('chip', caseRecord.IsClosed ? 'green' : 'blue')}>{caseRecord.Status}</span>{caseRecord.Priority && <span className={classNames('chip', priorityTone(caseRecord.Priority))}>{caseRecord.Priority}</span>}{caseRecord.Owner?.Name && <span className="chip gray">{caseRecord.Owner.Name}</span>}</span></span></button>)
         : <div className="empty">No cases here</div>}</div>
-      <Resizer name="w-list" dir="right" />
+      <Resizer name="w-list" direction="right" />
     </div>
-    <div className="pane glass detail-pane"><div className="scroll" key={c.form ? 'form' : c.sel || ''}>{c.form ? <CaseForm /> : <CaseDetail />}</div></div>
+    <div className="pane glass detail-pane"><div className="scroll" key={cases.form ? 'form' : cases.selection || ''}>{cases.form ? <CaseForm /> : <CaseDetail />}</div></div>
   </section>;
 }
 
 function CaseForm() {
-  const c = S.cases, f = c.form;
-  const set = (k) => (e) => { f[k] = e.target.value; render(); };
+  const cases = state.cases, form = cases.form;
+  const setField = (fieldName) => (changeEvent) => { form[fieldName] = changeEvent.target.value; render(); };
   return <>
     <h1 className="t-title">New case</h1>
-    {f.fromMail && <p className="muted">From the email “{f.fromMail}”</p>}
-    <label className="lbl">Subject<input className="field" autoFocus value={f.Subject} onChange={set('Subject')} /></label>
-    <label className="lbl">Description<textarea className="field" rows={8} value={f.Description} onChange={set('Description')} /></label>
-    <label className="lbl">Priority<select className="field" value={f.Priority} onChange={set('Priority')}>{(c.meta?.priority || []).map((p) => <option key={p}>{p}</option>)}</select></label>
-    <div className="row end"><button className="btn ghost" onClick={() => { c.form = null; render(); }}>Cancel</button><Btn className="btn primary" busy="Creating…" onClick={createCase}>Create case</Btn></div>
+    {form.fromMail && <p className="muted">From the email “{form.fromMail}”</p>}
+    <label className="lbl">Subject<input className="field" autoFocus value={form.Subject} onChange={setField('Subject')} /></label>
+    <label className="lbl">Description<textarea className="field" rows={8} value={form.Description} onChange={setField('Description')} /></label>
+    <label className="lbl">Priority<select className="field" value={form.Priority} onChange={setField('Priority')}>{(cases.meta?.priority || []).map((priority) => <option key={priority}>{priority}</option>)}</select></label>
+    <div className="row end"><button className="btn ghost" onClick={() => { cases.form = null; render(); }}>Cancel</button><BusyButton className="btn primary" busy="Creating…" onClick={createCase}>Create case</BusyButton></div>
   </>;
 }
 
 function CaseDetail() {
-  const c = S.cases, d = c.detail;
-  if (!d) return <div className="empty big">Select a case<br /><span className="muted">Change its status, priority or owner, and comment as yourself.</span></div>;
-  if (d.loading) return <div className="shimmer-lines"><i /><i /><i /></div>;
-  if (d.error) return <div className="empty">{d.error}</div>;
-  const r = d.rec;
-  const pick = (field, opts) => <label className="lbl inline"><span className="st-label">{field}</span>
-    <select className="field" value={r[field] || ''} onChange={(e) => { const v = e.target.value; patchCase({ [field]: v }, `${field}: ${v}`).catch((err) => { toast(`Couldn't change it: ${clean(err)}`); render(); }); }}>
-      {[...new Set([r[field], ...opts].filter(Boolean))].map((o) => <option key={o}>{o}</option>)}</select></label>;
+  const cases = state.cases, detail = cases.detail;
+  if (!detail) return <div className="empty big">Select a case<br /><span className="muted">Change its status, priority or owner, and comment as yourself.</span></div>;
+  if (detail.loading) return <div className="shimmer-lines"><i /><i /><i /></div>;
+  if (detail.error) return <div className="empty">{detail.error}</div>;
+  const caseRecord = detail.rec;
+  const pick = (field, options) => <label className="lbl inline"><span className="st-label">{field}</span>
+    <select className="field" value={caseRecord[field] || ''} onChange={(changeEvent) => { const selectedValue = changeEvent.target.value; patchCase({ [field]: selectedValue }, `${field}: ${selectedValue}`).catch((error) => { toast(`Couldn't change it: ${errorText(error)}`); render(); }); }}>
+      {[...new Set([caseRecord[field], ...options].filter(Boolean))].map((option) => <option key={option}>{option}</option>)}</select></label>;
   return <>
-    <h1 className="t-title">{r.Subject || '(no subject)'}</h1>
-    <div className="chips"><span className="chip blue">Case {r.CaseNumber}</span>{r.Type && <span className="chip gray">{r.Type}</span>}{r.Account?.Name && <span className="chip gray">{r.Account.Name}</span>}
-      {r.Contact?.Name && <span className="chip gray">{r.Contact.Name}{r.ContactEmail ? ' · ' + r.ContactEmail : ''}</span>}</div>
-    <div className="row"><button className="btn ghost tiny" onClick={openLink(caseUrl(r.Id))}>{I.ext}Open in Salesforce</button></div>
+    <h1 className="t-title">{caseRecord.Subject || '(no subject)'}</h1>
+    <div className="chips"><span className="chip blue">Case {caseRecord.CaseNumber}</span>{caseRecord.Type && <span className="chip gray">{caseRecord.Type}</span>}{caseRecord.Account?.Name && <span className="chip gray">{caseRecord.Account.Name}</span>}
+      {caseRecord.Contact?.Name && <span className="chip gray">{caseRecord.Contact.Name}{caseRecord.ContactEmail ? ' · ' + caseRecord.ContactEmail : ''}</span>}</div>
+    <div className="row"><button className="btn ghost tiny" onClick={openLink(caseUrl(caseRecord.Id))}>{icons.externalLink}Open in Salesforce</button></div>
     <div className="status-grid">
-      {pick('Status', c.meta.status)}
-      {pick('Priority', c.meta.priority)}
-      <label className="lbl inline"><span className="st-label">Owner</span><span className="grow">{r.Owner?.Name || ''}</span>
-        {r.OwnerId !== S.cfg.salesforce.user?.id && <Btn className="btn tiny ghost" busy="Assigning…" onClick={() => patchCase({ OwnerId: S.cfg.salesforce.user.id }, 'Case assigned to you')}>Assign to me</Btn>}</label>
-      <input className="field search wide" type="search" placeholder="Reassign: search people by name" value={c.ownerQ} onChange={(e) => { c.ownerQ = e.target.value; render(); searchOwnersSoon(); }} />
-      <div className="search-results wide">{c.owners.map((u) => <div key={u.Id} className="task-row"><span className="tr-main">{u.Name}</span>
-        <Btn className="btn tiny" busy="Assigning…" onClick={() => patchCase({ OwnerId: u.Id }, `Case assigned to ${u.Name}`)}>Assign</Btn></div>)}
-        {!c.owners.length && c.ownerQ.trim() && <p className="muted">Nobody matches</p>}</div>
+      {pick('Status', cases.meta.status)}
+      {pick('Priority', cases.meta.priority)}
+      <label className="lbl inline"><span className="st-label">Owner</span><span className="grow">{caseRecord.Owner?.Name || ''}</span>
+        {caseRecord.OwnerId !== state.config.salesforce.user?.id && <BusyButton className="btn tiny ghost" busy="Assigning…" onClick={() => patchCase({ OwnerId: state.config.salesforce.user.id }, 'Case assigned to you')}>Assign to me</BusyButton>}</label>
+      <input className="field search wide" type="search" placeholder="Reassign: search people by name" value={cases.ownerQuery} onChange={(changeEvent) => { cases.ownerQuery = changeEvent.target.value; render(); searchOwnersSoon(); }} />
+      <div className="search-results wide">{cases.owners.map((owner) => <div key={owner.Id} className="task-row"><span className="tr-main">{owner.Name}</span>
+        <BusyButton className="btn tiny" busy="Assigning…" onClick={() => patchCase({ OwnerId: owner.Id }, `Case assigned to ${owner.Name}`)}>Assign</BusyButton></div>)}
+        {!cases.owners.length && cases.ownerQuery.trim() && <p className="muted">Nobody matches</p>}</div>
     </div>
-    {r.Description && <><div className="sub">Description</div><p className="t-notes">{r.Description}</p></>}
-    <div className="sub">Comments {d.comments.length || ''}</div>
-    {d.comments.length ? d.comments.map((x) => <CommentRow key={x.Id} name={x.CreatedBy?.Name || 'Salesforce'} meta={`${fmtShort(new Date(x.CreatedDate))}${x.IsPublished ? ' · public' : ''}`}><p>{x.CommentBody || ''}</p></CommentRow>)
+    {caseRecord.Description && <><div className="sub">Description</div><p className="t-notes">{caseRecord.Description}</p></>}
+    <div className="sub">Comments {detail.comments.length || ''}</div>
+    {detail.comments.length ? detail.comments.map((comment) => <CommentRow key={comment.Id} name={comment.CreatedBy?.Name || 'Salesforce'} meta={`${formatShortDate(new Date(comment.CreatedDate))}${comment.IsPublished ? ' · public' : ''}`}><p>{comment.CommentBody || ''}</p></CommentRow>)
       : <p className="muted">No comments yet.</p>}
-    <Composer id={'case:' + r.Id} onPost={commentCase} placeholder={`Internal comment as ${S.cfg.salesforce.user?.name || 'you'}… (Ctrl+Enter to post)`} />
+    <Composer id={'case:' + caseRecord.Id} onPost={commentCase} placeholder={`Internal comment as ${state.config.salesforce.user?.name || 'you'}… (Ctrl+Enter to post)`} />
   </>;
 }
