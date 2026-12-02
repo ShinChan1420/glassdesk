@@ -71,6 +71,6 @@ function CaseDetail() {
     <div className="sub">Comments {d.comments.length || ''}</div>
     {d.comments.length ? d.comments.map((x) => <CommentRow key={x.Id} name={x.CreatedBy?.Name || 'Salesforce'} meta={`${fmtShort(new Date(x.CreatedDate))}${x.IsPublished ? ' · public' : ''}`}><p>{x.CommentBody || ''}</p></CommentRow>)
       : <p className="muted">No comments yet.</p>}
-    <Composer onPost={commentCase} placeholder={`Internal comment as ${S.cfg.salesforce.user?.name || 'you'}… (Ctrl+Enter to post)`} />
+    <Composer id={'case:' + r.Id} onPost={commentCase} placeholder={`Internal comment as ${S.cfg.salesforce.user?.name || 'you'}… (Ctrl+Enter to post)`} />
   </>;
 }

@@ -132,7 +132,7 @@ function DetailHead() {
       <div className="d-from"><Avatar name={m.fromName} seed={m.fromAddr} />
         <span><b>{m.fromName}</b> <span className="muted">{m.fromAddr}</span><br /><span className="muted">{m.date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · to <span className={cx('src', m.provider)}>{providerName(m.provider)}</span> {m.mailbox}</span></span></div>
       <div className="row"><button className="btn ghost" onClick={openLink(m.webUrl)}>{I.ext}Open in {providerName(m.provider)}</button>
-        <button className="btn ghost" onClick={async () => { await setMuted(muted ? S.muted.filter((p) => !mutes(m.fromAddr, p)) : [...S.muted, m.fromAddr]); toast(muted ? 'Sender unmuted' : 'Sender muted. Manage the list in Settings'); }}>{muted ? 'Unmute sender' : 'Mute sender'}</button>
+        <Btn className="btn ghost" busy="Saving…" onClick={async () => { await setMuted(muted ? S.muted.filter((p) => !mutes(m.fromAddr, p)) : [...S.muted, m.fromAddr]); toast(muted ? 'Sender unmuted' : 'Sender muted. Manage the list in Settings'); }}>{muted ? 'Unmute sender' : 'Mute sender'}</Btn>
         {S.cfg.asana.connected && <Btn className="btn ghost" busy="Creating…" onClick={() => createTaskFromMail(m)}>Create Asana task</Btn>}
         {S.cfg.salesforce.connected && <button className="btn ghost" onClick={() => caseFromMail(m)}>Create Salesforce case</button>}</div>
     </div>

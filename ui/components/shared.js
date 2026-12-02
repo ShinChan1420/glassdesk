@@ -39,8 +39,9 @@ export const CommentRow = ({ name, avatar, meta, action, children }) => <div cla
   <div><div><b>{name}</b> <span className="muted">{meta}</span>{action}</div>{children}</div></div>;
 
 // comment box; with `files`, it also takes pasted, dropped or picked files (into S.files)
-export function Composer({ onPost, files, placeholder }) {
-  const [text, setText] = useState('');
+export function Composer({ id, onPost, files, placeholder }) {
+  const [text, setTextNow] = useState(S.drafts[id] || '');
+  const setText = (v) => { S.drafts[id] = v; setTextNow(v); }; // kept while you look at other tabs
   const [drop, setDrop] = useState(false);
   const btn = useRef(null);
   const post = async () => { await onPost(text); setText(''); };

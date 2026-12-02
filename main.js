@@ -264,11 +264,32 @@ const UI_DIR = path.join(__dirname, 'ui', 'out');
 const DEV_UI = !app.isPackaged && process.argv.includes('--dev');
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 function serveUi() {
+  const notFound = () => new Response('Not found', { status: 404 });
   protocol.handle('app', (req) => {
-    const file = path.normalize(path.join(UI_DIR, decodeURIComponent(new URL(req.url).pathname)));
-    if (!file.startsWith(UI_DIR + path.sep)) return new Response('Not found', { status: 404 });
-    return net.fetch(pathToFileURL(file).toString());
+    let file;
+    try { file = path.normalize(path.join(UI_DIR, decodeURIComponent(new URL(req.url).pathname))); } catch { return notFound(); }
+    if (!file.startsWith(UI_DIR + path.sep)) return notFound();
+    return net.fetch(pathToFileURL(file).toString()).catch(notFound);
   });
+}
+
+// One-time: the UI used to run from file://, and localStorage is per origin, so the settings it kept there
+// (default board, hidden events, panel sizes, notification opt-out…) are copied to app://desk.
+// Returns the hidden helper window for the caller to destroy after the main window exists:
+// closing the last window quits the app (window-all-closed). A failed move is retried next start.
+async function moveSavedSettings() {
+  if (DEV_UI || cfg.ui.storageMoved) return null;
+  const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
+  try {
+    await w.loadURL(pathToFileURL(path.join(UI_DIR, '404.html')).toString()); // any html page: all file:// pages share one storage
+    const old = await w.webContents.executeJavaScript('JSON.stringify({ ...localStorage })');
+    if (old !== '{}') {
+      await w.loadURL('app://desk/404.html'); // a page of the new origin that doesn't start the app
+      await w.webContents.executeJavaScript(`(() => { const o = ${old}; for (const k in o) if (localStorage.getItem(k) === null) localStorage.setItem(k, o[k]); })()`);
+    }
+    cfg.ui.storageMoved = true; saveCfg();
+  } catch (e) { console.error('Moving saved settings:', e.message); }
+  return w;
 }
 
 function createWindow() {
@@ -510,7 +531,7 @@ function ensureStartMenuShortcut() {
   shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', { target: process.execPath, appUserModelId: APP_ID });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   loadCfg();
   if (services.migrate(cfg, aiStore())) { saveCfg(); saveAiStore(); }
   if (app.isPackaged) ensureStartMenuShortcut();
@@ -526,7 +547,9 @@ app.whenReady().then(() => {
     setOpenAtLogin(cfg.ui.openAtLogin ?? true);
   }
   serveUi();
+  const helper = await moveSavedSettings();
   createWindow();
+  helper?.destroy();
 });
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => app.quit());

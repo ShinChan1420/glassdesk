@@ -110,7 +110,7 @@ To show it: in Command Palette run **Reload** once, then open Command Palette se
 
 The window is a React app built with Next.js, in the `ui` folder. It's exported as static files, which Electron serves to the window. `npm start` builds it and starts the app.
 
-While you work on the UI, `npm run dev:ui` serves it at http://localhost:3000 with live reload. Open that address in a browser to see it with sample data; you don't need to sign in. To try your changes with your real accounts, run `npm run dev` in a second terminal: it opens Workmate Desk on the dev server. Screens live in `ui/components`, and everything that loads or changes data is in `ui/lib/data.js`.
+While you work on the UI, `npm run dev:ui` serves it at http://localhost:3000 with live reload. Open that address in a browser to see it with sample data; you don't need to sign in. To try your changes with your real accounts, quit the installed Workmate Desk first (only one copy runs at a time), then run `npm run dev` in a second terminal: it opens Workmate Desk on the dev server. Screens live in `ui/components`, and everything that loads or changes data is in `ui/lib/data.js`.
 
 ## Limits
 

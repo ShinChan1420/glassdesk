@@ -131,7 +131,7 @@ function TaskDetail() {
     <RelatedMail gid={t.gid} />
     <div className="sub">Comments {d.comments.length || ''}</div>
     {d.comments.length ? d.comments.map((c) => <Comment key={c.gid} c={c} />) : <p className="muted">No comments yet.</p>}
-    <Composer files onPost={postComment} placeholder={`Comment as ${S.cfg.asana.user?.name || 'you'}… paste or drop pictures and files here (Ctrl+Enter to post)`} />
+    <Composer id={t.gid} files onPost={postComment} placeholder={`Comment as ${S.cfg.asana.user?.name || 'you'}… paste or drop pictures and files here (Ctrl+Enter to post)`} />
   </>;
 }
 
@@ -217,6 +217,6 @@ function JiraDetail({ d }) {
     <div className="sub">Comments {d.comments.length || ''}</div>
     {d.comments.length ? d.comments.map((c) => <CommentRow key={c.id} name={c.author?.displayName || 'Jira'} meta={fmtShort(new Date(c.created))}><p>{c.renderedBody ? htmlLines(c.renderedBody) : c.plain || ''}</p></CommentRow>)
       : <p className="muted">No comments yet.</p>}
-    <Composer onPost={postComment} placeholder={`Comment as ${S.cfg.jira.user?.name || 'you'}… (Ctrl+Enter to post)`} />
+    <Composer id={t.gid} onPost={postComment} placeholder={`Comment as ${S.cfg.jira.user?.name || 'you'}… (Ctrl+Enter to post)`} />
   </>;
 }

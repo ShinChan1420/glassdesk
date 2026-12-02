@@ -81,6 +81,7 @@ async function loadEmails() {
   const most = Math.max(S.mailMax, ...S.cfg.accounts.map((a) => S.emails.filter((m) => m.acct === a.id).length));
   const r = await fetchMail(Math.min(1000, most), {}, new Set());
   S.emails = r.emails; S.mailNext = r.next;
+  rescore(); // other loads are still running; every email must have its score before the next redraw
 }
 
 export async function loadMore() {

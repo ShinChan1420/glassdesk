@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { S, api, render, useRender, cx, fmtTime, fmtShort, sameDay, DAY, I, Avatar, tasksOn, openLink } from '../lib/core';
 import {
   boot, loadAll, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, aiKey, groupUnread, visibleEmails, openMail,
@@ -44,11 +44,19 @@ export default function App() {
   const View = { priority: Priority, mail: Mail, calendar: Calendar, tasks: Tasks, cases: Cases, setup: Setup }[S.view] || Mail;
   return <>
     <header className="titlebar"><Titlebar /></header>
-    <main id="app">{widget ? <Widget /> : <View />}</main>
+    <main id="app"><Guard key={widget ? 'widget' : S.view}>{widget ? <Widget /> : <View />}</Guard></main>
     <div id="toast" className={S.toastOn ? 'show' : ''} role="status" aria-live="polite">{S.toast}</div>
     {S.closeAsk && <CloseDialog />}
     {S.lightbox && <div className="lightbox" onClick={() => { S.lightbox = null; render(); }}><img src={S.lightbox.src} alt={S.lightbox.name} /><span className="lb-name">{S.lightbox.name}</span></div>}
   </>;
+}
+
+// a render error breaks this screen only; switching tabs (new key) tries again
+class Guard extends Component {
+  state = { err: null };
+  static getDerivedStateFromError(err) { return { err }; }
+  componentDidCatch(err) { console.error(err); }
+  render() { return this.state.err ? <div className="empty big">Something went wrong on this screen.<br /><span className="muted">{String(this.state.err.message || this.state.err)}</span></div> : this.props.children; }
 }
 
 const TABS = [['priority', 'Priority'], ['mail', 'Mail'], ['calendar', 'Calendar'], ['tasks', 'Tasks']];
