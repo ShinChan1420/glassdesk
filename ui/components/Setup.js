@@ -231,24 +231,40 @@ function MailSettings() {
   </Card>;
 }
 
+function General() {
+  return <><Appearance />
+    <Card badge={I.gear} badgeCls="look" title="App" sub="Window, start-up and notifications">
+      <label className="lbl inline" style={{ marginBottom: 14 }}>When I close the window<select className="field" value={S.ui.closeAction || 'ask'} onChange={async (e) => { S.ui = await api.setCloseAction(e.target.value); render(); }}>
+        {[['ask', 'Ask me'], ['widget', 'Turn into widget'], ['quit', 'Quit Workmate Desk']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      <label className="toggle"><input type="checkbox" checked={!!S.ui.openAtLogin} onChange={async (e) => { S.ui = await api.openAtLogin(e.target.checked); render(); }} /><span />Open at Windows sign-in</label>
+      <label className="toggle" style={{ marginTop: 12 }}><input type="checkbox" defaultChecked={store.get('notify') !== false} onChange={(e) => store.set('notify', e.target.checked)} /><span />Notify me about new tasks, Jira issues and urgent email</label>
+    </Card></>;
+}
+
+const SECTIONS = [
+  ['email', 'Email', () => <><Accounts /><MailSettings /></>],
+  ['tasks', 'Tasks', () => <><Asana /><Jira /><Salesforce /></>],
+  ['ai', 'AI assistants', () => <><Ai /><Mcp /></>],
+  ['time', 'Time tracking', () => <Everhour />],
+  ['general', 'App general', General],
+];
+
 export default function Setup() {
-  return <section className="setup">
+  if (!S.fromSettings) return <section className="setup"> {/* first run: one page, top to bottom */}
     <div className="hero">
       <div className="app-icon">{I.spark}</div>
-      <h1>{S.fromSettings ? 'Settings' : 'Welcome to Workmate Desk'}</h1>
-      <p>{S.fromSettings ? 'Your connections. Keys stay on this PC, encrypted by Windows.' : 'Setup takes about 10 minutes and you only do it once. You need one Gmail or Outlook account; Asana, Jira, Salesforce, Everhour and the AI assistant are optional. Every key stays on this PC, encrypted by Windows.'}</p>
+      <h1>Welcome to Workmate Desk</h1>
+      <p>Setup takes about 10 minutes and you only do it once. You need one Gmail or Outlook account; Asana, Jira, Salesforce, Everhour and the AI assistant are optional. Every key stays on this PC, encrypted by Windows.</p>
     </div>
     <Accounts /><Asana /><Jira /><Salesforce /><Ai /><Mcp /><Everhour />
-    {S.fromSettings && <>
-      <Appearance />
-      <MailSettings />
-      <div className="card glass">
-        <label className="lbl inline" style={{ marginBottom: 14 }}>When I close the window<select className="field" value={S.ui.closeAction || 'ask'} onChange={async (e) => { S.ui = await api.setCloseAction(e.target.value); render(); }}>
-          {[['ask', 'Ask me'], ['widget', 'Turn into widget'], ['quit', 'Quit Workmate Desk']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-        <label className="toggle"><input type="checkbox" checked={!!S.ui.openAtLogin} onChange={async (e) => { S.ui = await api.openAtLogin(e.target.checked); render(); }} /><span />Open at Windows sign-in</label>
-        <label className="toggle" style={{ marginTop: 12 }}><input type="checkbox" defaultChecked={store.get('notify') !== false} onChange={(e) => store.set('notify', e.target.checked)} /><span />Notify me about new tasks, Jira issues and urgent email</label>
-      </div>
-    </>}
-    <div className="row center"><button className="btn primary big" onClick={leaveSetup} disabled={!S.cfg.accounts.length}>{S.fromSettings ? 'Done' : 'Continue'}</button></div>
+    <div className="row center"><button className="btn primary big" onClick={leaveSetup} disabled={!S.cfg.accounts.length}>Continue</button></div>
+  </section>;
+  const cur = SECTIONS.find(([k]) => k === S.setupTab) || SECTIONS[0];
+  const Body = cur[2];
+  return <section className="setup" key={cur[0]}>
+    <div className="hero small"><h1>Settings</h1><p>Keys stay on this PC, encrypted by Windows.</p></div>
+    <nav className="set-nav"><div className="seg small" role="tablist">{SECTIONS.map(([k, l]) =>
+      <button key={k} role="tab" aria-selected={cur[0] === k} className={cur[0] === k ? 'on' : ''} onClick={() => { S.setupTab = k; render(); }}>{l}</button>)}</div></nav>
+    <Body />
   </section>;
 }

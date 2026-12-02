@@ -175,6 +175,10 @@ select.field { appearance: none; padding-right: 26px; background-image: linear-g
 .app-icon svg { width: 36px; height: 36px; }
 .hero h1 { font-size: 30px; font-weight: 700; }
 .hero p { color: var(--text2); max-width: 440px; margin: 8px auto 0; font-size: 14px; }
+.hero.small { padding: 10px 0 14px; } .hero.small h1 { font-size: 24px; } .hero.small p { margin-top: 4px; }
+/* settings categories: stays at the top while the cards scroll */
+.set-nav { position: sticky; top: 0; z-index: 5; padding: 6px 0 14px; }
+.set-nav .seg { background: var(--glass-hi); backdrop-filter: blur(20px); box-shadow: var(--shadow); }
 .card { padding: 20px 22px; margin-bottom: 14px; }
 .card-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
 .card-head > div { flex: 1; } .card-head p { margin: 2px 0 0; color: var(--text2); }
