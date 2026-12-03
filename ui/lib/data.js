@@ -201,6 +201,50 @@ export async function loadBody(email) {
   return body;
 }
 
+// ---------- readable email colours: WCAG AA, 4.5:1 ----------
+let colorContext;
+function parseColor(value) {
+  if (!value || /^(inherit|initial|unset|revert|currentcolor|transparent)$/i.test(value.trim())) return null;
+  colorContext ||= document.createElement('canvas').getContext('2d');
+  colorContext.fillStyle = '#010203'; colorContext.fillStyle = value; // an invalid value leaves the sentinel
+  const normalized = colorContext.fillStyle;
+  if (normalized === '#010203') return null;
+  if (normalized[0] === '#') return [1, 3, 5].map((index) => parseInt(normalized.slice(index, index + 2), 16));
+  const [red, green, blue, alpha = 1] = normalized.match(/[\d.]+/g).map(Number);
+  return alpha < 0.5 ? null : [red, green, blue];
+}
+const luminance = (rgb) => {
+  const [red, green, blue] = rgb.map((channel) => (channel /= 255) <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+};
+const contrast = (first, second) => { const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a); return (light + 0.05) / (dark + 0.05); };
+// moves the text colour toward black or white, whichever the background allows, until it reads at 4.5:1
+function readable(foreground, background) {
+  const target = contrast([0, 0, 0], background) > contrast([255, 255, 255], background) ? [0, 0, 0] : [255, 255, 255];
+  for (let step = 1; step <= 10; step++) {
+    const mixed = foreground.map((channel, index) => Math.round(channel + (target[index] - channel) * step / 10));
+    if (contrast(mixed, background) >= 4.5) return mixed;
+  }
+  return target;
+}
+// ponytail: inline colours only; text coloured by the email's <style> classes can't be resolved without rendering it
+function raiseContrast(root) {
+  for (const element of root.querySelectorAll('[style*="color" i], [style*="background" i], font[color], [bgcolor]')) {
+    let foreground = null, background = null, overPicture = false;
+    for (let node = element; node && !(foreground && background); node = node.parentElement) {
+      foreground ||= parseColor(node.style.color || (node.tagName === 'FONT' ? node.getAttribute('color') : ''));
+      if (background) continue;
+      background = parseColor(node.style.backgroundColor || node.getAttribute('bgcolor'));
+      if (!background && ((node.style.backgroundImage && node.style.backgroundImage !== 'none') || node.hasAttribute('background'))) { overPicture = true; break; }
+    }
+    if (overPicture) continue; // text over a picture: unknown backdrop
+    if (!foreground && element.hasAttribute('class')) continue; // its colour comes from the email's own CSS
+    foreground ||= [29, 29, 31]; // our body text colour
+    background ||= [255, 255, 255];
+    if (contrast(foreground, background) < 4.5) element.style.setProperty('color', `rgb(${readable(foreground, background).join(',')})`, 'important');
+  }
+}
+
 // ---------- conversation view (a whole document for the sandboxed iframe) ----------
 // Split a message into what's new and the quoted history (Gmail, Outlook web/desktop, Apple Mail, Yahoo, Thunderbird).
 const QUOTE_SELECTOR = '.gmail_quote, .gmail_attr, blockquote[type="cite"], #divRplyFwdMsg, #appendonsend, .yahoo_quoted, [id^="OLK_SRC_BODY_SECTION"], .moz-cite-prefix, .OutlookMessageHeader';
@@ -210,6 +254,7 @@ function splitHtml(html, images) {
   const styles = [...parsedDocument.querySelectorAll('style')].map((styleElement) => styleElement.outerHTML).join('');
   const root = parsedDocument.body;
   root.querySelectorAll('img[src^="cid:"]').forEach((imageElement) => imageElement.remove()); // embedded picture we couldn't fetch: no broken-image icon
+  raiseContrast(root);
   let start = root.querySelector(QUOTE_SELECTOR);
   // Outlook desktop has no class: a short block starting "From:" with "Sent:"/"Date:" in it
   if (!start) start = [...root.querySelectorAll('div, p')].find((element) => /^\s*From:\s/.test(element.textContent) && /\b(Sent|Date):\s/.test(element.textContent) && element.textContent.length < 700);
@@ -258,17 +303,17 @@ export function threadDocument(body) {
     .gd-msg>summary:hover{background:#f6f6f8}
     .gd-av{width:34px;height:34px;border-radius:50%;color:#fff;display:grid;place-items:center;font:600 12px -apple-system,"Segoe UI",sans-serif}
     .gd-who{display:flex;flex-direction:column;min-width:0}.gd-who b{font-weight:600}
-    .gd-when{font-size:12px;color:#8e8e93}
+    .gd-when{font-size:12px;color:#636366}
     .gd-snip{color:#6e6e73;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .gd-msg[open]>summary .gd-snip{visibility:hidden}
     .gd-body{padding:0 18px 16px 62px}
     .gd-gallery{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.gd-gallery img{max-height:220px;border-radius:8px;border:1px solid #ececf0}
     .gd-quoted{margin-top:10px}
-    .gd-quoted>summary{display:inline-block;list-style:none;cursor:pointer;padding:0 8px;border-radius:6px;background:#efeff4;color:#6e6e73;font-weight:700;letter-spacing:1px;line-height:18px}
+    .gd-quoted>summary{display:inline-block;list-style:none;cursor:pointer;padding:0 8px;border-radius:6px;background:#efeff4;color:#545458;font-weight:700;letter-spacing:1px;line-height:18px}
     .gd-quoted>summary::-webkit-details-marker{display:none}
     .gd-quoted[open]>summary{margin-bottom:8px}
     .gd-quoted>div,.gd-quoted>blockquote,.gd-quoted>pre{border-left:3px solid #d6d6de;padding-left:10px;color:#555}
-    .gd-count{padding:10px 18px;font-size:12px;color:#8e8e93;border-bottom:1px solid #ececf0}
+    .gd-count{padding:10px 18px;font-size:12px;color:#636366;border-bottom:1px solid #ececf0}
   </style>`;
   return `<meta charset="utf-8"><base target="_blank">${css}${messages.length > 1 ? `<div class="gd-count">${messages.length} messages in this conversation · newest first</div>` : ''}${blocks}`;
 }
