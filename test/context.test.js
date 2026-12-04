@@ -198,8 +198,7 @@ test('Claude Code reads the stored context through get_task_context, only with t
   const start = async (allowed) => {
     const bridge = bridgeLib.create({ mail: async () => ({}), asana: async () => ({}), everhour: async () => ({}), getConfig: () => ({ links: {}, asana: {}, accounts: [] }), saveConfig: () => {}, notify: () => {},
       allowed, taskContext: (taskId, share) => (service.get(taskId) ? service.exportFor(taskId, { share }).markdown : null) });
-    const port = 47900 + Math.floor(Math.random() * 90);
-    await bridge.start(port, { mcpToken: 'k', dockToken: 'd' });
+    const port = await bridge.start(0, { mcpToken: 'k', dockToken: 'd' });
     const result = await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', headers: { Authorization: 'Bearer k', 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_task_context', arguments: { task: '123' } } }) })).json();
     await bridge.stop();

@@ -216,8 +216,7 @@ test('over HTTP: the API is reached only on 127.0.0.1, with its own keys, and la
   settings.credentials.push(key.credential);
   const bridge = bridgeLib.create({ mail: async () => ({}), asana: async () => ({}), everhour: async () => ({}), getConfig: () => ({ links: {}, accounts: [] }), saveConfig: () => {}, notify: () => {},
     automations: engine, automationApi: api });
-  const port = 47900 + Math.floor(Math.random() * 90);
-  await bridge.start(port, { mcpToken: 'mcp-key', dockToken: 'dock-key' });
+  const port = await bridge.start(0, { mcpToken: 'mcp-key', dockToken: 'dock-key' });
   const call = (headers, body) => fetch(`http://127.0.0.1:${port}/automations/v1/runs`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
   try {
     assert.strictEqual((await call({ Authorization: 'Bearer mcp-key', 'Idempotency-Key': 'k-00000001' }, JSON.stringify({ automation: automation.id, inputs: { task: '123456789' } }))).status, 401, 'the MCP key is not an API key');

@@ -136,8 +136,7 @@ async function startBridge({ allowed = () => true, decision = true } = {}) {
   };
   const bridge = bridgeLib.create({ mail: async () => ({}), asana, everhour: async () => ({}), getConfig: () => ({ links: {}, asana: {}, accounts: [] }), saveConfig: () => {}, notify: () => {},
     allowed, authorize: async () => decision, audit: (entry) => audit.push(entry) });
-  const port = 47900 + Math.floor(Math.random() * 90);
-  await bridge.start(port, { mcpToken: 'mcp-key', dockToken: 'dock-key' });
+  const port = await bridge.start(0, { mcpToken: 'mcp-key', dockToken: 'dock-key' });
   const call = (pathname, token, body) => fetch(`http://127.0.0.1:${port}${pathname}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   const tool = async (name, args) => (await (await call('/mcp', 'mcp-key', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).json()).result;
   return { bridge, call, tool, requests, audit };
