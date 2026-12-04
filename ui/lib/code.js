@@ -108,13 +108,14 @@ export async function codeSources(host) {
 // a review can be asked in any repository: every 30 minutes look in all of them, and keep reading the ones that had one
 const SWEEP_EVERY = 30 * 60 * 1000;
 const reviewSweeps = {};
+const SWEEP_BATCH = 10; // checks per refresh: keeps a large workspace well inside the service's hourly request limit
 async function reviewSources(host, allSources, hasPullRequestForMe) {
-  const sweep = reviewSweeps[host] ||= { at: 0, lastHit: {} };
-  if (Date.now() - sweep.at > SWEEP_EVERY) {
-    const hits = await pool(await allSources(), 4, async (source) => ((await hasPullRequestForMe(source)) ? source : null));
-    hits.forEach((source) => { sweep.lastHit[source] = Date.now(); });
-    sweep.at = Date.now();
-  }
+  const sweep = reviewSweeps[host] ||= { listedAt: 0, all: [], next: 0, lastHit: {} };
+  if (Date.now() - sweep.listedAt > SWEEP_EVERY || !sweep.all.length) { sweep.all = await allSources(); sweep.listedAt = Date.now(); sweep.next = 0; }
+  const batch = sweep.all.slice(sweep.next, sweep.next + SWEEP_BATCH);
+  sweep.next = sweep.next + SWEEP_BATCH >= sweep.all.length ? 0 : sweep.next + SWEEP_BATCH;
+  // a check that fails leaves the source as it was: unknown, not "no pull request here"
+  await pool(batch, 4, async (source) => { if (await hasPullRequestForMe(source)) sweep.lastHit[source] = Date.now(); return true; });
   // a source found once stays read for the whole look-back, so a merge there is still seen
   const keepSince = Date.now() - (codeDays() || 3650) * DAY;
   return Object.keys(sweep.lastHit).filter((source) => sweep.lastHit[source] > keepSince);
@@ -241,6 +242,9 @@ async function loadCodeNow() {
     toast(errorText(result.reason));
     items.push(...state.code.items.filter((item) => item.host === hosts[hostIndex])); // a host that failed keeps what it showed
   });
+  const stillConnected = new Set(connectedHosts()); // a host disconnected while this load ran stays gone
+  items.splice(0, items.length, ...items.filter((item) => stillConnected.has(item.host)));
+  loaded.splice(0, loaded.length, ...loaded.filter((host) => stillConnected.has(host)));
   state.code.items = items.sort((firstItem, secondItem) => (new Date(secondItem.updated) || 0) - (new Date(firstItem.updated) || 0));
   state.code.loaded = true;
   noticeChanges(loaded, items);
@@ -255,7 +259,7 @@ function noticeChanges(hosts, items) {
     const before = seen[item.id];
     if (!seen[`@${item.host}`] || before === signature(item)) continue; // a host's first load only records what exists
     const [beforeStatus, beforeComments, beforeReviewers] = (before || '').split('|');
-    const what = !before ? `New ${KIND_NAME[item.kind]}` : beforeStatus !== item.status ? `${beforeStatus} → ${item.status}` : +item.comments > +beforeComments ? 'New comment'
+    const what = !before ? `New ${KIND_NAME[item.kind]}` : beforeStatus !== item.status ? `${beforeStatus} → ${item.status}` : beforeComments !== '' && +item.comments > +beforeComments ? 'New comment'
       : beforeReviewers !== undefined && item.reviewers.length > +beforeReviewers ? 'Reviewers added' : ''; // signatures saved before reviewers were tracked have no third part
     if (!what) continue;
     unread.add(item.id);
@@ -353,6 +357,7 @@ export function markAllRead(view) {
 }
 export function openCodeSettings() { state.backTo = 'code'; state.view = 'setup'; state.fromSettings = true; state.setupTab = 'code'; render(); }
 export function forgetHost(host) {
+  delete reviewSweeps[host];
   const seen = store.get('codeSeen') || {};
   store.set('codeSeen', Object.fromEntries(Object.entries(seen).filter(([seenKey]) => seenKey !== `@${host}` && !seenKey.startsWith(`${host}:`))));
 }

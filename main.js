@@ -731,7 +731,9 @@ app.whenReady().then(async () => {
       encryptBytes: (bytes) => safeStorage.encryptString(bytes.toString('base64')), decryptBytes: (encrypted) => Buffer.from(safeStorage.decryptString(encrypted), 'base64'),
     });
   } catch (error) {
-    dialog.showErrorBox('Workmate Desk can\'t open its data', `${databaseFile} could not be opened (${error.message}). It only opens for the user account that created it on this computer. Move the file away to start fresh.`);
+    dialog.showErrorBox('Workmate Desk can\'t open its data', error.path && error.path !== databaseFile
+      ? `${error.path} couldn't be read (${error.message}). Close whatever is using it, such as a sync or antivirus program, and start Workmate Desk again.`
+      : `${databaseFile} could not be opened (${error.message}). It only opens for the user account that created it on this computer. Move the file away to start fresh.`);
     app.quit(); return;
   }
   loadConfig();

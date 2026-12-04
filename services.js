@@ -252,7 +252,7 @@ function create({ getConfig, saveConfig, encrypt, decrypt, open }) {
     bitbucket: { name: 'Bitbucket', base: () => 'https://api.bitbucket.org/2.0', auth: (hostConfig) => basic(hostConfig.email, decrypt(hostConfig.token)), headers: { Accept: 'application/json' } },
     azure: { name: 'Azure DevOps', base: (hostConfig) => `https://dev.azure.com/${encodeURIComponent(hostConfig.org)}`, auth: (hostConfig) => basic('', decrypt(hostConfig.token)), headers: { Accept: 'application/json' } },
   };
-  const codeHost = (host) => CODE_HOSTS[host] || (() => { throw new Error('Unknown code host'); })();
+  const codeHost = (host) => (Object.hasOwn(CODE_HOSTS, host) ? CODE_HOSTS[host] : (() => { throw new Error('Unknown code host'); })());
 
   async function codeFetch(host, apiPath, requestOptions = {}, hostConfig = config()[host]) {
     const hostInfo = codeHost(host);

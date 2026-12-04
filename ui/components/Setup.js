@@ -250,7 +250,7 @@ function CodeWatch() {
     </div>
     {hosts.map((host) => <PickList key={host} label={`${HOST_NAME[host]} ${SOURCE_NOUN[host]}`} autoLabel={`The 10 most recently active ${SOURCE_NOUN[host]}`}
       value={watched(host)} onChange={(list) => setWatched(host, list)} loadOptions={() => codeSources(host)}
-      hint={`Each one costs ${CALLS_PER_SOURCE[host]} on every refresh (every 3 minutes). There's no cap: if ${HOST_NAME[host]} says you're over its rate limit, the Code tab shows that message and keeps what it had.${host === 'github' ? ' Pull requests and issues come from every repository; this choice is for Actions runs and milestones.' : ''}`} />)}
+      hint={`Each one costs ${CALLS_PER_SOURCE[host]} on every refresh (every 3 minutes). There's no cap. If ${HOST_NAME[host]} turns a request away, for example over its hourly limit, the Code tab keeps what it showed. Review requests in other ${SOURCE_NOUN[host]} are looked for 10 at a time on each refresh.${host === 'github' ? ' Pull requests and issues come from every repository; this choice is for Actions runs and milestones.' : ''}`} />)}
     </details>
   </Card>;
 }
