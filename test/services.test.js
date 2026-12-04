@@ -1,6 +1,8 @@
 // Mocked-API checks for services.js: account migration, per-account tokens, URL guards, Jira and Salesforce clients.
 const assert = require('assert');
-const { create, migrate } = require('../src/main/connector/AccountConnectors');
+const AccountConnectors = require('../src/main/connector/AccountConnectors');
+const create = (settings) => AccountConnectors.create(settings);
+const migrate = (config, aiCache) => AccountConnectors.migrate(config, aiCache);
 
 const encrypt = (plainText) => `E(${plainText})`;
 const decrypt = (encryptedText) => (encryptedText ? encryptedText.replace(/^E\((.*)\)$/, '$1') : '');

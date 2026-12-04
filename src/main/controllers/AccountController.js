@@ -3,12 +3,12 @@
 const IpcController = require('../interfaces/IpcController');
 
 class AccountController extends IpcController {
-  #accounts; #asana; #everhour; #attachments; #config; #publicConfig; #onTimerChanged;
+  #accounts; #asana; #everhour; #attachments; #publicConfig; #onTimerChanged;
 
-  constructor({ accounts, asana, everhour, attachments, config, publicConfig, onTimerChanged }) {
+  constructor({ accounts, asana, everhour, attachments, publicConfig, onTimerChanged }) {
     super();
     this.#accounts = accounts; this.#asana = asana; this.#everhour = everhour; this.#attachments = attachments;
-    this.#config = config; this.#publicConfig = publicConfig; this.#onTimerChanged = onTimerChanged;
+    this.#publicConfig = publicConfig; this.#onTimerChanged = onTimerChanged;
   }
 
   // does something, then returns the settings as the window may see them
@@ -21,7 +21,7 @@ class AccountController extends IpcController {
   }
 
   routes() {
-    const accounts = this.#accounts, config = this.#config;
+    const accounts = this.#accounts;
     return {
       'google:connect': this.#then((id, secret) => accounts.connectGoogle(id, secret)),
       'ms:connect': this.#then((id, tenant) => accounts.connectMicrosoft(id, tenant)),
@@ -29,7 +29,7 @@ class AccountController extends IpcController {
       'account:remove': this.#then((id) => accounts.removeAccount(id)),
       'mail:fetch': (id, url, options) => accounts.mailFetch(id, url, options),
       'jira:connect': this.#then((site, email, token) => accounts.connectJira(site, email, token)),
-      'jira:disconnect': this.#then(() => { config.data.jira = { site: config.data.jira?.site, email: config.data.jira?.email }; config.save(); }),
+      'jira:disconnect': this.#then(() => accounts.disconnectJira()),
       'jira:fetch': (apiPath, options) => accounts.jiraFetch(apiPath, options),
       'sf:connect': this.#then((id, loginUrl) => accounts.connectSalesforce(id, loginUrl)),
       'sf:disconnect': this.#then(() => accounts.disconnectSalesforce()),

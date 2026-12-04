@@ -106,7 +106,7 @@ class App {
     this.window.onWidgetChanged = () => this.window.send('ui:changed', this.publicConfig.ui());
     this.controllers = [
       new WindowController({ window: this.window, appearance: this.appearance, loginItems: this.loginItems, publicConfig: this.publicConfig }),
-      new AccountController({ accounts: this.accounts, asana: this.asana, everhour: this.everhour, attachments: this.attachments, config, publicConfig: this.publicConfig, onTimerChanged: () => this.bridge.refreshTimer() }),
+      new AccountController({ accounts: this.accounts, asana: this.asana, everhour: this.everhour, attachments: this.attachments, publicConfig: this.publicConfig, onTimerChanged: () => this.bridge.refreshTimer() }),
       new WorkspaceController({ config, storage: database }),
       new AiController({ ai: this.ai, aiReads: this.aiReads, publicConfig: this.publicConfig }),
       new ContextController({ context: this.context, contextIdOf }),
