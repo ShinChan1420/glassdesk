@@ -110,15 +110,19 @@ const SWEEP_EVERY = 30 * 60 * 1000;
 const reviewSweeps = {};
 const SWEEP_BATCH = 10; // checks per refresh: keeps a large workspace well inside the service's hourly request limit
 async function reviewSources(host, allSources, hasPullRequestForMe) {
-  const sweep = reviewSweeps[host] ||= { listedAt: 0, all: [], next: 0, lastHit: {} };
-  if (Date.now() - sweep.listedAt > SWEEP_EVERY || !sweep.all.length) { sweep.all = await allSources(); sweep.listedAt = Date.now(); sweep.next = 0; }
-  const batch = sweep.all.slice(sweep.next, sweep.next + SWEEP_BATCH);
-  sweep.next = sweep.next + SWEEP_BATCH >= sweep.all.length ? 0 : sweep.next + SWEEP_BATCH;
+  const sweep = reviewSweeps[host] ||= { listedAt: 0, all: [], next: 0, lastHit: { ...(store.get('reviewSweepHits') || {})[host] } };
+  if (Sources.needsRelist(sweep, Date.now(), SWEEP_EVERY)) {
+    try { sweep.all = await allSources(); sweep.listedAt = Date.now(); } catch (error) { console.warn(`${host} sweep list:`, errorText(error)); }
+  }
+  const { batch, next } = Sources.nextBatch(sweep.all, sweep.next, SWEEP_BATCH);
+  sweep.next = next;
   // a check that fails leaves the source as it was: unknown, not "no pull request here"
   await pool(batch, 4, async (source) => { if (await hasPullRequestForMe(source)) sweep.lastHit[source] = Date.now(); return true; });
-  // a source found once stays read for the whole look-back, so a merge there is still seen
+  // a source found once stays read for the whole look-back, so a merge there is still seen; kept across restarts
   const keepSince = Date.now() - (codeDays() || 3650) * DAY;
-  return Object.keys(sweep.lastHit).filter((source) => sweep.lastHit[source] > keepSince);
+  sweep.lastHit = Object.fromEntries(Object.entries(sweep.lastHit).filter(([, hitAt]) => hitAt > keepSince));
+  store.set('reviewSweepHits', { ...(store.get('reviewSweepHits') || {}), [host]: sweep.lastHit });
+  return Object.keys(sweep.lastHit);
 }
 
 const GITHUB_PR = 'number title url state isDraft merged createdAt updatedAt body headRefName baseRefName reviewDecision repository { nameWithOwner } author { login } comments { totalCount } reviews { totalCount } '
@@ -358,6 +362,8 @@ export function markAllRead(view) {
 export function openCodeSettings() { state.backTo = 'code'; state.view = 'setup'; state.fromSettings = true; state.setupTab = 'code'; render(); }
 export function forgetHost(host) {
   delete reviewSweeps[host];
+  const { [host]: _forgotten, ...otherHits } = store.get('reviewSweepHits') || {};
+  store.set('reviewSweepHits', otherHits);
   const seen = store.get('codeSeen') || {};
   store.set('codeSeen', Object.fromEntries(Object.entries(seen).filter(([seenKey]) => seenKey !== `@${host}` && !seenKey.startsWith(`${host}:`))));
 }

@@ -208,8 +208,15 @@
     content: String(text).split(/\r?\n/).filter((line) => line.trim()).map((line) => ({ type: 'paragraph', content: lineParts(line).map((part) => (part.href ? { type: 'text', text: part.text, marks: [{ type: 'link', attrs: { href: part.href } }] } : { type: 'text', text: part.text })) })),
   });
 
+  // a rotating check through a long list: re-read the list only once a full pass is done, so every entry gets its turn
+  const needsRelist = (sweep, now, relistEvery) => !sweep.all.length || (sweep.next === 0 && now - sweep.listedAt > relistEvery);
+  const nextBatch = (list, cursor, size) => {
+    const start = cursor < list.length ? cursor : 0;
+    return { batch: list.slice(start, start + size), next: start + size >= list.length ? 0 : start + size };
+  };
+
   const api = {
-    fillTemplate, asanaHtml, atlassianWithLinks,
+    needsRelist, nextBatch, fillTemplate, asanaHtml, atlassianWithLinks,
     mailKey, gmailEmail, outlookEmail, outlookLabels, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
     PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
   };

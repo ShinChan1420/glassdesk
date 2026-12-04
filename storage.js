@@ -92,8 +92,10 @@ async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay 
     if (legacyAiCache.value) writeAiReads(legacyAiCache.value);
     flush();
   }
-  // also on later starts: a crash right after the move can leave the plain files behind
-  for (const legacyFile of Object.values(legacy)) fileSystem.rmSync(legacyFile, { force: true });
+  // also on later starts: a crash right after the move can leave the plain files behind; a locked one waits for the next start
+  for (const legacyFile of Object.values(legacy)) {
+    try { fileSystem.rmSync(legacyFile, { force: true }); } catch (error) { if (!existed) throw error; console.warn('Removing old file:', error.message); }
+  }
 
   return { readSettings, writeSettings, readAiReads, writeAiReads, saveAiRead, pruneAiReads, readUiState, setUiState, flush, setAside };
 }

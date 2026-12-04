@@ -266,10 +266,12 @@ async function openClaude({ scriptFolder, workFolder, title: name, prompt }) {
     const launcher = path.join(scriptFolder, 'launch.cmd');
     // inside cmd quotes only " and % are special: refuse the first, double the second
     if (/["\r\n]/.test(prompt)) throw new Error('The Claude Code prompt contains a character Windows can\'t pass safely');
-    fileSystem.writeFileSync(launcher, `@echo off\r\nchcp 65001>nul\r\ntitle Workmate Desk: ${title}\r\n"${claudeExecutable}" "${prompt.replace(/%/g, '%%')}"\r\n`);
+    // cmd /k drops the quotes around a path with & in it, so the launcher starts by its plain name and changes folder itself
+    fileSystem.writeFileSync(launcher, `@echo off\r\nchcp 65001>nul\r\ntitle Workmate Desk: ${title}\r\ncd /d "${workFolder.replace(/%/g, '%%')}"\r\n"${claudeExecutable}" "${prompt.replace(/%/g, '%%')}"\r\n`);
     const windowsTerminalPath = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
-    if (fileSystem.existsSync(windowsTerminalPath)) spawn(windowsTerminalPath, ['-w', 'new', '-d', workFolder, 'cmd', '/k', launcher], { detached: true, stdio: 'ignore' }).unref();
-    else spawn('cmd.exe', ['/c', 'start', 'Workmate Desk', '/D', workFolder, 'cmd', '/k', launcher], { detached: true, stdio: 'ignore' }).unref();
+    // .\ because Windows may be set not to run programs from the current folder by bare name
+    if (fileSystem.existsSync(windowsTerminalPath)) spawn(windowsTerminalPath, ['-w', 'new', '-d', scriptFolder, 'cmd', '/k', '.\\launch.cmd'], { cwd: scriptFolder, detached: true, stdio: 'ignore' }).unref();
+    else spawn('cmd.exe', ['/c', 'start', 'Workmate Desk', 'cmd', '/k', '.\\launch.cmd'], { cwd: scriptFolder, detached: true, stdio: 'ignore' }).unref();
     return;
   }
   // Some terminals re-parse their -e argument as a shell line, so the script itself has a random, plain name

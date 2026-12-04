@@ -116,4 +116,15 @@ assert.strictEqual(Sources.asanaHtml('[PR #3](https://x.io/pr/3) is <done> & mer
 assert.deepStrictEqual(Sources.atlassianWithLinks('See [PR](https://x.io/1).').content[0].content,
   [{ type: 'text', text: 'See ' }, { type: 'text', text: 'PR', marks: [{ type: 'link', attrs: { href: 'https://x.io/1' } }] }, { type: 'text', text: '.' }]);
 
+// every one of 250 sources is checked, even though the list is re-read every 30 minutes and a refresh comes every 3
+const sources = Array.from({ length: 250 }, (_, index) => `repo-${index}`), checked = new Set();
+const sweep = { all: [], next: 0, listedAt: 0 };
+for (let now = 0; now < 5 * 3600000; now += 180000) {
+  if (Sources.needsRelist(sweep, now, 1800000)) { sweep.all = sources; sweep.listedAt = now; }
+  const { batch, next } = Sources.nextBatch(sweep.all, sweep.next, 10);
+  batch.forEach((source) => checked.add(source)); sweep.next = next;
+}
+assert.strictEqual(checked.size, 250);
+assert.deepStrictEqual(Sources.nextBatch(['a', 'b', 'c'], 5, 2), { batch: ['a', 'b'], next: 2 });
+
 console.log('sources tests passed');
