@@ -7,7 +7,8 @@ const os = require('os');
 const path = require('path');
 const Routing = require('../src/main/models/AiRouting');
 const { createAiService } = require('../src/main/services/AiService');
-const { profileArguments } = require('../src/main/connector/AiConnectors');
+const ExecutionProfiles = require('../src/main/connector/ai/ExecutionProfiles');
+const profileArguments = (provider, profile) => ExecutionProfiles.terminal(provider, profile);
 const { createReview } = require('../src/main/services/ReviewService');
 const bridgeLib = require('../src/main/api/BridgeServer');
 
@@ -184,9 +185,9 @@ test('headless runs: no shell, web or MCP for any assistant, whatever its saved 
   const FAKE = path.join(__dirname, 'fixtures', 'fake-cli.js');
   const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wm-profile-')), 'calls.jsonl');
   process.env.FAKE_LOG = log;
-  const { createConnectors } = require('../src/main/connector/AiConnectors');
+  const AiConnectors = require('../src/main/connector/ai/AiConnectors');
   const { z } = require('zod');
-  const connectors = createConnectors({ which: (name) => ({ command: process.execPath, prefixArguments: [FAKE, name] }), findClaudeInstall: async () => ({ executablePath: process.execPath, prefixArguments: [FAKE, 'claude'], version: '9.9.9' }) });
+  const connectors = AiConnectors.create({ which: (name) => ({ command: process.execPath, prefixArguments: [FAKE, name] }), findClaudeInstall: async () => ({ executablePath: process.execPath, prefixArguments: [FAKE, 'claude'], version: '9.9.9' }) });
   const request = (access) => ({ system: 's', prompt: 'p', schema: z.any(), jsonSchema: '{}', access, cwd: os.tmpdir(), unattended: true });
   for (const access of ['none', 'read']) for (const provider of ['claude', 'codex', 'copilot']) await connectors[provider].ask({ mode: provider === 'claude' ? 'claude-code' : 'cli' }, request(access), {}).catch(() => {});
   const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));

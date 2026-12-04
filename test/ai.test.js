@@ -9,12 +9,12 @@ const Routing = require('../src/main/models/AiRouting');
 const { AiError, classify } = require('../src/main/models/AiError');
 const AiQueue = require('../src/main/services/AiQueue');
 const { createAiService } = require('../src/main/services/AiService');
-const { createConnectors } = require('../src/main/connector/AiConnectors');
+const AiConnectors = require('../src/main/connector/ai/AiConnectors');
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-cli.js');
 const fakeWhich = (name) => ({ command: process.execPath, prefixArguments: [FAKE, name] });
 const fakeClaude = async () => ({ executablePath: process.execPath, prefixArguments: [FAKE, 'claude'], version: '9.9.9 (Claude Code)' });
-const realConnectors = () => createConnectors({ which: fakeWhich, findClaudeInstall: fakeClaude });
+const realConnectors = () => AiConnectors.create({ which: fakeWhich, findClaudeInstall: fakeClaude });
 const input = { email: { from: 'Priya <p@x.io>', date: 'Mon', subject: 'Budget', body: 'Send the budget please' }, tasks: [{ gid: '1', name: 'Budget' }], today: 'Mon Dec 07 2026' };
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -174,7 +174,7 @@ test('connectors report sign-in readiness, not just installation', async () => {
   }
   setMode({});
   for (const provider of Routing.PROVIDER_IDS) assert.strictEqual((await connectors[provider].authStatus(connected[provider])).ready, true, `${provider} is signed in`);
-  const missing = createConnectors({ which: () => null, findClaudeInstall: async () => { throw new Error('none'); } });
+  const missing = AiConnectors.create({ which: () => null, findClaudeInstall: async () => { throw new Error('none'); } });
   assert.strictEqual((await missing.codex.detect()).installed, false);
   await assert.rejects(missing.copilot.answer({}, input, {}), (error) => error.code === 'MISSING');
 });

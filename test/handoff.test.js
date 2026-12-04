@@ -12,7 +12,7 @@ const { createAssembler } = require('../src/main/services/ContextAssembler');
 const { createContextService } = require('../src/main/services/ContextService');
 const { createAiService } = require('../src/main/services/AiService');
 const { createHandoffService } = require('../src/main/services/HandoffService');
-const { createConnectors } = require('../src/main/connector/AiConnectors');
+const AiConnectors = require('../src/main/connector/ai/AiConnectors');
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-cli.js');
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -33,7 +33,7 @@ async function world({ routing = {}, permissions = {} } = {}) {
   } };
   const opened = [];
   const ai = createAiService({ getConfig: () => config, saveConfig: () => {}, encrypt: (text) => text, decrypt: (text) => text, aiCache: { get: () => null, save: () => {} },
-    connectors: createConnectors({ which: (name) => ({ command: process.execPath, prefixArguments: [FAKE, name] }), findClaudeInstall: async () => ({ executablePath: process.execPath, prefixArguments: [FAKE, 'claude'], version: '9.9.9' }) }),
+    connectors: AiConnectors.create({ which: (name) => ({ command: process.execPath, prefixArguments: [FAKE, name] }), findClaudeInstall: async () => ({ executablePath: process.execPath, prefixArguments: [FAKE, 'claude'], version: '9.9.9' }) }),
     openTerminal: (command) => opened.push(command) });
   ai.ensure();
   Object.assign(config.ai.routing.activities, {

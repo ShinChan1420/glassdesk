@@ -14,7 +14,7 @@ if (!IS_WINDOWS) {
   const extra = [shellPath, path.join(operatingSystem.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   process.env.PATH = [...new Set([...extra.join(':').split(':'), ...(process.env.PATH || '').split(':')].filter(Boolean))].join(':');
 }
-const ai = require('./connector/AiConnectors');
+const AiConnectors = require('./connector/ai/AiConnectors');
 const { createAiService } = require('./services/AiService');
 const { openInTerminal } = require('./services/TerminalLauncher');
 const { createAttachments } = require('./services/AttachmentService');
@@ -217,7 +217,7 @@ async function startBridge() {
 
 // register (or re-register) Workmate Desk as an MCP server for every Claude Code session of this Windows user
 async function registerWithClaude() {
-  const { executablePath: claudeExecutable } = await ai.findClaude().catch(() => { throw new Error('Claude Code is not installed on this PC'); });
+  const { executablePath: claudeExecutable } = await AiConnectors.findClaude().catch(() => { throw new Error('Claude Code is not installed on this PC'); });
   for (const legacyServerName of ['glassdesk', 'workmate-desk']) await runCommand(claudeExecutable, ['mcp', 'remove', legacyServerName, '-s', 'user']);
   const addResult = await runCommand(claudeExecutable, ['mcp', 'add', '--transport', 'http', '-s', 'user', 'workmate-desk', `http://127.0.0.1:${config.mcp.port}/mcp`, '--header', `Authorization: Bearer ${config.mcp.token}`]);
   if (addResult.code !== 0) throw new Error(`Claude Code refused: ${addResult.out.split('\n').pop()}`);
@@ -528,7 +528,7 @@ const AI_KEEP_DAYS = 90;
 const aiStore = () => { if (!aiCache) { storage.pruneAiReads(Date.now() - AI_KEEP_DAYS * 86400000); aiCache = storage.readAiReads(); } return aiCache; };
 const saveAiRead = (key, result) => { const entry = { at: Date.now(), result }; aiStore()[key] = entry; storage.saveAiRead(key, entry); };
 const aiService = createAiService({
-  getConfig: () => config, saveConfig: () => saveConfig(), encrypt, decrypt, connectors: ai.createConnectors(), openTerminal: openInTerminal,
+  getConfig: () => config, saveConfig: () => saveConfig(), encrypt, decrypt, connectors: AiConnectors.create(), openTerminal: openInTerminal,
   aiCache: { get: (key) => aiStore()[key], save: saveAiRead },
 });
 handle('ai:save', (key, result) => { if (key && result) saveAiRead(key, result); });
@@ -645,7 +645,7 @@ handle('mcp:enable', async () => {
 });
 handle('mcp:disable', async () => {
   config.mcp = { ...(config.mcp || {}), enabled: false }; saveConfig(); // the local server keeps running for the dock
-  const claudeInstallation = await ai.findClaude().catch(() => null);
+  const claudeInstallation = await AiConnectors.findClaude().catch(() => null);
   if (claudeInstallation) for (const legacyServerName of ['glassdesk', 'workmate-desk']) await runCommand(claudeInstallation.executablePath, ['mcp', 'remove', legacyServerName, '-s', 'user']);
   return publicConfig();
 });
