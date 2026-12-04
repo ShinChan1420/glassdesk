@@ -3,6 +3,8 @@ import { state, api, render, store, toast, errorText, BusyButton, classNames, ic
 import { leaveSetup, setTheme, applyTheme, setMuted, rescore, contrast as contrastOf, parseColor } from '../lib/data';
 import { DEFAULT_TEMPLATES, taskTemplates, taskActions, forgetHost, HOST_NAME, connectedHosts, CODE_DAYS, RUN_COUNTS, codeDays, runsPerSource, watched, setWatched, codeSources } from '../lib/code';
 import { milestoneBoards, setMilestoneBoards, asanaProjects } from '../lib/milestones';
+import { Card, Status } from './shared';
+import { AiAssistants, AiRouting, AiPermissions, HandoffRules } from './AiSettings';
 
 const IS_WINDOWS = typeof api.platform !== 'string' || api.platform === 'win32'; // the sample app in a browser counts as Windows
 
@@ -12,13 +14,6 @@ const connect = (connectRequest) => async () => { state.config = await connectRe
 
 const BACKGROUND_CHOICES = [['aurora', 'Aurora'], ['morandi', 'Morandi'], ['mist', 'Mist'], ['graphite', 'Graphite'],['picture', 'Your picture']];
 
-function Card({ badge, badgeClassName, title, subtitle, status, children }) {
-  return <div className="card glass">
-    <div className="card-head"><span className={classNames('badge', badgeClassName)}>{badge}</span><div><h2>{title}</h2><p>{subtitle}</p></div>{status}</div>
-    {children}
-  </div>;
-}
-const Status = ({ on: connected, off: offLabel = 'Optional', label = 'Connected' }) => (connected ? <span className="status ok">{label}</span> : <span className="status">{offLabel}</span>);
 
 function Appearance() {
   const theme = state.ui.theme || { bg: 'aurora', mode: 'system', dim: 35 };
@@ -281,82 +276,38 @@ function CalendarMilestones() {
   </Card>;
 }
 
-function AiAssistants() {
-  const aiConfig = state.config.ai;
-  // Claude Code / ant CLI missing comes back as a coded error: show the install help instead of a toast
-  const tryConnect = (connectRequest, flag, code) => async () => {
-    try { state.config = await connectRequest(); state[flag] = false; render(); } catch (error) {
-      if (errorText(error) === code) { state[flag] = true; render(); } else throw error;
-    }
-  };
-  const claudeConfig = aiConfig.claude;
-  const names = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot' };
-  return <Card badge={icons.spark} badgeClassName="ai" title="AI assistants" subtitle="Read each email and advise which task or issue it belongs to, how urgent it is and what to do next"
-    status={<Status on={aiConfig.connected} />}>
-    <p className="hint">Email text goes to the assistant only for emails you open, plus up to 8 new unread ones per refresh. Every assistant gets the same instructions and the same structured context.
-      {aiConfig.order.length > 1 && <> <b>Auto route:</b> {aiConfig.order.map((assistantId) => names[assistantId]).join(', then ')}. If one fails (signed out, out of quota, too slow), the next one answers and the failed one rests for 10 minutes.</>}</p>
-    {aiConfig.order.length < 3 && <div className="row"><span><b>Connect available assistants</b><br /><span className="muted">Finds Claude Code, Codex and Copilot on this computer and connects every one that's installed and signed in.</span></span>
-      <BusyButton className="btn primary" busy="Looking…" onClick={async () => {
-        const before = state.config.ai.order.length;
-        state.config = await api.aiDetect(); render();
-        const added = state.config.ai.order.length - before;
-        toast(added ? `Connected: ${state.config.ai.order.map((assistantId) => names[assistantId]).join(', ')}` : 'No other assistant found on this computer. The steps below show how to install one.');
-      }}>Connect</BusyButton></div>}
-    <div className="sub">Claude</div>
-    {claudeConfig ? <>
-      <div className="row"><span>{{ 'claude-code': `Using your Claude Code on this computer${claudeConfig.version ? ' (' + claudeConfig.version + ')' : ''}`, platform: 'Signed in with your Claude Platform account' }[claudeConfig.mode] || 'Claude API key saved'}</span>
-        <button className="btn ghost" onClick={connect(() => api.aiDisconnect('claude'))}>{claudeConfig.mode === 'key' ? 'Remove' : 'Stop using'}</button></div>
-      {claudeConfig.mode === 'claude-code' && <p className="hint">Uses the account Claude Code is signed in with, and counts toward its usage. Tools are switched off and your Claude Code settings, hooks and plugins are skipped, so an email can only be read, never acted on.</p>}
-    </> : <>
-      <details className="help" open={!state.fromSettings}><summary>Step by step: use Claude Code (2 minutes)</summary><ol className="steps">
-        <li>Already use Claude Code in a terminal? Click <b>Connect</b> below. That's all.</li>
-        <li>If not, open a terminal and run the official installer from the <ExternalLink url="https://code.claude.com/docs">Claude Code docs</ExternalLink>: {IS_WINDOWS ? <>in <b>PowerShell</b>, <code>irm https://claude.ai/install.ps1 | iex</code></> : <><code>curl -fsSL https://claude.ai/install.sh | bash</code></>}. Then open a new terminal, type <code>claude</code> and sign in once. The Claude desktop app alone isn't enough: Workmate Desk needs this command-line version.</li>
-        <li>Come back and click <b>Connect</b>. Workmate Desk finds it automatically, even if you have more than one install.</li>
-      </ol></details>
-      <div className="row"><span><b>Claude Code on this computer</b><br /><span className="muted">Reuses the Claude Code you already use in the terminal, with the same sign-in. No key needed.</span></span>
-        <BusyButton className="btn primary" busy="Checking…" onClick={tryConnect(api.aiClaudeCode, 'claudeCodeMissing', 'CLAUDE_MISSING')}>Connect</BusyButton></div>
-      {state.claudeCodeMissing && <div className="ctx glass-inner"><b>Claude Code not found</b><p className="muted">Install Claude Code and sign in once in a terminal (run <code>claude</code>), then click <i>Connect</i> again.</p></div>}
-      <details className="help"><summary>Other ways to connect</summary>
-        <div className="row"><span className="muted">Claude Platform account (pay-as-you-go API), sign in through the browser.</span>
-          <BusyButton className="btn ghost" busy="Waiting for browser…" onClick={tryConnect(api.aiPlatform, 'antMissing', 'ANT_MISSING')}>Sign in with Claude Platform</BusyButton></div>
-        {state.antMissing && <div className="ctx glass-inner"><b>One-time setup: install the ant CLI</b>
-          <ol className="steps"><li>Download the build for your system from <ExternalLink url="https://github.com/anthropics/anthropic-cli/releases">anthropics/anthropic-cli releases</ExternalLink>.</li>
-            <li>Put <code>{IS_WINDOWS ? 'ant.exe' : 'ant'}</code> in a folder on your PATH.</li><li>Click <i>Sign in with Claude Platform</i> again.</li></ol></div>}
-        <label className="lbl">Or an API key from the <ExternalLink url="https://console.anthropic.com/settings/keys">Claude Console</ExternalLink><input className="field" id="ai-key" type="password" placeholder="sk-ant-…" spellCheck="false" /></label>
-        <div className="row end"><BusyButton className="btn ghost" busy="Checking…" onClick={connect(() => api.aiConnect(fieldValue('ai-key')))}>Save key</BusyButton></div></details>
-    </>}
-    <CliAssistant id="codex" name="Codex" account="ChatGPT" flag="codexMissing"
-      note="Runs in a read-only sandbox with no network, without your Codex settings or rules, and saves nothing."
-      steps={<><li>Install Codex from the <ExternalLink url="https://developers.openai.com/codex">Codex page</ExternalLink> (or run <code>npm install -g @openai/codex</code>).</li>
-        <li>Open a new terminal, type <code>codex</code> and sign in with your ChatGPT account once.</li></>}
-      tryConnect={tryConnect} />
-    <CliAssistant id="copilot" name="Copilot" account="GitHub Copilot" flag="copilotMissing"
-      note="Gets no tool permissions, so it can only answer in text, never run commands, read files or browse."
-      steps={<><li>Open a terminal and run <code>npm install -g @github/copilot</code> (needs <ExternalLink url="https://nodejs.org">Node.js</ExternalLink>).</li>
-        <li>Run <code>copilot login</code> and sign in with the GitHub account that has Copilot.</li></>}
-      tryConnect={tryConnect} />
-  </Card>;
+// The once-per-company part of setup, from a file IT or a colleague exported. Sign-ins stay personal.
+const SERVICE_NAME = { google: 'Gmail', microsoft: 'Outlook', salesforce: 'Salesforce', jira: 'Jira' };
+function TeamImport() {
+  return <div className="card glass"><div className="row" style={{ marginTop: 0 }}>
+    <span><b>Got a team setup file?</b><br /><span className="muted">If IT or a colleague already set up Workmate Desk, import their file: it fills in the Google, Microsoft, Salesforce and Jira details below, so you only need to sign in.</span></span>
+    <BusyButton className="btn primary" busy="Opening…" onClick={async () => {
+      const result = await api.teamImport();
+      if (!result) return;
+      const { teamFilled, ...config } = result;
+      state.config = config; state.teamImports = (state.teamImports || 0) + 1; render();
+      toast(`Filled in ${teamFilled.map((service) => SERVICE_NAME[service]).join(', ')}. Now sign in below.`);
+    }}>Import</BusyButton></div></div>;
 }
-
-// Codex and Copilot: both reuse a CLI already signed in on this computer
-function CliAssistant({ id, name, account, flag, note, steps, tryConnect }) {
-  const assistantConfig = state.config.ai[id];
-  return <><div className="sub">{name}</div>
-    {assistantConfig ? <><div className="row"><span>Using your {name} on this computer ({assistantConfig.version})</span>
-      <button className="btn ghost" onClick={connect(() => api.aiDisconnect(id))}>Stop using</button></div>
-      <p className="hint">Uses the {account} account {name} is signed in with, and counts toward its usage. {note}</p></>
-      : <><div className="row"><span><b>{name} on this computer</b><br /><span className="muted">Reuses your {account} sign-in. No key needed.</span></span>
-        <BusyButton className="btn primary" busy="Checking…" onClick={tryConnect(() => api.aiCli(id), flag, `${id.toUpperCase()}_MISSING`)}>Connect</BusyButton></div>
-        {state[flag] && <div className="ctx glass-inner"><b>{name} not found</b><ol className="steps">{steps}<li>Click <i>Connect</i> again.</li></ol></div>}</>}
-  </>;
+function TeamShare() {
+  return <Card badge="⇪" badgeClassName="look" title="Team setup" subtitle="Save your company's app registrations to a file colleagues can import on their first screen">
+    <p className="hint">Includes the Google client ID and secret, the Microsoft application and directory IDs, the Salesforce consumer key and the Jira site. It never includes your sign-ins, tokens or keys: everyone signs in with their own accounts.</p>
+    <div className="row end"><BusyButton className="btn" busy="Saving…" onClick={async () => { const file = await api.teamExport(); if (file) toast(`Saved ${file}`); }}>Export team setup</BusyButton></div>
+  </Card>;
 }
 
 function McpConnection() {
   const mcpConfig = state.config.mcp || {};
   return <Card badge={icons.spark} badgeClassName="ai" title="Claude Code connection" subtitle="Let Claude Code search and use your mail, tasks, calendar and timers"
     status={mcpConfig.enabled ? <span className={classNames('status', mcpConfig.running && 'ok')}>{mcpConfig.running ? 'Connected' : 'Starting…'}</span> : <span className="status">Optional</span>}>
-    {mcpConfig.enabled ? <div className="row"><span>Claude Code can use Workmate Desk{mcpConfig.port ? ` (local port ${mcpConfig.port})` : ''}. New Claude Code sessions pick it up; restart open ones.</span>
-      <button className="btn ghost" onClick={async () => { state.config = await api.mcpDisable(); render(); toast('Claude Code connection removed'); }}>Disconnect</button></div> : <>
+    {mcpConfig.enabled ? <><div className="row"><span>Claude Code can use Workmate Desk{mcpConfig.port ? ` (local port ${mcpConfig.port})` : ''}. New Claude Code sessions pick it up; restart open ones.</span>
+      <button className="btn ghost" onClick={async () => { state.config = await api.mcpDisable(); render(); toast('Claude Code connection removed'); }}>Disconnect</button></div>
+      <div className="perm"><span className="muted small" style={{ width: '100%' }}>Claude Code may read (checked by Workmate Desk on every request; anything it changes asks you here first)</span>
+        {[['email', 'Email'], ['tasks', 'Tasks'], ['calendar', 'Calendar']].map(([kind, label]) => <label key={kind} className="check"><input type="checkbox" checked={!!mcpConfig.share?.[kind]}
+          onChange={async () => { state.config = await api.mcpShare({ ...mcpConfig.share, [kind]: !mcpConfig.share?.[kind] }); render(); }} />{label}</label>)}</div>
+      {mcpConfig.audit?.length > 0 && <details className="help"><summary>Recent change requests ({mcpConfig.audit.length})</summary><ul className="steps">
+        {mcpConfig.audit.map((entry) => <li key={entry.at + entry.tool}><b>{entry.decision === 'allowed' ? 'Allowed' : 'Declined'}</b> · {new Date(entry.at).toLocaleString()} · {entry.summary.split('\n')[0]}</li>)}</ul></details>}
+    </> : <>
       <p className="hint">Adds Workmate Desk as a tool in every Claude Code session on this computer, in the terminal or the desktop app. Then ask things like <i>"what's on my plate today?"</i>, <i>"what's the latest on the Dynalite task?"</i> or <i>"link Priya's email to the budget task"</i>.</p>
       <details className="help" open={!state.fromSettings}><summary>What Claude Code can do</summary><ol className="steps">
         <li><b>Read:</b> your day at a glance, search tasks and email, read a task's full context or an email thread, your calendar.</li>
@@ -418,9 +369,9 @@ const SECTIONS = [
   ['email', 'Email', () => <><Accounts /><MailSettings /></>],
   ['tasks', 'Tasks', () => <><Asana /><Jira /><Salesforce /><CalendarMilestones /></>],
   ['code', 'Code', () => <><GitHub /><Bitbucket /><AzureDevOps /><CodeWatch /><PullRequestTasks /></>],
-  ['ai', 'AI assistants', () => <><AiAssistants /><McpConnection /></>],
+  ['ai', 'AI assistants', () => <><AiAssistants /><AiRouting /><AiPermissions /><HandoffRules /><McpConnection /></>],
   ['time', 'Time tracking', () => <Everhour />],
-  ['general', 'App general', General],
+  ['general', 'App general', () => <><General /><TeamShare /></>],
 ];
 
 // a bouncing "more below" arrow when the page scrolls on and you haven't scrolled for 5 seconds
@@ -446,7 +397,8 @@ export default function Setup() {
       <h1>Welcome to Workmate Desk</h1>
       <p>Setup takes about 10 minutes and you only do it once. You need one Gmail or Outlook account; Asana, Jira, Salesforce, GitHub, Bitbucket, Azure DevOps, Everhour and the AI assistant are optional. Every key stays on this computer, encrypted by your operating system.</p>
     </div>
-    <Accounts /><Asana /><Jira /><Salesforce /><GitHub /><Bitbucket /><AzureDevOps /><AiAssistants /><McpConnection /><Everhour />
+    <TeamImport />
+    <div key={state.teamImports || 0} style={{ display: 'contents' }}><Accounts /><Asana /><Jira /><Salesforce /><GitHub /><Bitbucket /><AzureDevOps /><AiAssistants /><McpConnection /><Everhour /></div>
     <div className="row center"><button className="btn primary big" onClick={leaveSetup} disabled={!state.config.accounts.length}>Continue</button></div>
   </section>;
   const currentSection = SECTIONS.find(([sectionKey]) => sectionKey === state.setupTab) || SECTIONS[0];

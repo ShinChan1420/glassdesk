@@ -806,3 +806,50 @@ body.still .w-more svg { animation: none; }
 .status-post .row { justify-content: space-between; }
 .status-post textarea { margin-top: 8px; width: 100%; }
 .suggest-head { margin: 8px 0 2px; font-size: 12px; }
+
+/* AI assistants: provider status, routing table and permissions */
+.muted.small { font-size: 11px; margin-top: 4px; }
+.ai-provider { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--fill); }
+.ai-provider .muted { grid-column: 1 / -1; }
+.route { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(110px, 1fr) minmax(90px, 1fr) minmax(110px, 1.2fr); gap: 6px 8px; align-items: center; margin-top: 8px; }
+.route .head { font-size: 11px; font-weight: 600; color: var(--text3); text-transform: uppercase; letter-spacing: .04em; }
+.route .field { width: 100%; min-width: 0; }
+.route .fallbacks { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--text2); }
+.route .fallbacks .chip button { border: 0; background: transparent; color: inherit; padding: 0 0 0 4px; cursor: pointer; }
+.perm { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+.perm .check { margin-bottom: 0; }
+.problems { margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--orange) 12%, transparent); color: var(--text); font-size: 12px; }
+.problems li { margin-left: 16px; }
+@media (max-width: 720px) { .route { grid-template-columns: 1fr 1fr; } .route .fallbacks { grid-column: 1 / -1; } }
+
+/* Context panel: a task's shared context */
+.ctx-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ctx-head .ctx-actions { margin-left: auto; display: inline-flex; gap: 4px; }
+.ctx-head .btn.on { background: var(--glass-hi); }
+.ctx-notes { margin: 6px 0 4px; padding: 8px 12px 8px 26px; border-radius: 10px; background: var(--fill); font-size: 12px; color: var(--text2); }
+.ctx-notes.stale { background: color-mix(in srgb, var(--orange) 12%, transparent); }
+.ctx-notes li.warn { color: var(--orange); font-weight: 500; }
+.ctx-section { margin-top: 10px; }
+.ctx-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text3); margin-bottom: 4px; }
+.ctx-item { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: start; padding: 5px 0; border-top: 1px solid var(--edge); font-size: 13px; }
+.ctx-item:first-of-type { border-top: 0; }
+.ctx-item.source .ctx-text { color: var(--text2); }
+.ctx-item.ai .ctx-text { font-style: italic; }
+.ctx-item input[type=checkbox] { accent-color: var(--blue); margin-top: 3px; }
+.ctx-item textarea { width: 100%; font: inherit; }
+.ctx-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text3); margin: 7px 0 0 5px; }
+.ctx-item.human .ctx-dot { background: var(--blue); } .ctx-item.ai .ctx-dot { background: var(--purple); }
+.ctx-text { white-space: pre-wrap; overflow-wrap: anywhere; } .ctx-text.done { text-decoration: line-through; color: var(--text3); }
+.ctx-meta { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; } .ctx-meta a.chip { text-decoration: none; }
+.ctx-add .field:nth-child(2) { flex: 1; min-width: 160px; } .ctx-add select.field { width: auto; }
+.ctx-box { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--fill); font-size: 12px; }
+.ctx-rev { margin-top: 6px; } .ctx-rev span { color: var(--text2); }
+.ctx-pre { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; margin-top: 6px; padding: 8px; border-radius: 8px; background: var(--glass); }
+
+/* Handoffs and handoff rules */
+.handoff { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--fill); font-size: 13px; }
+.handoff .row > span:first-child { flex: 1; }
+.ctx-box.warn { background: color-mix(in srgb, var(--orange) 12%, transparent); }
+.rule .field { width: auto; min-width: 0; }
+.rule > span:first-child { display: flex; gap: 8px; align-items: center; } .rule > span:first-child .field { flex: 1; }
+.rule-when { align-items: center; font-size: 12px; color: var(--text2); } .rule-when .field { width: auto; padding-top: 4px; padding-bottom: 4px; font-size: 12px; }

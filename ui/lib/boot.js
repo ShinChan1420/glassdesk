@@ -1,0 +1,113 @@
+// Start-up, loading everything, notifications and appearance.
+// Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
+/* eslint-disable no-unused-vars */
+import Urgency from './urgency';
+import Sources from './sources';
+import { codeOn, loadCode } from './code';
+import { loadMilestones } from './milestones';
+import { state, api, render, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from './core';
+import { GMAIL, GRAPH, GCAL, escapeHtml } from './endpoints';
+import { gotoTask, homeBoard, loadBoard, loadTasks, showTasks } from './asana';
+import { loadEvents } from './calendar';
+import { loadCases } from './cases';
+import { loadTimer } from './everhour';
+import { loadJira } from './jira';
+import { gotoMail, heads, isNoise, loadEmails } from './mail';
+import { backgroundAnalyze, rescore } from './triage';
+
+// ---------- notices (Windows notifications) ----------
+export function notify(title, body, onClick) {
+  if (store.get('notify') === false) return;
+  const notification = new Notification(title, { body });
+  notification.onclick = () => { api.showWindow(); onClick(); };
+}
+
+// After each refresh: tasks and Jira issues newly assigned to me, and urgent unread mail not announced before.
+// The first run of each only records what exists, so you aren't flooded on day one.
+function noticeNew(storeKey, list, label) {
+  const previousGids = store.get(storeKey);
+  if (previousGids) {
+    const seen = new Set(previousGids), fresh = list.filter((task) => !seen.has(task.gid));
+    if (fresh.length === 1) notify(`New ${label} for you`, fresh[0].name, () => gotoTask(fresh[0].gid));
+    else if (fresh.length > 1) notify(`${fresh.length} new ${label}s for you`, fresh.slice(0, 3).map((task) => task.name).join('\n'), showTasks);
+  }
+  store.set(storeKey, list.map((task) => task.gid));
+}
+function checkNotices() {
+  if (state.tasksLoaded) noticeNew('seenTasks', state.tasks, 'Asana task');
+  if (state.jiraLoaded) noticeNew('seenJira', state.jira, 'Jira issue');
+  const first = store.get('seenUrgent') === null;
+  const told = new Set(store.get('seenUrgent') || []);
+  const urgent = heads(state.emails).filter((email) => email.urgency?.level === 'urgent' && email.labelIds.includes('UNREAD') && !isNoise(email) && !told.has(email.key));
+  if (!first) for (const email of urgent.slice(0, 3)) notify(`Urgent: ${email.fromName}`, email.subject, () => gotoMail(email.key));
+  store.set('seenUrgent', [...told, ...urgent.map((email) => email.key)].slice(-500));
+}
+
+// ---------- load everything ----------
+export async function loadAll() {
+  if (state.loading) return;
+  state.loading = true; state.lastLoad = Date.now(); render();
+  const jobs = [loadEmails(), loadEvents(), loadTasks(), loadJira(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null, codeOn() ? loadCode() : null];
+  (await Promise.allSettled(jobs)).forEach((result) => result.status === 'rejected' && toast(errorText(result.reason)));
+  state.loading = false;
+  rescore(); render();
+  // after boards, Jira and Code: milestones come from their projects; they change rarely, so at most every 30 minutes
+  if (state.milestones && Date.now() - (state.milestones.at || 0) > 30 * 60 * 1000) loadMilestones();
+  // Tasks opened before boards loaded fell back to My Tasks: move to the real home board unless you picked one
+  if (state.view === 'tasks' && state.boardSource === 'my' && !state.pickedBoard && homeBoard() !== 'my') loadBoard(homeBoard());
+  checkNotices();
+  backgroundAnalyze();
+}
+
+// ---------- appearance ----------
+export function applyTheme() {
+  const theme = state.ui.theme || { bg: 'aurora', dim: 35 };
+  document.documentElement.dataset.bg = theme.bg === 'picture' && !state.pic ? 'aurora' : theme.bg;
+  document.documentElement.style.setProperty('--dim', String((theme.dim ?? 35) / 100));
+  document.documentElement.style.setProperty('--glass-alpha', String((theme.glass ?? 82) / 100));
+  if (theme.text) document.documentElement.style.setProperty('--text', theme.text); else document.documentElement.style.removeProperty('--text');
+  const wallpaper = document.querySelector('.wallpaper');
+  if (wallpaper) wallpaper.style.backgroundImage = theme.bg === 'picture' && state.pic ? `url("${state.pic}")` : '';
+}
+export async function setTheme(patch) { state.ui = await api.setTheme(patch); applyTheme(); render(); }
+
+// ---------- start-up ----------
+export async function boot() {
+  await loadStore();
+  [state.config, state.links, state.codeLinks, state.urgencyOverrides, state.muted, state.pic] = await Promise.all([api.config(), api.links(), api.codeLinks(), api.urgency(), api.filters(), api.wallpaper()]);
+  state.ui = state.config.ui;
+  state.mailDays = store.get('mailDays') ?? 14;
+  state.mailMax = store.get('mailMax') ?? 100;
+  state.teamView = store.get('teamView') === true;
+  state.showRoutine = store.get('showRoutine') ?? true;
+  state.showRanges = store.get('showRanges') ?? true;
+  state.hiddenEvents = store.get('hiddenEvents') || { ids: [], series: [] };
+  state.hiddenTasks = store.get('hiddenTasks') || [];
+  state.defaultBoard = store.get('defaultBoard') || null;
+  state.accountFilter = store.get('acctFilter') || '';
+  state.code.unread = new Set(store.get('codeUnread') || []);
+  if (!accountOf(state.accountFilter)) state.accountFilter = '';
+  // urgent-mail notices recorded before multi-account used bare Gmail thread ids
+  const seen = store.get('seenUrgent'), account = primaryGoogle();
+  if (account && seen?.some((threadKey) => !threadKey.includes('|'))) store.set('seenUrgent', seen.map((threadKey) => (threadKey.includes('|') ? threadKey : Sources.mailKey(account.id, threadKey))));
+  applyTheme();
+  document.documentElement.dataset.os = typeof api.platform === 'string' ? api.platform : 'win32';
+  api.onUi((ui) => { state.ui = ui; render(); });
+  api.onLinks((links) => { state.links = links; rescore(); render(); });
+  api.onTimerChanged(() => loadTimer().then(render).catch(() => {}));
+  // the Command Palette dock asked to open a task (or just Workmate Desk)
+  api.onOpenTask((gid) => { if (gid) gotoTask(gid); });
+  api.onCloseRequest(() => { state.closeAsk = true; render(); });
+  state.view = state.config.accounts.length ? 'mail' : 'setup';
+  render();
+  if (state.config.accounts.length) loadAll();
+  // refresh only while the window is visible; catch up when it comes back
+  const refreshDue = () => state.config.accounts.length && state.view !== 'setup' && !document.hidden && Date.now() - state.lastLoad > 3 * 60 * 1000;
+  setInterval(() => { if (refreshDue()) loadAll(); }, 60 * 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (refreshDue()) loadAll();
+    // timer changes made elsewhere (Everhour web, the dock, Claude Code): re-read when the window comes back
+    if (!document.hidden && state.config?.everhour?.connected) loadTimer().then(render).catch(() => {});
+  });
+  for (const sizeName of ['w-list', 'w-focus', 'w-task', 'w-cal']) { const savedSize = store.get(`size--${sizeName}`); if (savedSize) document.documentElement.style.setProperty(`--${sizeName}`, savedSize); }
+}

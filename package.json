@@ -4,11 +4,11 @@
   "description": "Workmate Desk: Gmail, Outlook, Google Calendar, Asana, Jira, Salesforce Cases and Everhour in one window",
   "main": "main.js",
   "scripts": {
-    "start": "npm run build:ui && electron .",
-    "dev": "electron . --dev",
+    "start": "npm run build:ui && node scripts/electron.js .",
+    "dev": "node scripts/electron.js . --dev",
     "dev:ui": "next dev ui",
     "build:ui": "next build ui",
-    "test": "node ui/lib/urgency.test.js && node ui/lib/sources.test.js && node services.test.js && node storage.test.js",
+    "test": "node ui/lib/urgency.test.js && node ui/lib/sources.test.js && node services.test.js && node storage.test.js && node --test test/ai.test.js test/ui-data.test.mjs test/launcher.test.js test/safety.test.js test/team-setup.test.js test/context.test.js test/handoff.test.js",
     "dist": "npm run build:ui && electron-builder --win nsis --publish never",
     "dist:mac": "npm run build:ui && electron-builder --mac dmg --publish never",
     "dist:linux": "npm run build:ui && electron-builder --linux AppImage --publish never",
@@ -25,6 +25,7 @@
       "bridge.js",
       "services.js",
       "storage.js",
+      "lib/**",
       "ui/out/**"
     ],
     "win": {
@@ -62,7 +63,8 @@
     "electron-builder": "^25.1.8",
     "next": "^15.5.29",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.7.0",

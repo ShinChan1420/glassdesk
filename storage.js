@@ -7,7 +7,12 @@ const initSqlJs = require('sql.js');
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS settings (section TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ai_reads (cache_key TEXT PRIMARY KEY, saved_at INTEGER NOT NULL, result TEXT NOT NULL);
-  CREATE TABLE IF NOT EXISTS ui_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
+  CREATE TABLE IF NOT EXISTS ui_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS context_revisions (task_id TEXT NOT NULL, revision INTEGER NOT NULL, saved_at INTEGER NOT NULL, author TEXT NOT NULL,
+    summary TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (task_id, revision));
+  CREATE TABLE IF NOT EXISTS handoffs (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS handoffs_by_task ON handoffs (task_id, created_at);`;
+const CONTEXT_REVISIONS_KEPT = 50;
 
 const readJson = (file) => {
   if (!fileSystem.existsSync(file)) return { value: null };
@@ -82,6 +87,40 @@ async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay 
     persist();
   }
 
+  // Task context (lib/context-model.js): every save is a new revision, so any earlier one can be restored.
+  // baseRevision is the revision the change was made from; if someone else saved since, the save is refused (CONFLICT)
+  // instead of overwriting their work. The newest 50 revisions per task are kept.
+  const contextRow = ([revision, savedAt, author, summary, record]) => ({ revision, savedAt, author, summary, ...(record ? { record: JSON.parse(record) } : {}) });
+  const contextHead = (taskId) => rows('SELECT revision, saved_at, author, summary, record FROM context_revisions WHERE task_id = ? ORDER BY revision DESC LIMIT 1', [taskId]).map(contextRow)[0] || null;
+  const contextHistory = (taskId) => rows('SELECT revision, saved_at, author, summary FROM context_revisions WHERE task_id = ? ORDER BY revision DESC', [taskId]).map(contextRow);
+  const contextRevision = (taskId, revision) => rows('SELECT revision, saved_at, author, summary, record FROM context_revisions WHERE task_id = ? AND revision = ?', [taskId, revision]).map(contextRow)[0] || null;
+  function saveContextRevision(taskId, record, { author, summary, baseRevision, savedAt = Date.now() }) {
+    const head = rows('SELECT MAX(revision) FROM context_revisions WHERE task_id = ?', [taskId])[0][0] || 0;
+    if (baseRevision !== head) { const error = new Error(`This context changed since you opened it (now revision ${head}). Reload it and make your change again`); error.code = 'CONFLICT'; error.head = head; throw error; }
+    const revision = head + 1;
+    inTransaction(() => {
+      db.run('INSERT INTO context_revisions VALUES (?, ?, ?, ?, ?, ?)', [taskId, revision, savedAt, author, summary, JSON.stringify(record)]);
+      db.run('DELETE FROM context_revisions WHERE task_id = ? AND revision <= ?', [taskId, revision - CONTEXT_REVISIONS_KEPT]);
+    });
+    persist();
+    return revision;
+  }
+  // read times only (a refresh that found nothing new): updated on the newest revision instead of adding one
+  function touchContextHead(taskId, revision, record) {
+    db.run('UPDATE context_revisions SET record = ? WHERE task_id = ? AND revision = ?', [JSON.stringify(record), taskId, revision]);
+    persist();
+  }
+
+  // Handoffs (lib/handoff-service.js): one row per assignment, updated as it runs, returns and is reviewed
+  const handoffRow = ([record]) => JSON.parse(record);
+  function saveHandoff(record) {
+    db.run('INSERT OR REPLACE INTO handoffs VALUES (?, ?, ?, ?, ?, ?)', [record.id, record.taskId, record.createdAt, record.updatedAt, record.status, JSON.stringify(record)]);
+    persist();
+  }
+  const handoff = (id) => rows('SELECT record FROM handoffs WHERE id = ?', [id]).map(handoffRow)[0] || null;
+  const handoffsFor = (taskId) => rows('SELECT record FROM handoffs WHERE task_id = ? ORDER BY created_at DESC', [taskId]).map(handoffRow);
+  const handoffsWithStatus = (statuses) => rows(`SELECT record FROM handoffs WHERE status IN (${statuses.map(() => '?').join(',')}) ORDER BY created_at`, statuses).map(handoffRow);
+
   // first start with SQLite: bring in the old plain JSON files, save, then delete them so nothing readable is left behind
   let setAside = null;
   if (!existed) {
@@ -97,7 +136,7 @@ async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay 
     try { fileSystem.rmSync(legacyFile, { force: true }); } catch (error) { if (!existed) throw error; console.warn('Removing old file:', error.message); }
   }
 
-  return { readSettings, writeSettings, readAiReads, writeAiReads, saveAiRead, pruneAiReads, readUiState, setUiState, flush, setAside };
+  return { readSettings, writeSettings, readAiReads, writeAiReads, saveAiRead, pruneAiReads, readUiState, setUiState, contextHead, contextHistory, contextRevision, saveContextRevision, touchContextHead, saveHandoff, handoff, handoffsFor, handoffsWithStatus, flush, setAside };
 }
 
 module.exports = { open };

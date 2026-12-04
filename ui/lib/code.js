@@ -1,7 +1,7 @@
 // The Code tab: pull requests, pipeline runs and issues from GitHub, Bitbucket and Azure DevOps.
 import Sources from './sources';
 import Urgency from './urgency';
-import { state, api, render, toast, store, errorText, pool, DAY, taskById, allTasks, isJira } from './core';
+import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira } from './core';
 import { notify, gotoTask, htmlLines, escapeHtml } from './data';
 
 export const HOST_NAME = { github: 'GitHub', bitbucket: 'Bitbucket', azure: 'Azure DevOps' };
@@ -440,6 +440,7 @@ async function fetchIssueExtras(item) {
 }
 
 export async function openCodeItem(id) {
+  const isNewest = latest('codeDetail'); // a newer open of any item, or this one again, wins
   const code = state.code, item = codeById(id);
   if (!item) { render(); return; }
   code.selection = id; code.view = item.kind;
@@ -449,8 +450,8 @@ export async function openCodeItem(id) {
   if (item.kind === 'run') return;
   try {
     const [comments, extras] = await Promise.all([fetchComments(item), fetchIssueExtras(item)]);
-    if (code.selection === id) code.detail = { id, comments, ...extras };
-  } catch (error) { if (code.selection === id) code.detail = { id, error: errorText(error) }; }
+    if (isNewest()) code.detail = { id, comments, ...extras };
+  } catch (error) { if (isNewest()) code.detail = { id, error: errorText(error) }; }
   render();
 }
 

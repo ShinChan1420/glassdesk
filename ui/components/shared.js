@@ -4,6 +4,14 @@ import { state, render, store, BusyButton, classNames, icons, Avatar, URGENCY_TO
 import { completeTask, reopenTask, gotoMail, gotoTask, threadsForTask, elapsed, formatClock, addFiles, setUrgency } from '../lib/data';
 
 // ticks every second, like Everhour, without redrawing the rest of the app
+export function Card({ badge, badgeClassName, title, subtitle, status, children }) {
+  return <div className="card glass">
+    <div className="card-head"><span className={classNames('badge', badgeClassName)}>{badge}</span><div><h2>{title}</h2><p>{subtitle}</p></div>{status}</div>
+    {children}
+  </div>;
+}
+export const Status = ({ on: connected, off: offLabel = 'Optional', label = 'Connected' }) => (connected ? <span className="status ok">{label}</span> : <span className="status">{offLabel}</span>);
+
 export function Clock() {
   const [, tick] = useState(0);
   useEffect(() => { const intervalId = setInterval(() => { if (!document.hidden) tick((tickCount) => tickCount + 1); }, 1000); return () => clearInterval(intervalId); }, []);
