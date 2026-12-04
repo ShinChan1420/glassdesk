@@ -242,7 +242,10 @@ test('a target in an agent result or an email can\'t redirect a write', async ()
 test('completion checks: files must be inside the work folder, links out are refused, commits must exist', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-evidence-'));
   fs.writeFileSync(path.join(root, 'out.txt'), 'hello');
-  fs.symlinkSync('/etc/hosts', path.join(root, 'sneaky'));
+  // a link to a real file outside the work folder (on every OS; /etc/hosts doesn't exist on Windows)
+  const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wm-outside-')), 'secret.txt');
+  fs.writeFileSync(outside, 'secret');
+  fs.symlinkSync(outside, path.join(root, 'sneaky'), 'file');
   const result = await Completion.verifyArtifacts([{ kind: 'file', ref: 'out.txt' }, { kind: 'file', ref: '../../etc/passwd' }, { kind: 'file', ref: 'sneaky' }, { kind: 'commit', ref: 'deadbeef; rm -rf /' }, { kind: 'pull_request', ref: '#12' }], root);
   assert.deepStrictEqual(result.map((artifact) => [artifact.ref, artifact.verified, artifact.why || '']), [
     ['out.txt', true, ''], ['../../etc/passwd', false, 'outside the work folder'], ['sneaky', false, 'a link to outside the work folder'], ['deadbeef; rm -rf /', false, 'no such commit here'], ['#12', null, 'can\'t be checked here']]);
