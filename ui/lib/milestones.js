@@ -41,7 +41,7 @@ async function githubMilestones() {
   const repos = [...new Set([...(watched('github')?.map((repo) => repo.id) || []), ...state.code.items.filter((item) => item.host === 'github' && item.kind !== 'run').map((item) => item.repo)])];
   return (await pool(repos, 4, async (repo) => (await githubAll(`/repos/${repo}/milestones?state=all&sort=due_on&direction=desc`))
     .filter((milestone) => milestone.state === 'open' || recentlyDone(milestone.closed_at))
-    .map((milestone) => ({ id: `github:${milestone.id}`, source: 'GitHub', name: milestone.title, project: repo, due: milestone.due_on ? key(new Date(milestone.due_on)) : null,
+    .map((milestone) => ({ id: `github:${milestone.id}`, source: 'GitHub', name: milestone.title, project: repo, due: milestone.due_on ? milestone.due_on.slice(0, 10) : null,
       done: milestone.state === 'closed', url: milestone.html_url, open: milestone.open_issues, total: milestone.open_issues + milestone.closed_issues })))).flat();
 }
 

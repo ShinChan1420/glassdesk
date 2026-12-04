@@ -337,7 +337,6 @@ async function reviewPullRequest({ pullRequest, kind, invoke, instructions, repo
   const reviewFolder = path.join(app.getPath('documents'), 'Workmate Desk', 'Reviews', name);
   fileSystem.mkdirSync(reviewFolder, { recursive: true });
   // the pull request's own text is written by others: it goes in PR.md as fenced data, never beside your instructions
-  const ref = (branch) => String(branch || '').replace(/[^\w./-]/g, '');
   const fence = `~~~untrusted-${crypto.randomBytes(8).toString('hex')}`;
   const untrusted = [`- Title: ${pullRequest.title}`, `- Link: ${pullRequest.url}`, `- Repository: ${pullRequest.repo}`, `- Branch: ${pullRequest.branch} → ${pullRequest.target}`,
     `- Author: ${pullRequest.author}`, `- Status: ${pullRequest.status}`, '', String(pullRequest.text || '(no description)').slice(0, 20000)].join('\n').split(fence).join('');
@@ -348,7 +347,7 @@ async function reviewPullRequest({ pullRequest, kind, invoke, instructions, repo
   ].join('\n'));
   fileSystem.writeFileSync(path.join(reviewFolder, 'INSTRUCTIONS.md'), [
     '# How to review', '',
-    repoPath ? `The repository is checked out in ${repoPath} (your working folder). Fetch \`${ref(pullRequest.branch)}\` and review its diff against \`${ref(pullRequest.target)}\`. Don't commit, push or change files there.`
+    repoPath ? `The repository is checked out in ${repoPath} (your working folder). Fetch the pull request's branch named in PR.md and review its diff against the target branch named there. Don't commit, push or change files there.`
       : 'There is no local copy of the repository. Read the pull request on the web or through its API.',
     "Don't post comments, approve or decline on the pull request unless my instructions below say so or I ask in this session.", '',
     '## My instructions (always follow these)', '', String(instructions || 'None.').slice(0, 4000), '',
@@ -410,6 +409,7 @@ async function moveSavedSettings() {
     const savedStorage = JSON.parse(await helperWindow.webContents.executeJavaScript('JSON.stringify({ ...localStorage })'));
     const current = storage.readUiState();
     storage.setUiState(Object.fromEntries(Object.entries(savedStorage).filter(([storageKey]) => !(storageKey in current))));
+    if (app.isPackaged) await helperWindow.webContents.executeJavaScript('localStorage.clear()'); // the readable copy goes once it's in the database
     // a source run (npm start) copies but doesn't mark it done, so the installed app still moves what you change meanwhile
     if (app.isPackaged) { config.ui.storageMoved = true; saveConfig(); }
   } catch (error) { console.error('Moving saved settings:', error.message); }
@@ -731,7 +731,7 @@ app.whenReady().then(async () => {
       encryptBytes: (bytes) => safeStorage.encryptString(bytes.toString('base64')), decryptBytes: (encrypted) => Buffer.from(safeStorage.decryptString(encrypted), 'base64'),
     });
   } catch (error) {
-    dialog.showErrorBox('Workmate Desk can\'t open its data', `${databaseFile} could not be decrypted (${error.message}). It only opens for the Windows user who created it. Move the file away to start fresh.`);
+    dialog.showErrorBox('Workmate Desk can\'t open its data', `${databaseFile} could not be decrypted (${error.message}). It only opens for the user account that created it on this computer. Move the file away to start fresh.`);
     app.quit(); return;
   }
   loadConfig();

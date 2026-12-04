@@ -9,7 +9,11 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS ai_reads (cache_key TEXT PRIMARY KEY, saved_at INTEGER NOT NULL, result TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ui_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
 
-const readJson = (file) => { try { return JSON.parse(fileSystem.readFileSync(file, 'utf8')); } catch { return null; } };
+// a missing file is fine; one that exists but can't be read stops the move, so it is never deleted unread
+const readJson = (file) => {
+  if (!fileSystem.existsSync(file)) return null;
+  try { return JSON.parse(fileSystem.readFileSync(file, 'utf8')); } catch (error) { throw new Error(`Couldn't read ${file} to move it into the database (${error.message}). Try again in a moment.`); }
+};
 
 // file: the database; legacy: { config, aiCache } JSON files from before SQLite, imported once and then deleted
 async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay = 2000 }) {

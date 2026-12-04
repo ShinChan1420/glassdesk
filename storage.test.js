@@ -34,6 +34,13 @@ const decryptBytes = (encrypted) => Buffer.from(encrypted.toString().split('').r
 
   await assert.rejects(Storage.open({ file, encryptBytes, decryptBytes: () => Buffer.from('not a database') }));
 
+  const brokenFolder = fileSystem.mkdtempSync(path.join(operatingSystem.tmpdir(), 'workmate-storage-'));
+  const brokenConfig = path.join(brokenFolder, 'config.json');
+  fileSystem.writeFileSync(brokenConfig, '{ half written');
+  await assert.rejects(Storage.open({ file: path.join(brokenFolder, 'workmate-desk.db'), legacy: { config: brokenConfig }, encryptBytes, decryptBytes }));
+  assert.ok(fileSystem.existsSync(brokenConfig));
+  fileSystem.rmSync(brokenFolder, { recursive: true, force: true });
+
   fileSystem.rmSync(folder, { recursive: true, force: true });
   console.log('storage tests passed');
 })().catch((error) => { console.error(error); process.exit(1); });

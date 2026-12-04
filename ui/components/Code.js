@@ -205,9 +205,9 @@ function ReviewSetup({ item, onClose, onStart }) {
   const chosen = () => { const [kind, ...rest] = choice.split(':'); return { kind: choice ? kind : '', invoke: choice ? rest.join(':') : '', instructions: instructions.trim(), repoPath: repoPath.trim() }; };
   const start = async () => {
     const setup = chosen();
+    await onStart(setup);
     if (remember) store.set('claudeReview', { ...reviewSetups(), [item.repo]: setup });
     if (asDefault) store.set('claudeReviewDefault', { ...setup, repoPath: '' });
-    await onStart(setup);
     onClose();
   };
   return <div className="modal-back" onClick={onClose}><div className="modal glass review-setup" role="dialog" aria-modal="true" aria-labelledby="review-title" onClick={(clickEvent) => clickEvent.stopPropagation()}>

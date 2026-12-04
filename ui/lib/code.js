@@ -82,10 +82,12 @@ async function azureAll(apiPath) {
 // Bitbucket retired its cross-workspace repository list in 2026: list your workspaces, then each one's repositories
 let bitbucketWorkspaceList = null;
 async function bitbucketWorkspaces() {
-  if (bitbucketWorkspaceList) return bitbucketWorkspaceList;
+  const uuid = state.config.bitbucket.user?.uuid;
+  if (bitbucketWorkspaceList?.uuid === uuid) return bitbucketWorkspaceList.list;
   const workspaces = (await bitbucketAll(`/user/workspaces?pagelen=${PAGE}`)).map((entry) => entry.workspace?.slug ?? entry.slug).filter(Boolean);
   if (!workspaces.length) throw new Error('Bitbucket shows no workspaces for this token. Create it with the read:workspace:bitbucket scope.');
-  return (bitbucketWorkspaceList = workspaces);
+  bitbucketWorkspaceList = { uuid, list: workspaces };
+  return workspaces;
 }
 async function bitbucketRepos(perWorkspace) {
   const repoPath = (workspace) => `/repositories/${encodeURIComponent(workspace)}?role=member&sort=-updated_on&pagelen=${perWorkspace || PAGE}&fields=next,values.full_name,values.updated_on`;
@@ -103,6 +105,18 @@ export async function codeSources(host) {
 }
 
 // ---------- loading ----------
+// a review can be asked in any repository: every 30 minutes look in all of them, and keep reading the ones that had one
+const SWEEP_EVERY = 30 * 60 * 1000;
+const reviewSweeps = {};
+async function reviewSources(host, allSources, hasReviewForMe) {
+  const sweep = reviewSweeps[host] ||= { at: 0, sources: [] };
+  if (Date.now() - sweep.at > SWEEP_EVERY) {
+    sweep.sources = await pool(await allSources(), 4, async (source) => ((await hasReviewForMe(source)) ? source : null));
+    sweep.at = Date.now();
+  }
+  return sweep.sources;
+}
+
 const GITHUB_PR = 'number title url state isDraft merged createdAt updatedAt body headRefName baseRefName reviewDecision repository { nameWithOwner } author { login } comments { totalCount } reviews { totalCount } '
   + 'latestReviews(first: 20) { nodes { author { login } state } } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }';
 const GITHUB_ISSUE = 'number title url state updatedAt body repository { nameWithOwner } author { login } comments { totalCount }';
@@ -122,10 +136,11 @@ async function githubSearch(search, fields) {
 async function loadGithub() {
   const login = state.config.github.user.login;
   const reposPromise = watchedIds('github', async () => (await api.code('github', `/user/repos?sort=pushed&per_page=${AUTO_COUNT}&affiliation=owner,collaborator,organization_member`)).map((repo) => repo.full_name));
-  const [mineOpen, mine, review, issues, runs, repos] = await Promise.all([
+  const [mineOpen, mine, review, reviewed, issues, runs, repos] = await Promise.all([
     githubSearch('is:pr is:open author:@me archived:false', `... on PullRequest { ${GITHUB_PR} }`),
     githubSearch(`is:pr author:@me updated:>=${sinceDate()}`, `... on PullRequest { ${GITHUB_PR} }`),
     githubSearch('is:pr is:open review-requested:@me archived:false', `... on PullRequest { ${GITHUB_PR} }`),
+    githubSearch(`is:pr reviewed-by:@me -author:@me updated:>=${sinceDate()}`, `... on PullRequest { ${GITHUB_PR} }`),
     githubSearch('is:issue is:open assignee:@me archived:false', `... on Issue { ${GITHUB_ISSUE} }`),
     reposPromise.then((repoNames) => pool(repoNames, 4, async (repo) => (await api.code('github', `/repos/${repo}/actions/runs?actor=${encodeURIComponent(login)}&created=>=${sinceDate()}&per_page=${runsPerSource()}`)).workflow_runs || [])),
     reposPromise,
@@ -133,6 +148,7 @@ async function loadGithub() {
   state.code.sources.github = repos;
   const pullRequests = new Map();
   [...mineOpen, ...mine].forEach((node) => pullRequests.set(node.url, Sources.githubPullRequest(node, false, login)));
+  reviewed.forEach((node) => pullRequests.set(node.url, Sources.githubPullRequest(node, false, login)));
   review.forEach((node) => pullRequests.set(node.url, Sources.githubPullRequest(node, true, login)));
   return [...pullRequests.values(), ...issues.map((node) => ({ ...Sources.githubIssue(node), mine: true })), ...runs.flat().map((run) => ({ ...Sources.githubRun(run), mine: true }))];
 }
@@ -147,7 +163,8 @@ async function loadBitbucket() {
   const pullRequestList = (apiPath, query) => bitbucketAll(`${apiPath}?state=OPEN&state=MERGED&state=DECLINED&pagelen=50&q=${encodeURIComponent(query)}&fields=${BITBUCKET_PR_FIELDS}`);
   const [authored, reviewing, pipelines] = await Promise.all([
     bitbucketWorkspaces().then((workspaces) => pool(workspaces, 4, (workspace) => pullRequestList(`/workspaces/${encodeURIComponent(workspace)}/pullrequests/${encodeURIComponent(uuid)}`, openOrRecent))),
-    pool(repos, 4, (repo) => pullRequestList(`/repositories/${repo}/pullrequests`, `reviewers.uuid="${uuid}" AND ${openOrRecent}`)),
+    reviewSources('bitbucket', () => bitbucketRepos(), async (repo) => (await api.code('bitbucket', `/repositories/${repo}/pullrequests?pagelen=1&q=${encodeURIComponent(`reviewers.uuid="${uuid}" AND state="OPEN"`)}`)).values.length > 0)
+      .then((swept) => pool([...new Set([...repos, ...swept])], 4, (repo) => pullRequestList(`/repositories/${repo}/pullrequests`, `reviewers.uuid="${uuid}" AND ${openOrRecent}`))),
     pool(repos, 4, async (repo) => (await api.code('bitbucket', `/repositories/${repo}/pipelines?sort=-created_on&pagelen=${runsPerSource()}`)).values.map((pipeline) => ({ ...Sources.bitbucketPipeline(pipeline, repo), mine: pipeline.creator?.uuid === uuid }))),
   ]);
   const unique = [...new Map([...authored.flat(), ...reviewing.flat()].map((pullRequest) => [`${pullRequest.destination?.repository?.full_name}#${pullRequest.id}`, pullRequest])).values()];
@@ -187,7 +204,9 @@ async function loadAzure() {
   const projects = await watchedIds('azure', async () => (await azure(`/_apis/projects?$top=${AUTO_COUNT}&api-version=7.1`)).value.map((project) => project.name));
   state.code.sources.azure = projects;
   const [pullRequests, builds, workItems] = await Promise.all([
-    pool(projects, 4, (project) => azurePullRequests(project, user.id)),
+    reviewSources('azure', async () => (await azureAll('/_apis/projects?api-version=7.1')).map((project) => project.name),
+      async (project) => (await azure(`${inProject(project)}/git/pullrequests?searchCriteria.reviewerId=${user.id}&searchCriteria.status=active&$top=1&api-version=7.1`)).value.length > 0)
+      .then((swept) => pool([...new Set([...projects, ...swept])], 4, (project) => azurePullRequests(project, user.id))),
     pool(projects, 4, async (project) => (await azure(`${inProject(project)}/build/builds?requestedFor=${user.id}&minTime=${sinceDate()}&$top=${runsPerSource()}&queryOrder=queueTimeDescending&api-version=7.1`)).value),
     azureWorkItems("SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.State] NOT IN ('Closed', 'Done', 'Removed', 'Completed') ORDER BY [System.ChangedDate] DESC"),
   ]);
@@ -216,15 +235,16 @@ export async function loadCode() {
 }
 
 // ---------- what changed since the last refresh: unread dots, and notices for statuses you're interested in ----------
-const signature = (item) => `${item.status}|${item.comments ?? ''}`;
+const signature = (item) => `${item.status}|${item.comments ?? ''}|${item.reviewers.length}`;
 // hosts: the ones that loaded this time; a host that failed is never marked as seen, so its first real load stays quiet
 function noticeChanges(hosts, items) {
   const seen = store.get('codeSeen') || {}, unread = state.code.unread, changes = [], allChanges = [];
   for (const item of items) {
     const before = seen[item.id];
     if (!seen[`@${item.host}`] || before === signature(item)) continue; // a host's first load only records what exists
-    const [beforeStatus, beforeComments] = (before || '').split('|');
-    const what = !before ? `New ${KIND_NAME[item.kind]}` : beforeStatus !== item.status ? `${beforeStatus} → ${item.status}` : +item.comments > +beforeComments ? 'New comment' : '';
+    const [beforeStatus, beforeComments, beforeReviewers] = (before || '').split('|');
+    const what = !before ? `New ${KIND_NAME[item.kind]}` : beforeStatus !== item.status ? `${beforeStatus} → ${item.status}` : +item.comments > +beforeComments ? 'New comment'
+      : beforeReviewers !== undefined && item.reviewers.length > +beforeReviewers ? 'Reviewers added' : ''; // signatures saved before reviewers were tracked have no third part
     if (!what) continue;
     unread.add(item.id);
     allChanges.push(item);
@@ -232,7 +252,7 @@ function noticeChanges(hosts, items) {
     const starredOut = item.kind === 'run' && starredRepos().length && !starredRepos().includes(item.repo);
     if ((isInterested(item) && !starredOut) || task) changes.push({ item, what: task ? `${what} · ${task.name}` : what });
   }
-  store.set('codeSeen', Object.fromEntries([...hosts.map((host) => [`@${host}`, 1]), ...items.map((item) => [item.id, signature(item)])]));
+  store.set('codeSeen', Object.fromEntries([...Object.entries(seen).filter(([seenKey]) => seenKey.startsWith('@')), ...hosts.map((host) => [`@${host}`, 1]), ...items.map((item) => [item.id, signature(item)])]));
   const known = new Set(items.map((item) => item.id));
   [...unread].filter((id) => !known.has(id)).forEach((id) => unread.delete(id));
   store.set('codeUnread', [...unread]);
