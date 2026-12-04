@@ -18,6 +18,12 @@ let sampleRules = [
   { id: 'stop', enabled: true, name: 'Otherwise stop for you', when: { stage: 'any', outcome: 'any', checks: 'any', project: '' }, then: { action: 'stop' } },
 ];
 const sampleHandoffs = [];
+const sampleAutomations = [{ id: 'au_sample', version: 1, name: 'Weekly status to task', enabled: false, entryPoints: ['manual'], inputs: [{ name: 'task', type: 'task', required: true, label: 'Task' }], conditions: [],
+  ai: { activity: 'planning', provider: '', model: '', fallbacks: [] }, context: { tasks: true, email: false, code: false }, targets: [], approval: 'external-writes', limits: { maxRunsPerHour: 6, timeoutMinutes: 10 },
+  steps: [{ type: 'ask', instructions: 'Summarise where this task stands.' }, { type: 'task.comment', task: 'task', text: '{answer.comment}' }] }];
+const sampleRuns = [{ id: 'run_sample', automationId: 'au_sample', version: 1, name: 'Weekly status to task', entryPoint: 'manual', by: 'you', status: 'awaiting_approval', createdAt: Date.now() - 60000, inputs: { task: '1201' },
+  steps: [{ type: 'ask', status: 'done', attempts: [{ provider: 'claude', outcome: 'answered' }] }, { type: 'task.comment', status: 'pending', attempts: [] }],
+  approvals: { 1: { step: 1, type: 'task.comment', payloadHash: 'x', payload: { task: '1201', contextRevision: 3, text: 'Budget export is done; waiting on Finance to confirm.', untrusted: 'written by an assistant that read content other people wrote' }, decision: null } } }];
 function sampleHandoff(gid, stage) {
   const plan = stage === 'plan';
   return { id: `ho_${Math.random().toString(16).slice(2, 18)}`, taskGid: gid, stage, status: plan ? 'returned' : stage === 'implement' ? 'waiting' : 'returned', createdAt: Date.now(), createdBy: 'you',
@@ -193,6 +199,15 @@ const known = {
   handoffCancel: (id) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.status = 'cancelled'; return ok(record); },
   handoffCheck: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffResolve: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffOpen: () => ok(null), handoffPickFolder: () => ok('C:/code/web'),
   handoffRules: () => ok({ rules: sampleRules, defaults: sampleRules, maxAutomatic: 4 }), handoffSetRules: (rules) => { sampleRules = rules; return ok({ rules }); },
+  // automations: one sample automation and an approval waiting, enough to show the screens
+  automations: () => ok({ automations: sampleAutomations, settings: { paused: false, unattended: false }, blank: sampleAutomations[0],
+    entryPoints: { manual: 'You, from Workmate Desk (Run now or Test)', schedule: 'A schedule on this computer', event: 'New mail or a pull request change', api: 'A local program with an API key you created', mcp: 'Claude Code through the Workmate Desk connection', agent: 'The verified result of another automation' },
+    steps: { ask: { label: 'Ask an assistant' }, notify: { label: 'Notify me' }, 'task.comment': { label: 'Comment on the task', external: true }, 'task.move': { label: 'Move the task', external: true }, 'handoff.start': { label: 'Start a handoff stage' } },
+    approvals: { 'external-writes': 'Changes to other services and terminal work wait for me', always: 'Every step waits for me', none: 'Nothing waits for me' } }),
+  automationChats: () => ok([]), automationChatGet: () => ok(null),
+  automationChatSend: () => Promise.reject(new Error('AI workflow chat requires the desktop app and a connected Planning assistant.')),
+  automationRuns: () => ok(sampleRuns), automationRun: (id) => ok({ ...sampleRuns.find((run) => run.id === id), writes: [], audit: [] }),
+  automationPreview: () => ok({ automation: { version: 1 }, conditions: { ok: true, failed: [] }, steps: [{ index: 0, label: 'Ask an assistant', recipient: 'Claude', model: 'default', reason: 'Default for planning', fallbacks: [], share: { tasks: true }, withheld: [], system: '# Role…', prompt: '<instructions>…</instructions>' }] }),
   handoffTestRule: (facts) => ok(facts.stage === 'plan' && facts.outcome === 'done' ? 'Rule 1 "Implement once the plan is done (asks you first)" matched (after plan, outcome done): hand off to implement after you approve' : 'Rule 3 "Otherwise stop for you" matched (any stage, any outcome): stop and wait for you'),
   contextHistory: (gid) => ok(sampleContexts[gid]?.history || []),
   contextRestore: (gid) => ok(sampleStamp(gid, 'you', 'Restored')),

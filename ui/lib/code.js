@@ -3,6 +3,7 @@ import Sources from './sources';
 import Urgency from './urgency';
 import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira } from './core';
 import { notify, gotoTask, htmlLines, escapeHtml } from './data';
+import { codeEvents } from './automation-events';
 
 export const HOST_NAME = { github: 'GitHub', bitbucket: 'Bitbucket', azure: 'Azure DevOps' };
 export const CODE_VIEWS = [['pr', 'Pull requests'], ['run', 'Pipelines'], ['issue', 'Issues']];
@@ -282,6 +283,7 @@ function noticeChanges(hosts, items) {
   if (changes.length === 1) notify(`${HOST_NAME[changes[0].item.host]}: ${changes[0].what}`, changes[0].item.title, () => gotoCode(changes[0].item.id));
   else if (changes.length > 1) notify(`${changes.length} updates in Code`, changes.slice(0, 3).map((change) => `${change.what}: ${change.item.title}`).join('\n'), showCode);
   runTaskActions(allChanges);
+  codeEvents(allChanges, linkedGids); // automations that start on pull request or pipeline changes (only if one listens)
 }
 
 // ---------- telling linked tasks how a pull request is doing ----------
@@ -302,25 +304,6 @@ export async function commentOnTask(gid, text) {
   else await api.asana(`/tasks/${gid}/stories`, post({ data: { html_text: Sources.asanaHtml(text) } }));
 }
 
-// moves a task to the column or status you named, only where its board allows it
-export async function moveTaskTo(gid, target) {
-  const wanted = target.trim().toLowerCase();
-  if (isJira(gid)) {
-    const issueKey = gid.slice(5), { transitions } = await api.jira(`/issue/${encodeURIComponent(issueKey)}/transitions`);
-    const transition = transitions.find((candidate) => String(candidate.to?.name).toLowerCase() === wanted || String(candidate.name).toLowerCase() === wanted);
-    if (!transition) throw new Error(`Jira's workflow doesn't let ${issueKey} move to "${target}"`);
-    await api.jira(`/issue/${encodeURIComponent(issueKey)}/transitions`, post({ transition: { id: transition.id } }));
-    return;
-  }
-  const { data } = await api.asana(`/tasks/${gid}?opt_fields=memberships.project.name`);
-  let moved = 0;
-  for (const project of data.memberships.map((membership) => membership.project).filter(Boolean)) {
-    const section = (await api.asana(`/projects/${project.gid}/sections?opt_fields=name`)).data.find((candidate) => String(candidate.name).toLowerCase() === wanted);
-    if (section) { await api.asana(`/sections/${section.gid}/addTask`, post({ data: { task: gid } })); moved++; }
-  }
-  if (!moved) throw new Error(`none of this task's boards has a "${target}" column`);
-}
-
 // when your pull request gets reviewers or merges: comment on its linked tasks (and move them), once each, if you turned it on
 const RECENT_PR = 3 * DAY;
 let taskActionsRunning = Promise.resolve();
@@ -337,16 +320,19 @@ async function runTaskActionsNow(changes) {
     if (!which) continue;
     for (const gid of linkedGids(item).filter((ref) => taskById(ref))) {
       const postKey = `${item.id}|${gid}|${which}`;
-      if (posted[postKey]) continue;
-      posted[postKey] = Date.now();
+      if (posted[postKey]) continue; // posted before these went through the automation engine
+      // The engine records the comment before it's sent and settles it from the answer, so it's posted once: the key
+      // makes this change of this pull request one run, and a comment whose outcome is unknown is checked, not resent.
       try {
-        await commentOnTask(gid, statusComment(item, which));
-        if (which === 'merged' && actions.moveTo.trim()) await moveTaskTo(gid, actions.moveTo);
-        toast(`${taskById(gid).name}: posted that ${item.title} ${which === 'merged' ? 'merged' : 'is under review'}`);
-      } catch (error) { toast(`${taskById(gid).name}: ${errorText(error)}`); }
+        const { created, run } = await api.automationPrUpdate({ task: String(gid), text: statusComment(item, which), moveTo: which === 'merged' ? actions.moveTo.trim() : '' }, `pr:${postKey}`);
+        if (!created) continue;
+        const name = taskById(gid)?.name || 'Task';
+        if (run.status === 'succeeded') toast(`${name}: posted that ${item.title} ${which === 'merged' ? 'merged' : 'is under review'}`);
+        else if (run.status === 'needs_reconciliation') toast(`${name}: not sure the comment was posted. Check it under Settings → Automations`);
+        else if (['failed', 'cancelled'].includes(run.status)) toast(`${name}: ${run.error || run.status}`);
+      } catch (error) { toast(`${taskById(gid)?.name || 'Task'}: ${errorText(error)}`); }
     }
   }
-  store.set('taskPosts', Object.fromEntries(Object.entries(posted).slice(-2000)));
 }
 
 // ---------- navigation ----------

@@ -181,7 +181,8 @@ function create({ getConfig, saveConfig, encrypt, decrypt, open }) {
       headers: { ...requestOptions.headers, Authorization: 'Basic ' + Buffer.from(`${jiraConfig.email}:${decrypt(jiraConfig.token)}`).toString('base64'), Accept: 'application/json', 'Content-Type': 'application/json' },
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.errorMessages?.[0] || Object.values(body.errors || {})[0] || `Jira API ${response.status}`);
+    // status says the service answered (and refused): an automation knows such a write didn't happen
+    if (!response.ok) throw Object.assign(new Error(body.errorMessages?.[0] || Object.values(body.errors || {})[0] || `Jira API ${response.status}`), { status: response.status });
     return body;
   }
 

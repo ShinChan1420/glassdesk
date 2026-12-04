@@ -8,6 +8,7 @@ import { loadMilestones } from './milestones';
 import { state, api, render, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from './core';
 import { GMAIL, GRAPH, GCAL, escapeHtml } from './endpoints';
 import { aiKey, analyze, rescore } from './triage';
+import { mailEvents } from './automation-events';
 
 // ---------- mail ----------
 
@@ -82,6 +83,7 @@ export async function loadEmails() {
   const result = await fetchMail(Math.min(1000, most), {}, new Set());
   state.emails = result.emails; state.mailNext = result.next;
   rescore(); // other loads are still running; every email must have its score before the next redraw
+  mailEvents(result.emails); // automations that start on new mail (only if one listens)
 }
 
 export async function loadMore() {

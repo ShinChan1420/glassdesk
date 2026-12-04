@@ -5,10 +5,10 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Storage = require('../storage');
-const Model = require('../lib/context-model');
-const { createAssembler } = require('../lib/context-assembly');
-const { createContextService } = require('../lib/context-service');
+const Storage = require('../src/main/models/Database');
+const Model = require('../src/main/models/TaskContext');
+const { createAssembler } = require('../src/main/services/ContextAssembler');
+const { createContextService } = require('../src/main/services/ContextService');
 
 const HOUR = 3600 * 1000;
 
@@ -192,7 +192,7 @@ test('only the newest 50 revisions are kept', async () => {
 });
 
 test('Claude Code reads the stored context through get_task_context, only with task sharing on, filtered by email sharing', async () => {
-  const bridgeLib = require('../bridge');
+  const bridgeLib = require('../src/main/api/BridgeServer');
   const { service } = await makeService(makeWorld());
   await service.refresh('asana:123');
   const start = async (allowed) => {

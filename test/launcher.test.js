@@ -6,8 +6,8 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { windowsScript, posixScript, shellQuote } = require('../lib/launcher');
-const { sameSecret } = require('../bridge');
+const { windowsScript, posixScript, shellQuote } = require('../src/main/services/TerminalLauncher');
+const Secrets = require('../src/main/util/Secrets');
 
 const hostile = `Fix "login" & reset $HOME; rm -rf / \`whoami\` 'quoted' %PATH% | more`;
 
@@ -38,8 +38,8 @@ test('Windows: % is doubled, the title loses cmd metacharacters, and a double qu
 });
 
 test('bridge key check is exact and constant-time', () => {
-  assert.ok(sameSecret('Bearer abc', 'Bearer abc'));
-  assert.ok(!sameSecret('Bearer abd', 'Bearer abc'));
-  assert.ok(!sameSecret('Bearer ab', 'Bearer abc'));
-  assert.ok(!sameSecret(undefined, 'Bearer abc'));
+  assert.ok(Secrets.same('Bearer abc', 'Bearer abc'));
+  assert.ok(!Secrets.same('Bearer abd', 'Bearer abc'));
+  assert.ok(!Secrets.same('Bearer ab', 'Bearer abc'));
+  assert.ok(!Secrets.same(undefined, 'Bearer abc'));
 });

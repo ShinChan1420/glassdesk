@@ -3,41 +3,47 @@
 //   - each provider runs a limited number of requests at once (local CLIs: one), the rest wait their turn
 //   - each attempt has a time limit, and any request can be cancelled, waiting or running
 //   - a provider that failed rests for a while; routing skips it until then
-const { AiError } = require('./ai-errors');
+const { AiError } = require('../models/AiError');
 
-function createQueue({ concurrency = {}, defaultConcurrency = 1, now = () => Date.now() } = {}) {
-  const requests = new Map(); // key -> { promise, controller }
-  const running = new Map(); // provider -> count
-  const waiting = new Map(); // provider -> [{ start, fail }]
-  const restingUntil = {};
+class AiQueue {
+  #requests = new Map(); // key -> { promise, controller }
+  #running = new Map(); // provider -> count
+  #waiting = new Map(); // provider -> [{ start }]
+  #restingUntil = {};
+  #concurrency;
+  #defaultConcurrency;
+  #now;
 
-  const limit = (provider) => concurrency[provider] ?? defaultConcurrency;
+  constructor({ concurrency = {}, defaultConcurrency = 1, now = () => Date.now() } = {}) {
+    this.#concurrency = concurrency;
+    this.#defaultConcurrency = defaultConcurrency;
+    this.#now = now;
+  }
 
-  function release(provider) {
-    running.set(provider, (running.get(provider) || 1) - 1);
-    const next = waiting.get(provider)?.shift();
-    if (next) next.start();
+  #limit(provider) { return this.#concurrency[provider] ?? this.#defaultConcurrency; }
+  #count(provider) { return this.#running.get(provider) || 0; }
+
+  #release(provider) {
+    this.#running.set(provider, (this.#running.get(provider) || 1) - 1);
+    this.#waiting.get(provider)?.shift()?.start();
   }
 
   // a slot for this provider; resolves when one frees up, rejects if the request is cancelled while waiting
-  function slot(provider, signal) {
+  #slot(provider, signal) {
     if (signal.aborted) return Promise.reject(signal.reason);
-    if ((running.get(provider) || 0) < limit(provider)) { running.set(provider, (running.get(provider) || 0) + 1); return Promise.resolve(); }
+    if (this.#count(provider) < this.#limit(provider)) { this.#running.set(provider, this.#count(provider) + 1); return Promise.resolve(); }
     return new Promise((resolve, reject) => {
-      const entry = {
-        start: () => { signal.removeEventListener('abort', onAbort); running.set(provider, (running.get(provider) || 0) + 1); resolve(); },
-        fail: reject,
-      };
-      const onAbort = () => { const list = waiting.get(provider) || []; list.splice(list.indexOf(entry), 1); reject(signal.reason); };
+      const entry = { start: () => { signal.removeEventListener('abort', onAbort); this.#running.set(provider, this.#count(provider) + 1); resolve(); } };
+      const onAbort = () => { const list = this.#waiting.get(provider) || []; list.splice(list.indexOf(entry), 1); reject(signal.reason); };
       signal.addEventListener('abort', onAbort, { once: true });
-      waiting.set(provider, [...(waiting.get(provider) || []), entry]);
+      this.#waiting.set(provider, [...(this.#waiting.get(provider) || []), entry]);
     });
   }
 
   // One try with one provider: waits for a slot, then runs work(signal) with a time limit.
   // The signal passed to work fires on cancel or timeout; work must stop (kill its process) when it does.
-  async function attempt(provider, signal, timeoutMilliseconds, work) {
-    await slot(provider, signal);
+  async attempt(provider, signal, timeoutMilliseconds, work) {
+    await this.#slot(provider, signal);
     const controller = new AbortController();
     const forward = () => controller.abort(signal.reason);
     signal.addEventListener('abort', forward, { once: true });
@@ -54,40 +60,37 @@ function createQueue({ concurrency = {}, defaultConcurrency = 1, now = () => Dat
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', forward);
-      release(provider);
+      this.#release(provider);
     }
   }
 
   // One request (possibly several attempts). A second call with the same key while it runs shares its promise.
-  function request(key, run) {
-    const existing = requests.get(key);
+  request(key, run) {
+    const existing = this.#requests.get(key);
     if (existing) return existing.promise;
     const controller = new AbortController();
-    const promise = Promise.resolve().then(() => run(controller.signal)).finally(() => requests.delete(key));
-    requests.set(key, { promise, controller });
+    const promise = Promise.resolve().then(() => run(controller.signal)).finally(() => this.#requests.delete(key));
+    this.#requests.set(key, { promise, controller });
     return promise;
   }
 
-  function cancel(key) {
-    const entry = requests.get(key);
+  cancel(key) {
+    const entry = this.#requests.get(key);
     if (!entry) return false;
     entry.controller.abort(new AiError('CANCELLED', 'Cancelled'));
     return true;
   }
 
   // every request, waiting or running; used when permissions or routing change under them
-  function cancelAll(reason) {
-    for (const entry of requests.values()) entry.controller.abort(reason);
-    return requests.size;
+  cancelAll(reason) {
+    for (const entry of this.#requests.values()) entry.controller.abort(reason);
+    return this.#requests.size;
   }
 
-  return {
-    request, attempt, cancel, cancelAll,
-    pending: () => [...requests.keys()],
-    rest: (provider, milliseconds) => { restingUntil[provider] = now() + milliseconds; },
-    wake: (provider) => { delete restingUntil[provider]; },
-    restingUntil: () => ({ ...restingUntil }),
-  };
+  pending() { return [...this.#requests.keys()]; }
+  rest(provider, milliseconds) { this.#restingUntil[provider] = this.#now() + milliseconds; }
+  wake(provider) { delete this.#restingUntil[provider]; }
+  restingUntil() { return { ...this.#restingUntil }; }
 }
 
-module.exports = { createQueue };
+module.exports = AiQueue;

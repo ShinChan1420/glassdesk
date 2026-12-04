@@ -6,13 +6,13 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Storage = require('../storage');
-const Model = require('../lib/handoff-model');
-const { createAssembler } = require('../lib/context-assembly');
-const { createContextService } = require('../lib/context-service');
-const { createAiService } = require('../lib/ai-service');
-const { createHandoffService } = require('../lib/handoff-service');
-const { createConnectors } = require('../ai');
+const Storage = require('../src/main/models/Database');
+const Model = require('../src/main/models/Handoff');
+const { createAssembler } = require('../src/main/services/ContextAssembler');
+const { createContextService } = require('../src/main/services/ContextService');
+const { createAiService } = require('../src/main/services/AiService');
+const { createHandoffService } = require('../src/main/services/HandoffService');
+const { createConnectors } = require('../src/main/connector/AiConnectors');
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-cli.js');
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -84,6 +84,7 @@ test('end to end: Codex plans, Claude implements, Codex reviews, you inspect —
   assert.ok(terminal.args.includes('manual') && terminal.args.includes('opus'), 'implementation profile and the routed model');
   assert.match(terminal.args.at(-1), /INSTRUCTIONS\.md.*RESULT\.json/);
   const { assignment, contextText } = actAsImplementer(implement, doneImplementation);
+  fs.writeFileSync(path.join(implement.workFolder, 'budget.pdf'), '%PDF synthetic'); // the file it claims really exists, so the rule may go on without you
   assert.match(contextText, /Export the budget as PDF/, 'the plan from Codex is in the context the implementer gets');
   assert.match(contextText, /plan result from handoff ho_[0-9a-f]+, by Codex/, 'with who wrote it');
   assert.deepStrictEqual(assignment.previous.map((step) => [step.stage, step.by]), [['plan', 'Codex']]);
@@ -162,7 +163,13 @@ test('agent claims grant nothing: extra fields are ignored, suggestions do not p
   const returned = handoffs.checkResult(implement.id);
   assert.deepStrictEqual(returned.ignored, ['permissions', 'rules']);
   await handoffs.whenIdle();
-  const review = handoffs.get(handoffs.get(implement.id).next.startedId);
+  // a claimed artifact outside the work folder isn't evidence: the automatic step waits for you instead
+  const held = handoffs.get(implement.id);
+  assert.strictEqual(held.next.status, 'waiting-approval');
+  assert.match(held.next.note, /Claimed but not found: file \/etc\/passwd/);
+  assert.strictEqual(held.evidence[0].why, 'outside the work folder');
+  const review = await handoffs.approveNext(implement.id);
+  await handoffs.settled(review.id);
   assert.strictEqual(review.stage, 'review', 'your rule chose review, not the agent\'s "implement"');
   const reviewCall = calls().find((call) => call.stdin.includes(review.id));
   assert.strictEqual(fs.realpathSync(reviewCall.cwd), fs.realpathSync(path.join(tasks, 'asana-123')), 'not /etc');

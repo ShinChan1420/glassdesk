@@ -2,7 +2,7 @@
 // append-only revisions (storage.js) and the rules in lib/context-model.js. main.js wires it to IPC, the handoff
 // and the Claude Code connection.
 const crypto = require('crypto');
-const Model = require('./context-model');
+const Model = require('../models/TaskContext');
 
 function createContextService({ storage, assemble, now = () => Date.now(), newId = () => `h:${crypto.randomUUID()}` }) {
   const head = (taskId) => storage.contextHead(Model.checkTaskId(taskId));
