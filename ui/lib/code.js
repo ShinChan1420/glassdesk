@@ -11,7 +11,7 @@ const post = (body, method = 'POST') => ({ method, body: JSON.stringify(body) })
 const connectedHosts = () => Object.keys(HOST_NAME).filter((host) => state.config[host]?.connected);
 export const codeOn = () => connectedHosts().length > 0;
 
-// ---------- statuses you care about: they filter the list in Interested mode and decide what notifies you ----------
+// ---------- statuses that notify you ----------
 const DEFAULT_INTEREST = { pr: ['Review requested', 'Changes requested', 'Checks failing'], run: ['Running', 'Failed'], issue: null }; // null: every status
 export const interest = (view) => { const saved = store.get('codeInterest') || {}; return view in saved ? saved[view] : DEFAULT_INTEREST[view]; };
 export const isInterested = (item) => { const statuses = interest(item.kind); return !statuses || statuses.includes(item.status); };
@@ -21,16 +21,26 @@ export function toggleInterest(view, status) {
   saved[view] = current.includes(status) ? current.filter((candidate) => candidate !== status) : [...current, status];
   store.set('codeInterest', saved); render();
 }
-export const codeMode = () => store.get('codeMode') || 'all';
-export const setCodeMode = (mode) => { store.set('codeMode', mode); render(); };
+// which statuses the list shows; null shows them all. Pull requests start with the open ones only.
+const DEFAULT_SHOWN = { pr: Sources.PR_STATUSES.filter((status) => !['Merged', 'Closed'].includes(status)) };
+export const shownStatuses = (view) => { const saved = store.get('codeShow') || {}; return view in saved ? saved[view] : DEFAULT_SHOWN[view] ?? null; };
+export const isShown = (item) => { const statuses = shownStatuses(item.kind); return !statuses || statuses.includes(item.status); };
+export function toggleShown(view, status) {
+  const saved = store.get('codeShow') || {}, current = shownStatuses(view) || statusesOf(view);
+  saved[view] = current.includes(status) ? current.filter((candidate) => candidate !== status) : [...current, status];
+  store.set('codeShow', saved); render();
+}
+export const showAllStatuses = (view) => { store.set('codeShow', { ...(store.get('codeShow') || {}), [view]: null }); render(); };
+export const starredRepos = () => store.get('codeStars') || [];
+export const toggleStar = (repo) => { const stars = starredRepos(); store.set('codeStars', stars.includes(repo) ? stars.filter((starred) => starred !== repo) : [...stars, repo]); render(); };
 
 // ---------- what to watch: chosen in Settings → Code ----------
-export const CODE_DAYS = [7, 14, 30, 90, 365];
+export const CODE_DAYS = [7, 14, 30, 90, 365, 0];
 export const RUN_COUNTS = [10, 25, 50, 100];
 const AUTO_COUNT = 10;
-export const codeDays = () => store.get('codeDays') || 14;
+export const codeDays = () => store.get('codeDays') ?? 14;
 export const runsPerSource = () => store.get('codeRuns') || 10;
-const sinceDate = () => new Date(Date.now() - codeDays() * DAY).toISOString().slice(0, 10);
+const sinceDate = () => (codeDays() ? new Date(Date.now() - codeDays() * DAY).toISOString().slice(0, 10) : '2000-01-01');
 // [{ id, name }] you ticked, or null for the most recently active ones
 export const watched = (host) => (store.get('codeWatch') || {})[host] ?? null;
 export function setWatched(host, list) { store.set('codeWatch', { ...(store.get('codeWatch') || {}), [host]: list }); render(); }
@@ -88,7 +98,8 @@ export async function codeSources(host) {
 }
 
 // ---------- loading ----------
-const GITHUB_PR = 'number title url state isDraft merged updatedAt body headRefName reviewDecision repository { nameWithOwner } author { login } comments { totalCount } reviews { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }';
+const GITHUB_PR = 'number title url state isDraft merged createdAt updatedAt body headRefName baseRefName reviewDecision repository { nameWithOwner } author { login } comments { totalCount } reviews { totalCount } '
+  + 'latestReviews(first: 20) { nodes { author { login } state } } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }';
 const GITHUB_ISSUE = 'number title url state updatedAt body repository { nameWithOwner } author { login } comments { totalCount }';
 const githubSearchQuery = (fields) => `query($search: String!, $after: String) { search(query: $search, type: ISSUE, first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } }`;
 // GitHub's search itself stops at 1,000 results
@@ -105,7 +116,8 @@ async function githubSearch(search, fields) {
 
 async function loadGithub() {
   const login = state.config.github.user.login;
-  const [mine, review, issues, repos] = await Promise.all([
+  const [mineOpen, mine, review, issues, repos] = await Promise.all([
+    githubSearch('is:pr is:open author:@me archived:false', `... on PullRequest { ${GITHUB_PR} }`),
     githubSearch(`is:pr author:@me updated:>=${sinceDate()}`, `... on PullRequest { ${GITHUB_PR} }`),
     githubSearch('is:pr is:open review-requested:@me archived:false', `... on PullRequest { ${GITHUB_PR} }`),
     githubSearch('is:issue is:open assignee:@me archived:false', `... on Issue { ${GITHUB_ISSUE} }`),
@@ -113,24 +125,34 @@ async function loadGithub() {
   ]);
   state.code.sources.github = repos;
   const pullRequests = new Map();
-  mine.forEach((node) => pullRequests.set(node.url, { ...Sources.githubPullRequest(node, false), mine: true }));
+  [...mineOpen, ...mine].forEach((node) => pullRequests.set(node.url, { ...Sources.githubPullRequest(node, false), mine: true }));
   review.forEach((node) => pullRequests.set(node.url, { ...Sources.githubPullRequest(node, true), mine: node.author?.login === login }));
   const runs = await pool(repos, 4, async (repo) => (await api.code('github', `/repos/${repo}/actions/runs?actor=${encodeURIComponent(login)}&created=>=${sinceDate()}&per_page=${runsPerSource()}`)).workflow_runs || []);
   return [...pullRequests.values(), ...issues.map((node) => ({ ...Sources.githubIssue(node), mine: true })), ...runs.flat().map((run) => ({ ...Sources.githubRun(run), mine: true }))];
 }
 
-const BITBUCKET_PR_FIELDS = ['id', 'title', 'state', 'draft', 'updated_on', 'comment_count', 'description', 'author.display_name', 'author.uuid', 'source.branch.name', 'destination.repository.full_name',
-  'links.html.href', 'participants.role', 'participants.state', 'participants.approved', 'participants.user.uuid'].map((field) => 'values.' + field).concat('next').join(',');
+const BITBUCKET_PR_FIELDS = ['id', 'title', 'state', 'draft', 'updated_on', 'comment_count', 'description', 'author.display_name', 'author.uuid', 'source.branch.name', 'destination.repository.full_name', 'destination.branch.name', 'created_on',
+  'links.html.href', 'participants.role', 'participants.state', 'participants.approved', 'participants.user.uuid', 'participants.user.display_name'].map((field) => 'values.' + field).concat('next').join(',');
 async function loadBitbucket() {
   const uuid = state.config.bitbucket.user?.uuid;
   const repos = await watchedIds('bitbucket', () => bitbucketRepos(AUTO_COUNT));
   state.code.sources.bitbucket = repos;
-  const query = encodeURIComponent(`(author.uuid="${uuid}" OR reviewers.uuid="${uuid}") AND updated_on > ${sinceDate()}`);
-  const [pullRequests, pipelines] = await Promise.all([
-    pool(repos, 4, async (repo) => (await bitbucketAll(`/repositories/${repo}/pullrequests?state=OPEN&state=MERGED&state=DECLINED&pagelen=50&q=${query}&fields=${BITBUCKET_PR_FIELDS}`)).map((pullRequest) => ({ ...Sources.bitbucketPullRequest(pullRequest, uuid), mine: pullRequest.author?.uuid === uuid }))),
+  const openOrRecent = `(state="OPEN" OR updated_on > ${sinceDate()})`;
+  const pullRequestList = (apiPath, query) => bitbucketAll(`${apiPath}?state=OPEN&state=MERGED&state=DECLINED&pagelen=50&q=${encodeURIComponent(query)}&fields=${BITBUCKET_PR_FIELDS}`);
+  const [authored, reviewing, pipelines] = await Promise.all([
+    pool(await bitbucketWorkspaces(), 4, (workspace) => pullRequestList(`/workspaces/${encodeURIComponent(workspace)}/pullrequests/${encodeURIComponent(uuid)}`, openOrRecent)),
+    pool(repos, 4, (repo) => pullRequestList(`/repositories/${repo}/pullrequests`, `reviewers.uuid="${uuid}" AND ${openOrRecent}`)),
     pool(repos, 4, async (repo) => (await api.code('bitbucket', `/repositories/${repo}/pipelines?sort=-created_on&pagelen=${runsPerSource()}`)).values.map((pipeline) => ({ ...Sources.bitbucketPipeline(pipeline, repo), mine: pipeline.creator?.uuid === uuid }))),
   ]);
-  return [...pullRequests.flat(), ...pipelines.flat()];
+  const pullRequests = [...new Map([...authored.flat(), ...reviewing.flat()].map((pullRequest) => [`${pullRequest.destination?.repository?.full_name}#${pullRequest.id}`, pullRequest])).values()]
+    .map((pullRequest) => ({ ...Sources.bitbucketPullRequest(pullRequest, uuid), mine: pullRequest.author?.uuid === uuid }));
+  // the list has no build status: read it for open pull requests only
+  await pool(pullRequests.filter((pullRequest) => !['Merged', 'Closed'].includes(pullRequest.status)), 4, async (pullRequest) => {
+    const states = (await api.code('bitbucket', `/repositories/${pullRequest.ref.repo}/pullrequests/${pullRequest.ref.id}/statuses?pagelen=50`)).values.map((buildStatus) => String(buildStatus.state).toLowerCase());
+    pullRequest.checks = states.includes('failed') || states.includes('stopped') ? 'failed' : states.includes('inprogress') ? 'running' : states.length ? 'passed' : null;
+    return true;
+  });
+  return [...pullRequests, ...pipelines.flat()];
 }
 
 const AZURE_FIELDS = ['System.Title', 'System.State', 'System.WorkItemType', 'System.TeamProject', 'System.ChangedDate', 'Microsoft.VSTS.Scheduling.DueDate', 'Microsoft.VSTS.Scheduling.TargetDate', 'Microsoft.VSTS.Scheduling.StartDate'];
@@ -203,7 +225,8 @@ function noticeChanges(hosts, items) {
     if (!what) continue;
     unread.add(item.id);
     const task = linkedGids(item).map(taskById).find(Boolean);
-    if (isInterested(item) || task) changes.push({ item, what: task ? `${what} · ${task.name}` : what });
+    const starredOut = item.kind === 'run' && starredRepos().length && !starredRepos().includes(item.repo);
+    if ((isInterested(item) && !starredOut) || task) changes.push({ item, what: task ? `${what} · ${task.name}` : what });
   }
   store.set('codeSeen', Object.fromEntries([...Object.keys(seen).filter((seenKey) => seenKey.startsWith('@') && hosts.includes(seenKey.slice(1))).map((seenKey) => [seenKey, 1]), ...hosts.map((host) => [`@${host}`, 1]), ...items.map((item) => [item.id, signature(item)])]));
   const known = new Set(items.map((item) => item.id));
@@ -224,6 +247,7 @@ export function markAllRead(view) {
   store.set('codeUnread', [...state.code.unread]); render();
 }
 export function openCodeSettings() { state.backTo = 'code'; state.view = 'setup'; state.fromSettings = true; state.setupTab = 'code'; render(); }
+export function closeCodeItem() { state.code.selection = null; state.code.detail = null; render(); }
 export function gotoCode(id) { state.view = 'code'; openCodeItem(id); }
 export const selectedCodeItem = () => state.code.items.find((item) => item.id === state.code.selection);
 

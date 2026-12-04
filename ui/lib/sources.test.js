@@ -92,4 +92,14 @@ assert.ok(azurePr.url.endsWith('/org/P/_git/r/pullrequest/5'));
 assert.strictEqual(Sources.azureBuild({ id: 1, status: 'completed', result: 'partiallySucceeded' }).status, 'Succeeded');
 assert.strictEqual(Sources.azureWorkItem({ id: 45, fields: { 'System.Title': 'x', 'System.State': 'Active', 'System.TeamProject': 'P' } }, 'org').id, 'azure:45');
 
+// reviewers: a review beats a pending request from the same person
+const reviewedPr = Sources.githubPullRequest({ number: 8, title: 't', url: 'u', state: 'OPEN', repository: { nameWithOwner: 'a/b' }, createdAt: '2026-12-01T00:00:00Z', baseRefName: 'main',
+  latestReviews: { nodes: [{ author: { login: 'ann' }, state: 'APPROVED' }] }, reviewRequests: { nodes: [{ requestedReviewer: { login: 'ann' } }, { requestedReviewer: { login: 'bo' } }] },
+  commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] } }, false);
+assert.deepStrictEqual(reviewedPr.reviewers, [{ name: 'ann', state: 'approved' }, { name: 'bo', state: 'pending' }]);
+assert.strictEqual(reviewedPr.checks, 'passed');
+assert.strictEqual(reviewedPr.target, 'main');
+assert.deepStrictEqual(Sources.bitbucketPullRequest({ id: 4, title: 't', state: 'OPEN', destination: { repository: { full_name: 'w/r' }, branch: { name: 'master' } },
+  participants: [{ role: 'REVIEWER', approved: false, state: 'changes_requested', user: { uuid: '{x}', display_name: 'Mo' } }] }, '{me}').reviewers, [{ name: 'Mo', state: 'changes' }]);
+
 console.log('sources tests passed');

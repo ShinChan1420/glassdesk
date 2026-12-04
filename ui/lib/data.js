@@ -859,6 +859,14 @@ export const eventEnd = (calendarEvent) => new Date(calendarEvent.end.dateTime |
 export const declined = (calendarEvent) => calendarEvent.attendees?.some((attendee) => attendee.self && attendee.responseStatus === 'declined');
 // events hidden in Workmate Desk (by single event or whole recurring series); Google Calendar is never changed
 export const isHiddenEvent = (calendarEvent) => state.hiddenEvents.ids.includes(calendarEvent.id) || (!!calendarEvent.recurringEventId && state.hiddenEvents.series.includes(calendarEvent.recurringEventId));
+// hiding a task only takes it off the calendar
+export const isHiddenTask = (gid) => (state.hiddenTasks || []).includes(gid);
+export function hideTask(gid, hidden) {
+  state.hiddenTasks = hidden ? [...new Set([...(state.hiddenTasks || []), gid])] : (state.hiddenTasks || []).filter((hiddenGid) => hiddenGid !== gid);
+  store.set('hiddenTasks', state.hiddenTasks); state.calendarItem = null; render();
+  toast(hidden ? 'Task hidden on the calendar. Hidden (N) shows it again.' : 'Task shown on the calendar again');
+}
+
 export function setHidden(patch, message) {
   state.hiddenEvents = { ...state.hiddenEvents, ...patch };
   store.set('hiddenEvents', state.hiddenEvents);
@@ -898,7 +906,7 @@ export async function setCalendarMonth(month, day) {
 const localDate = (dateText) => { const [year, month, day] = dateText.split('-').map(Number); return new Date(year, month - 1, day); };
 export const startOfDay = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 // tasks that run over several days: drawn as one bar from start to due
-export const rangeTasks = () => (state.showRanges ? allTasks() : []).filter((task) => task.start_on && Urgency.dueDate(task) && localDate(task.start_on) < startOfDay(Urgency.dueDate(task)))
+export const rangeTasks = () => (state.showRanges ? allTasks() : []).filter((task) => (state.showHidden || !isHiddenTask(task.gid)) && task.start_on && Urgency.dueDate(task) && localDate(task.start_on) < startOfDay(Urgency.dueDate(task)))
   .map((task) => ({ task, start: localDate(task.start_on), end: startOfDay(Urgency.dueDate(task)) }));
 export function itemsByDay() {
   const itemsByDayKey = new Map();
@@ -912,7 +920,7 @@ export function itemsByDay() {
   }
   for (const task of allTasks()) {
     const dueDate = Urgency.dueDate(task);
-    if (!dueDate) continue;
+    if (!dueDate || (!state.showHidden && isHiddenTask(task.gid))) continue;
     addItem(key(dueDate), { kind: 'task', id: task.gid, task, sort: task.due_at ? +dueDate : Infinity });
     // a task with a start date also shows on every day from its start up to the day before it's due
     if (state.showRanges && task.start_on) for (let day = localDate(task.start_on); day < startOfDay(dueDate); day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) addItem(key(day), { kind: 'task', id: task.gid, task, span: true, sort: Infinity });
@@ -1182,6 +1190,7 @@ export async function boot() {
   state.showRoutine = store.get('showRoutine') ?? true;
   state.showRanges = store.get('showRanges') ?? true;
   state.hiddenEvents = store.get('hiddenEvents') || { ids: [], series: [] };
+  state.hiddenTasks = store.get('hiddenTasks') || [];
   state.defaultBoard = store.get('defaultBoard') || null;
   state.accountFilter = store.get('acctFilter') || '';
   state.code.unread = new Set(store.get('codeUnread') || []);

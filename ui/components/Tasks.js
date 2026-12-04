@@ -70,7 +70,8 @@ function Board({ columns, loading }) {
   if (loading || (state.loading && !allTasks().length)) return <div className="board"><div className="empty">Loading board…</div></div>;
   const fixed = (column) => !dragGid || column.gid === 'none' || state.doneView;
   const over = (column) => (dragEvent) => { if (fixed(column)) return; dragEvent.preventDefault(); setDropColumnGid(column.gid); };
-  const drop = (column) => (dragEvent) => { if (fixed(column)) return; dragEvent.preventDefault(); setDropColumnGid(null); moveTask(dragGid, column.gid); };
+  // the moved card is re-created in its new column, so its dragend never fires: clear the drag here
+  const drop = (column) => (dragEvent) => { if (fixed(column)) return; dragEvent.preventDefault(); setDropColumnGid(null); const gid = dragGid; dragGid = null; state.dragging = null; moveTask(gid, column.gid); };
   return <div className="board" onDragEnd={() => { dragGid = null; state.dragging = null; setDropColumnGid(null); render(); }}>
     {columns.length ? columns.map((column) => <div key={column.gid} className={classNames('col', dropColumnGid === column.gid && 'drop')} onDragOver={over(column)} onDrop={drop(column)}>
       <div className="col-head"><b>{column.name}</b><span className="muted">{column.tasks.length}</span></div>

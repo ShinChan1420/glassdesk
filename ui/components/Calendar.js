@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import Urgency from '../lib/urgency';
-import { state, api, render, store, classNames, icons, key, sameDay, formatTime, htmlToText, allTasks, isJira, dueClass, dueLabel, openLink } from '../lib/core';
+import { state, api, render, store, hue, classNames, icons, key, sameDay, formatTime, htmlToText, allTasks, isJira, dueClass, dueLabel, openLink } from '../lib/core';
 import { loadMilestones, milestoneState } from '../lib/milestones';
-import { calendarGrid, itemsByDay, rangeTasks, startOfDay, setCalendarMonth, setHidden, isHiddenEvent, declined, eventStart, eventEnd, gotoTask, showTasks } from '../lib/data';
+import { calendarGrid, itemsByDay, rangeTasks, hideTask, isHiddenTask, startOfDay, setCalendarMonth, setHidden, isHiddenEvent, declined, eventStart, eventEnd, gotoTask, showTasks } from '../lib/data';
 import { Resizer, TaskRow, MiniMail, RelatedMail } from './shared';
 
 const pick = (calendarItem, dayKey) => (clickEvent) => {
@@ -16,9 +16,12 @@ const pick = (calendarItem, dayKey) => (clickEvent) => {
 function Chip({ it: calendarItem, day: dayKey }) {
   if (calendarItem.kind === 'event') return <div className={classNames('cchip ev', declined(calendarItem.calendarEvent) && 'declined', isHiddenEvent(calendarItem.calendarEvent) && 'hidden-ev')} onClick={pick(calendarItem, dayKey)}>{!calendarItem.allDay && <span>{formatTime(eventStart(calendarItem.calendarEvent))}</span>}{calendarItem.calendarEvent.summary || '(busy)'}</div>;
   if (calendarItem.kind === 'milestone') return <div className={classNames('cchip ms', MILESTONE_TONE[milestoneState(calendarItem.milestone)])} onClick={pick(calendarItem, dayKey)}>⬥ {calendarItem.milestone.name}</div>;
-  return <div className={classNames('cchip task', dueClass(calendarItem.task), calendarItem.span && 'span')} onClick={pick(calendarItem, dayKey)} title={calendarItem.span ? `${calendarItem.task.name}: ${dateRange(calendarItem.task)}` : undefined}>{calendarItem.span ? '▸' : '◆'} {calendarItem.task.name}</div>;
+  return <div className={classNames('cchip task', dueClass(calendarItem.task), calendarItem.span && 'span')} style={{ '--pc': projectColour(calendarItem.task) }} onClick={pick(calendarItem, dayKey)} title={calendarItem.span ? `${calendarItem.task.name}: ${dateRange(calendarItem.task)}` : undefined}>{calendarItem.span ? '▸' : '◆'} {calendarItem.task.name}</div>;
 }
 
+// each project its own colour; ServiceOps doesn't count, and a task with no other project is white
+const SKIPPED_PROJECT = /service\s*ops/i;
+const projectColour = (task) => { const project = (task.projects?.length ? task.projects : task.parent?.projects || []).find((candidate) => !SKIPPED_PROJECT.test(candidate.name || '')); return project ? `hsl(${hue(project.gid)} 72% 62%)` : '#ffffff'; };
 const shortDate = (dateText) => new Date(`${dateText}T00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' });
 const dateRange = (task) => `${shortDate(task.start_on)} → ${dueLabel(task).replace(/^Due /, '')}`;
 const MILESTONE_TONE = { Overdue: 'overdue', 'Due this week': 'soon', Done: 'done' };
@@ -51,7 +54,7 @@ function Week({ days, byDay, ranges, today, selectedDayKey }) {
     })}
     {segments.filter((segment) => segment.lane < MAX_LANES).map((segment) => {
       const starts = dayIndex(segment.start, weekStart) === segment.from, ends = dayIndex(segment.end, weekStart) === segment.to;
-      return <div key={segment.task.gid} className={classNames('cbar', dueClass(segment.task), starts && 'starts', ends && 'ends')} style={{ gridColumn: `${segment.from + 1} / ${segment.to + 2}`, gridRow: segment.lane + 2 }}
+      return <div key={segment.task.gid} className={classNames('cbar', dueClass(segment.task), starts && 'starts', ends && 'ends', isHiddenTask(segment.task.gid) && 'hidden-ev')} style={{ '--pc': projectColour(segment.task), gridColumn: `${segment.from + 1} / ${segment.to + 2}`, gridRow: segment.lane + 2 }}
         title={`${segment.task.name}: ${dateRange(segment.task)}`} onClick={pick({ kind: 'task', id: segment.task.gid }, key(days[segment.from]))}>
         <span className="cbar-name">{starts ? '' : '‹ '}{segment.task.name}</span>{ends && <span className="cbar-due">◆</span>}</div>;
     })}
@@ -70,7 +73,7 @@ export default function Calendar() {
   const grid = calendarGrid(state.calendarMonth);
   const byDay = itemsByDay(), ranges = rangeTasks();
   const routineCount = state.events.filter((calendarEvent) => calendarEvent.recurringEventId).length;
-  const hiddenCount = state.events.filter(isHiddenEvent).length;
+  const hiddenCount = state.events.filter(isHiddenEvent).length + allTasks().filter((task) => isHiddenTask(task.gid)).length;
   const today = new Date();
   const selectedDayKey = state.calendarDay || key(today);
   const [year, month, dayOfMonth] = selectedDayKey.split('-').map(Number);
@@ -83,13 +86,13 @@ export default function Calendar() {
     <div className="pane glass cal-main">
       <div className="cal-head">
         <h2><b>{state.calendarMonth.toLocaleDateString([], { month: 'long' })}</b> {state.calendarMonth.getFullYear()}</h2>
-        <span className="legend-help" title="Blue: calendar events · Orange: task due dates, red once overdue · Bars: a task from its start to its due date · Purple ⬥: milestones" aria-label="Colour key">?</span>
+        <span className="legend-help" title="Blue: calendar events · Tasks: one colour per project (white when it has no project besides ServiceOps), red edge once overdue · Bars: a task from its start to its due date · Purple ⬥: milestones" aria-label="Colour key">?</span>
         <button className={classNames('btn tiny', state.showRanges ? 'primary' : 'ghost')} title="Show each task on every day from its start date to its due date" onClick={toggleStored('showRanges')}>Task ranges</button>
         <button className={classNames('btn tiny', state.calendarSide === 'milestones' ? 'primary' : 'ghost')} title="Quick check: which milestones are overdue, due this week or coming up"
           onClick={() => { state.calendarSide = state.calendarSide === 'milestones' ? null : 'milestones'; render(); }}>⬥ Milestones{milestoneAlerts ? ` (${milestoneAlerts})` : ''}</button>
         {!!routineCount && <button className={classNames('btn tiny', state.showRoutine ? 'ghost' : 'primary')} title="Recurring events such as standups and 1:1s"
           onClick={() => { state.showRoutine = !state.showRoutine; store.set('showRoutine', state.showRoutine); state.calendarItem = null; render(); }}>{state.showRoutine ? 'Hide routine' : `Show routine (${routineCount})`}</button>}
-        {!!hiddenCount && <button className={classNames('btn tiny', state.showHidden ? 'primary' : 'ghost')} title="Events you hid in Workmate Desk" onClick={() => { state.showHidden = !state.showHidden; render(); }}>{icons.eye}Hidden ({hiddenCount})</button>}
+        {!!hiddenCount && <button className={classNames('btn tiny', state.showHidden ? 'primary' : 'ghost')} title="Events and tasks you hid on this calendar" onClick={() => { state.showHidden = !state.showHidden; render(); }}>{icons.eye}Hidden ({hiddenCount})</button>}
         <div className="cal-nav"><button className="icon" onClick={() => shift(-1)}>{icons.back}</button>
           <button className="btn ghost tiny" onClick={() => setCalendarMonth(new Date(today.getFullYear(), today.getMonth(), 1), key(today))}>Today</button>
           <button className="icon" onClick={() => shift(1)}>{icons.forward}</button></div>
@@ -158,12 +161,13 @@ function DayItem({ it: calendarItem }) {
       <span className="bar" /><div><div className="di-time">{time}</div><div className="di-title">{calendarEvent.summary || '(busy)'}</div>{detail}</div></div>;
   }
   const task = calendarItem.task;
-  return <div className={classNames('day-item task', dueClass(task), open && 'open')} onClick={pick(calendarItem)}>
+  return <div className={classNames('day-item task', dueClass(task), open && 'open')} style={{ '--pc': projectColour(task) }} onClick={pick(calendarItem)}>
     <span className="bar" /><div><div className="di-time">{task.start_on ? dateRange(task) : task.due_at ? formatTime(new Date(task.due_at)) : 'Due'} · {isJira(task.gid) ? 'Jira' : 'Asana'}</div><div className="di-title">{task.name}</div>
       {open && <div className="di-detail" onClick={keep}>
         {!!task.projects?.length && <p className="muted">{task.projects.map((project) => project.name).join(', ')}</p>}
         {task.notes && <p className="desc">{task.notes.slice(0, 500)}</p>}
-        <div className="row"><button className="btn tiny" onClick={withoutCollapsing(() => gotoTask(task.gid))}>Open task</button><button className="btn tiny ghost" onClick={openLink(task.permalink_url)}>{icons.externalLink}{isJira(task.gid) ? 'Jira' : 'Asana'}</button></div>
+        <div className="row"><button className="btn tiny" onClick={withoutCollapsing(() => gotoTask(task.gid))}>Open task</button><button className="btn tiny ghost" onClick={openLink(task.permalink_url)}>{icons.externalLink}{isJira(task.gid) ? 'Jira' : 'Asana'}</button>
+          <button className="btn tiny ghost" onClick={withoutCollapsing(() => hideTask(task.gid, !isHiddenTask(task.gid)))}>{isHiddenTask(task.gid) ? 'Show on calendar' : 'Hide on calendar'}</button></div>
         <RelatedMail gid={task.gid} />
       </div>}</div></div>;
 }

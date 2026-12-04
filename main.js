@@ -249,29 +249,104 @@ async function handoffTask(gid) {
   const taskFolder = path.join(app.getPath('documents'), 'Workmate Desk', name);
   fileSystem.mkdirSync(taskFolder, { recursive: true });
   fileSystem.writeFileSync(path.join(taskFolder, 'TASK.md'), taskMarkdown);
+  await openClaude({ scriptFolder: taskFolder, workFolder: taskFolder, title: name,
+    prompt: 'Read TASK.md in this folder. It has the full context of my Asana task, including comments, blockers and linked emails. Help me work on it, and use the workmate-desk tools for anything newer.' });
+  return taskFolder;
+}
+
+// opens Claude Code in a new terminal; the launcher script lives in scriptFolder, Claude runs in workFolder
+async function openClaude({ scriptFolder, workFolder, title: name, prompt }) {
   const { executablePath: claudeExecutable } = await ai.findClaude().catch(() => { throw new Error('Claude Code is not installed on this PC'); });
-  const prompt = 'Read TASK.md in this folder. It has the full context of my Asana task, including comments, blockers and linked emails. Help me work on it, and use the workmate-desk tools for anything newer.';
   // a tiny launcher script avoids every terminal's quoting rules (Windows Terminal splits on ';' and re-quotes args)
   if (IS_WINDOWS) {
     const title = name.replace(/[&|<>^%"]/g, ' ');
-    fileSystem.writeFileSync(path.join(taskFolder, 'launch.cmd'), `@echo off\r\ntitle Workmate Desk: ${title}\r\n"${claudeExecutable}" "${prompt}"\r\n`);
+    const launcher = path.join(scriptFolder, 'launch.cmd');
+    fileSystem.writeFileSync(launcher, `@echo off\r\ntitle Workmate Desk: ${title}\r\n"${claudeExecutable}" "${prompt}"\r\n`);
     const windowsTerminalPath = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
-    if (fileSystem.existsSync(windowsTerminalPath)) spawn(windowsTerminalPath, ['-w', 'new', '-d', taskFolder, 'cmd', '/k', 'launch.cmd'], { detached: true, stdio: 'ignore' }).unref();
-    else spawn('cmd.exe', ['/c', 'start', 'Workmate Desk', '/D', taskFolder, 'cmd', '/k', 'launch.cmd'], { detached: true, stdio: 'ignore' }).unref();
-    return taskFolder;
+    if (fileSystem.existsSync(windowsTerminalPath)) spawn(windowsTerminalPath, ['-w', 'new', '-d', workFolder, 'cmd', '/k', launcher], { detached: true, stdio: 'ignore' }).unref();
+    else spawn('cmd.exe', ['/c', 'start', 'Workmate Desk', '/D', workFolder, 'cmd', '/k', launcher], { detached: true, stdio: 'ignore' }).unref();
+    return;
   }
   // Some terminals re-parse their -e argument as a shell line, so the script itself has a random, plain name
   // in the temp folder; the task folder only appears inside it, shell-quoted.
   const shellQuote = (text) => `'${text.replace(/'/g, `'\\''`)}'`;
   const script = path.join(operatingSystem.tmpdir(), `workmate-${crypto.randomBytes(6).toString('hex')}.${IS_MAC ? 'command' : 'sh'}`); // macOS opens .command files in Terminal
-  fileSystem.writeFileSync(script, `#!/bin/sh\nrm -f "$0"\ncd ${shellQuote(taskFolder)} || exit 1\nexec ${shellQuote(claudeExecutable)} ${shellQuote(prompt)}\n`, { mode: 0o700 });
-  if (IS_MAC) { spawn('open', ['-a', 'Terminal', script], { detached: true, stdio: 'ignore' }).unref(); return taskFolder; }
+  fileSystem.writeFileSync(script, `#!/bin/sh\nrm -f "$0"\ncd ${shellQuote(workFolder)} || exit 1\nexec ${shellQuote(claudeExecutable)} ${shellQuote(prompt)}\n`, { mode: 0o700 });
+  if (IS_MAC) { spawn('open', ['-a', 'Terminal', script], { detached: true, stdio: 'ignore' }).unref(); return; }
   // Linux: the desktop's default terminal if Debian/Ubuntu set one, else the common ones
   const terms = [['x-terminal-emulator', '-e'], ['gnome-terminal', '--'], ['konsole', '-e'], ['xfce4-terminal', '-x'], ['xterm', '-e']];
   const found = terms.find(([terminalCommand]) => (process.env.PATH || '').split(':').some((pathFolder) => pathFolder && fileSystem.existsSync(path.join(pathFolder, terminalCommand))));
-  if (!found) { fileSystem.rmSync(script, { force: true }); throw new Error(`No terminal found. Open one in ${taskFolder} and run claude`); }
+  if (!found) { fileSystem.rmSync(script, { force: true }); throw new Error(`No terminal found. Open one in ${workFolder} and run claude`); }
   spawn(found[0], [found[1], script], { cwd: operatingSystem.tmpdir(), detached: true, stdio: 'ignore' }).unref();
-  return taskFolder;
+}
+
+
+// ---------- Review with Claude: a pull request reviewed by Claude Code, with the skill and instructions you chose ----------
+const CLAUDE_HOME = () => path.join(app.getPath('home'), '.claude');
+const frontMatter = (file) => {
+  const head = (fileSystem.readFileSync(file, 'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---/) || [])[1] || '';
+  const field = (fieldName) => (head.match(new RegExp(`^${fieldName}:\\s*(.+)$`, 'm'))?.[1] || '').trim().replace(/^["']|["']$/g, '');
+  return { name: field('name'), description: field('description') };
+};
+// the plugin a skill or agent belongs to, read from its .claude-plugin/plugin.json
+const pluginName = (pluginRoot) => { try { return JSON.parse(fileSystem.readFileSync(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), 'utf8')).name || path.basename(pluginRoot); } catch { return path.basename(pluginRoot); } };
+const listFolders = (folder) => { try { return fileSystem.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory() || entry.isSymbolicLink()).map((entry) => path.join(folder, entry.name)); } catch { return []; } };
+
+// your own skills, installed plugins and synced plugins; review ones first
+function reviewOptions() {
+  const options = new Map();
+  const add = (option) => option.name && options.set(`${option.kind}:${option.invoke}`, option);
+  for (const skillFolder of listFolders(path.join(CLAUDE_HOME(), 'skills'))) {
+    const file = path.join(skillFolder, 'SKILL.md');
+    if (fileSystem.existsSync(file)) { const meta = frontMatter(file); add({ kind: 'skill', name: meta.name || path.basename(skillFolder), invoke: meta.name || path.basename(skillFolder), description: meta.description }); }
+  }
+  let installed = {};
+  try { installed = JSON.parse(fileSystem.readFileSync(path.join(CLAUDE_HOME(), 'plugins', 'installed_plugins.json'), 'utf8')).plugins || {}; } catch {}
+  const pluginRoots = [...Object.values(installed).flat().map((entry) => entry.installPath).filter(Boolean),
+    ...listFolders(path.join(CLAUDE_HOME(), 'plugins', 'synced')).flatMap(listFolders)];
+  for (const pluginRoot of pluginRoots) {
+    const plugin = pluginName(pluginRoot);
+    for (const skillFolder of listFolders(path.join(pluginRoot, 'skills'))) {
+      const file = path.join(skillFolder, 'SKILL.md');
+      if (fileSystem.existsSync(file)) { const meta = frontMatter(file); add({ kind: 'skill', name: `${plugin}:${meta.name || path.basename(skillFolder)}`, invoke: `${plugin}:${meta.name || path.basename(skillFolder)}`, description: meta.description }); }
+    }
+    try {
+      for (const agentFile of fileSystem.readdirSync(path.join(pluginRoot, 'agents')).filter((file) => file.endsWith('.md'))) {
+        const meta = frontMatter(path.join(pluginRoot, 'agents', agentFile));
+        add({ kind: 'agent', name: `${plugin}:${meta.name || agentFile.slice(0, -3)}`, invoke: `${plugin}:${meta.name || agentFile.slice(0, -3)}`, description: meta.description });
+      }
+    } catch {}
+  }
+  const isReview = (option) => /review/i.test(option.name);
+  return [...options.values()].sort((first, second) => isReview(second) - isReview(first) || first.name.localeCompare(second.name));
+}
+
+const SAFE_INVOKE = /^[\w.-]+(:[\w.-]+)?$/;
+const plain = (text, max) => String(text || '').replace(/[^\p{L}\p{N} _.,()#-]/gu, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '').slice(0, max);
+
+async function reviewPullRequest({ pullRequest, kind, invoke, instructions, repoPath }) {
+  if (invoke && !SAFE_INVOKE.test(invoke)) throw new Error('Bad skill name');
+  if (repoPath && !fileSystem.statSync(repoPath, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${repoPath} is not a folder`);
+  if (!/^https:\/\//i.test(pullRequest.url || '')) throw new Error('Bad pull request link');
+  const name = plain(`${pullRequest.repo.split('/').pop()} #${pullRequest.number}`, 60) || 'Pull request';
+  const reviewFolder = path.join(app.getPath('documents'), 'Workmate Desk', 'Reviews', name);
+  fileSystem.mkdirSync(reviewFolder, { recursive: true });
+  const brief = [
+    `# Review: ${pullRequest.title}`, '',
+    `- Link: ${pullRequest.url}`, `- Repository: ${pullRequest.repo}`, `- Branch: ${pullRequest.branch} → ${pullRequest.target}`,
+    `- Author: ${pullRequest.author}`, `- Status: ${pullRequest.status}`, '',
+    '## How to review', '',
+    repoPath ? `The repository is checked out in ${repoPath} (your working folder). Fetch ${pullRequest.branch} and review its diff against ${pullRequest.target}. Don't commit, push or change files there.` : 'There is no local copy of the repository. Read the pull request on the web or through its API.',
+    `Don't post comments, approve or decline on the pull request unless the instructions below say so or I ask in this session.`, '',
+    '## My instructions (always follow these)', '', String(instructions || 'None.').slice(0, 4000), '',
+    '## Description', '', String(pullRequest.text || '(none)').slice(0, 20000), '',
+  ].join('\n');
+  fileSystem.writeFileSync(path.join(reviewFolder, 'REVIEW.md'), brief);
+  const briefPath = path.join(reviewFolder, 'REVIEW.md');
+  const ask = `Review the pull request described in ${briefPath}. Read that file first and follow the instructions in it.`;
+  const prompt = !invoke ? ask : kind === 'agent' ? `Use the ${invoke} agent. ${ask}` : `/${invoke} ${ask}`;
+  await openClaude({ scriptFolder: reviewFolder, workFolder: repoPath || reviewFolder, title: `Review ${name}`, prompt });
+  return reviewFolder;
 }
 
 // ---------- window ----------
@@ -618,6 +693,9 @@ handle('mcp:disable', async () => {
   return publicConfig();
 });
 handle('handoff:task', (gid) => handoffTask(gid));
+handle('review:options', () => reviewOptions());
+handle('review:start', (request) => reviewPullRequest(request));
+handle('review:pickFolder', async () => (await dialog.showOpenDialog(mainWindow, { title: 'Where is this repository on your computer?', properties: ['openDirectory'] })).filePaths[0] || '');
 handle('asana:attachments', (gid) => taskAttachments(gid));
 handle('asana:upload', (gid, file) => uploadAttachment(gid, file));
 handle('win:show', () => { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); });

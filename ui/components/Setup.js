@@ -247,7 +247,7 @@ function CodeWatch() {
   return <Card badge={icons.eye} badgeClassName="look" title="What to watch" subtitle="How far back the Code tab looks, and which repositories and projects it reads. Pick as many as you like.">
     <details className="help"><summary>Change what the Code tab reads ({codeDays()} days, {hosts.map((host) => `${HOST_NAME[host]}: ${watched(host) ? `${watched(host).length} chosen` : 'automatic'}`).join(', ')})</summary>
     <div className="row">
-      <label className="lbl inline">Look back<select className="field" value={codeDays()} onChange={setNumber('codeDays')}>{CODE_DAYS.map((days) => <option key={days} value={days}>{days === 365 ? 'a year' : `${days} days`}</option>)}</select></label>
+      <label className="lbl inline" title="For merged and closed pull requests and for runs. Open pull requests always show, however old.">Look back<select className="field" value={codeDays()} onChange={setNumber('codeDays')}>{CODE_DAYS.map((days) => <option key={days} value={days}>{{ 365: 'a year', 0: 'all time' }[days] || `${days} days`}</option>)}</select></label>
       <label className="lbl inline">Runs per repository<select className="field" value={runsPerSource()} onChange={setNumber('codeRuns')}>{RUN_COUNTS.map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
     </div>
     {hosts.map((host) => <PickList key={host} label={`${HOST_NAME[host]} ${SOURCE_NOUN[host]}`} autoLabel={`The 10 most recently active ${SOURCE_NOUN[host]}`}

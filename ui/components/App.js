@@ -9,7 +9,7 @@ import Tasks from './Tasks';
 import Calendar from './Calendar';
 import Cases from './Cases';
 import Code from './Code';
-import { codeOn, showCode } from '../lib/code';
+import { codeOn, showCode, closeCodeItem } from '../lib/code';
 import Setup from './Setup';
 import { Clock, Check, FocusItem, LevelChip, LevelSelect } from './shared';
 
@@ -33,6 +33,7 @@ export default function App() {
       if (keyEvent.key === 'Escape' && !keyEvent.target.matches('input,select,textarea')) {
         if (state.view === 'setup' && state.fromSettings && state.config.accounts.length) { leaveSetup(); return; }
         if (state.view === 'tasks' && state.taskDetail) { closeTask(); return; }
+        if (state.view === 'code' && state.code.selection) { closeCodeItem(); return; }
       }
       if (state.view !== 'mail' || state.ui.widget || keyEvent.target.matches('input,select,textarea')) return;
       if (keyEvent.key !== 'ArrowDown' && keyEvent.key !== 'ArrowUp') return;

@@ -77,7 +77,7 @@
     for (const [, workItemId] of text.matchAll(AZURE_BOARDS)) refs.add(`azure:${workItemId}`);
     return [...refs];
   }
-  const codeItem = (fields) => ({ comments: null, author: '', branch: '', text: '', type: '', due: null, ...fields, links: linkedRefs(`${fields.title} ${fields.branch || ''} ${fields.text || ''}`) });
+  const codeItem = (fields) => ({ comments: null, author: '', branch: '', target: '', created: null, reviewers: [], checks: null, text: '', type: '', due: null, ...fields, links: linkedRefs(`${fields.title} ${fields.branch || ''} ${fields.text || ''}`) });
 
   // what needs you comes first: a review asked of you outranks the pull request's own state
   function pullRequestStatus({ merged, closed, reviewRequested, draft, changesRequested, checksFailing, approved }) {
@@ -90,10 +90,15 @@
     return approved ? 'Approved' : 'Open';
   }
 
+  const REVIEW_STATE = { approved: 'approved', changes_requested: 'changes' };
+  const CHECKS = { success: 'passed', failure: 'failed', error: 'failed', pending: 'running', expected: 'running', successful: 'passed', failed: 'failed', inprogress: 'running', stopped: 'failed' };
   function githubPullRequest(node, reviewRequested) {
     const repo = node.repository.nameWithOwner, checks = lower(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state), decision = lower(node.reviewDecision);
+    const reviewed = new Map((node.latestReviews?.nodes || []).map((review) => [review.author?.login, REVIEW_STATE[lower(review.state)] || 'pending']));
+    (node.reviewRequests?.nodes || []).forEach((request) => { const who = request.requestedReviewer; const name = who?.login || who?.name; if (name && !reviewed.has(name)) reviewed.set(name, 'pending'); });
     return codeItem({
       id: `github:pr:${repo}#${node.number}`, host: 'github', kind: 'pr', number: node.number, title: node.title, repo, url: node.url, updated: node.updatedAt,
+      created: node.createdAt, target: node.baseRefName || '', reviewers: [...reviewed].filter(([name]) => name).map(([name, reviewState]) => ({ name, state: reviewState })), checks: CHECKS[checks] || null,
       author: node.author?.login || '', branch: node.headRefName || '', text: node.body || '', comments: (node.comments?.totalCount || 0) + (node.reviews?.totalCount || 0),
       status: pullRequestStatus({ merged: node.merged, closed: lower(node.state) === 'closed', reviewRequested, draft: node.isDraft, changesRequested: decision === 'changes_requested', checksFailing: checks === 'failure' || checks === 'error', approved: decision === 'approved' }),
       ref: { repo, number: node.number },
@@ -124,6 +129,8 @@
     return codeItem({
       id: `bitbucket:pr:${repo}#${pullRequest.id}`, host: 'bitbucket', kind: 'pr', number: pullRequest.id, title: pullRequest.title, repo, url: pullRequest.links?.html?.href || '',
       updated: pullRequest.updated_on, author: pullRequest.author?.display_name || '', branch: pullRequest.source?.branch?.name || '', text: pullRequest.description || '', comments: pullRequest.comment_count ?? null,
+      created: pullRequest.created_on || null, target: pullRequest.destination?.branch?.name || '',
+      reviewers: participants.filter((participant) => lower(participant.role) === 'reviewer').map((participant) => ({ name: participant.user?.display_name || '', state: participant.approved ? 'approved' : lower(participant.state) === 'changes_requested' ? 'changes' : 'pending' })),
       status: pullRequestStatus({
         merged: state === 'merged', closed: state === 'declined' || state === 'superseded', reviewRequested: lower(me?.role) === 'reviewer' && !me.approved && !me.state, draft: pullRequest.draft,
         changesRequested: participants.some((participant) => lower(participant.state) === 'changes_requested'), approved: participants.some((participant) => participant.approved),
@@ -151,6 +158,8 @@
       id: `azure:pr:${pullRequest.pullRequestId}`, host: 'azure', kind: 'pr', number: pullRequest.pullRequestId, title: pullRequest.title, repo: `${project}/${repoName}`,
       url: `https://dev.azure.com/${org}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repoName)}/pullrequest/${pullRequest.pullRequestId}`,
       updated: pullRequest.closedDate || pullRequest.creationDate, author: pullRequest.createdBy?.displayName || '', branch: withoutRefsHeads(pullRequest.sourceRefName), text: pullRequest.description || '',
+      created: pullRequest.creationDate || null, target: withoutRefsHeads(pullRequest.targetRefName),
+      reviewers: reviewers.map((reviewer) => ({ name: reviewer.displayName || '', state: reviewer.vote > 0 ? 'approved' : reviewer.vote < 0 ? 'changes' : 'pending' })),
       status: pullRequestStatus({
         merged: status === 'completed', closed: status === 'abandoned', reviewRequested: !!me && !me.vote, draft: pullRequest.isDraft,
         changesRequested: reviewers.some((reviewer) => reviewer.vote < 0), approved: reviewers.some((reviewer) => reviewer.vote > 0),
@@ -180,7 +189,7 @@
 
   const api = {
     mailKey, gmailEmail, outlookEmail, outlookLabels, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
-    PR_STATUSES, RUN_STATUSES, linkedRefs, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
+    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
   };
   if (typeof module !== 'undefined') module.exports = api; else root.Sources = api;
 })(this);

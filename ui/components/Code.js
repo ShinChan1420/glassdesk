@@ -1,8 +1,8 @@
-import { useState } from 'react';
-import { state, render, store, classNames, icons, formatShortDate, openLink, allTasks } from '../lib/core';
+import { useEffect, useState } from 'react';
+import { state, api, render, store, toast, errorText, BusyButton, Avatar, classNames, icons, formatShortDate, openLink, allTasks } from '../lib/core';
 import {
-  HOST_NAME, CODE_VIEWS, interest, isInterested, statusesOf, toggleInterest, codeMode, setCodeMode, openCodeItem, gotoCode, selectedCodeItem, linkedOf, codeForTask, postCodeComment, setIssueStatus,
-  setCodeLinks, codeLinkKey, mailForCode, codeForMail, codeDays, openCodeSettings, markAllRead,
+  HOST_NAME, CODE_VIEWS, interest, statusesOf, toggleInterest, shownStatuses, isShown, toggleShown, showAllStatuses, openCodeItem, gotoCode, selectedCodeItem, linkedOf, codeForTask, postCodeComment, setIssueStatus,
+  setCodeLinks, codeLinkKey, mailForCode, codeForMail, codeDays, openCodeSettings, markAllRead, starredRepos, toggleStar, closeCodeItem,
 } from '../lib/code';
 import { matchesQuery } from '../lib/data';
 import { Resizer, CommentRow, Composer, TaskRow, MiniMail } from './shared';
@@ -18,59 +18,113 @@ const needsYou = (item) => ['red', 'orange'].includes(tone(item.status));
 const StatusChip = ({ status }) => <span className={classNames('chip', tone(status))}>{status}</span>;
 const EMPTY = { pr: 'pull requests', run: 'pipeline runs', issue: 'issues' };
 
-const GROUPS = { pr: ['Needs you', 'Your pull requests', 'Reviewing and others'], run: ['Needs you', 'Your runs', 'Other runs'], issue: ['Needs you', 'Assigned to you', 'Others'] };
-const groupOf = (item) => (needsYou(item) ? 0 : item.mine ? 1 : 2);
+const repoName = (repo) => String(repo).split('/').pop();
+const ago = (date) => {
+  if (!date) return '';
+  const hours = (Date.now() - new Date(date)) / 3600000;
+  if (hours < 1) return 'just now';
+  if (hours < 24) return `${Math.floor(hours)} hour${Math.floor(hours) === 1 ? '' : 's'} ago`;
+  if (hours < 24 * 7) return `${Math.floor(hours / 24)} day${Math.floor(hours / 24) === 1 ? '' : 's'} ago`;
+  return new Date(date).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+};
+const CLOSED = ['Merged', 'Closed'];
+
+// pull requests: what waits on you, what you made, everything else; runs and issues: one group per repository, starred first
+function groupsFor(view, items) {
+  if (view === 'pr') return [
+    { id: 'pr:review', title: 'Waiting for your review', items: items.filter((item) => item.status === 'Review requested' && !item.mine) },
+    { id: 'pr:mine', title: 'Your pull requests', items: items.filter((item) => item.mine && !CLOSED.includes(item.status)) },
+    { id: 'pr:other', title: 'Others you are on', items: items.filter((item) => !item.mine && item.status !== 'Review requested' && !CLOSED.includes(item.status)) },
+    { id: 'pr:closed', title: 'Merged or closed', items: items.filter((item) => CLOSED.includes(item.status)), defaultFolded: true },
+  ];
+  const stars = starredRepos(), byRepo = new Map();
+  items.forEach((item) => byRepo.set(item.repo, [...(byRepo.get(item.repo) || []), item]));
+  const latest = (list) => Math.max(...list.map((item) => +new Date(item.updated) || 0));
+  return [...byRepo].sort(([firstRepo, firstList], [secondRepo, secondList]) => stars.includes(secondRepo) - stars.includes(firstRepo) || latest(secondList) - latest(firstList))
+    .map(([repo, list]) => ({ id: `${view}:${repo}`, title: repoName(repo), repo, items: list, defaultFolded: !!stars.length && !stars.includes(repo) }));
+}
 
 export default function Code() {
-  const code = state.code, view = code.view, interestedOnly = codeMode() === 'interested';
+  const code = state.code, view = code.view, filtered = !!shownStatuses(view);
   const query = code.query.trim().toLowerCase();
   const ofView = code.items.filter((item) => item.kind === view);
-  const shown = ofView.filter((item) => (!interestedOnly || isInterested(item)) && (!query || `${item.title} ${item.repo} ${item.branch} ${item.number}`.toLowerCase().includes(query)));
+  const shown = ofView.filter((item) => isShown(item) && (!query || `${item.title} ${item.repo} ${item.branch} ${item.number}`.toLowerCase().includes(query)));
   const unreadIn = (kind) => code.items.filter((item) => item.kind === kind && code.unread.has(item.id)).length;
-  return <section className="cases">
+  const wide = !code.selection;
+  return <section className={classNames('cases code-view', wide && 'wide')}>
     <div className="pane glass list-pane">
       <div className="pane-head">
-        <div className="ph-row"><h2>Code</h2><FilterButton view={view} ofView={ofView} /></div>
+        <div className="ph-row"><h2>Code</h2><button className={classNames('btn tiny', filtered ? 'primary' : 'ghost')} onClick={() => { code.filterOpen = !code.filterOpen; render(); }} aria-expanded={!!code.filterOpen}>
+          Filter{filtered ? ` · ${ofView.length - ofView.filter(isShown).length} hidden` : ''} <span className="caret">{code.filterOpen ? '▴' : '▾'}</span></button></div>
+        {code.filterOpen && <FilterPanel view={view} ofView={ofView} />}
         <div className="seg small">{CODE_VIEWS.map(([kind, label]) => <button key={kind} className={view === kind ? 'on' : ''} onClick={() => { code.view = kind; render(); }}>{label}{unreadIn(kind) ? <span className="count blue">{unreadIn(kind)}</span> : null}</button>)}</div>
         <input className="field search" type="search" placeholder="Search title, repository or branch" value={code.query} onChange={(changeEvent) => { code.query = changeEvent.target.value; render(); }} />
         {!!unreadIn(view) && <div className="ph-row code-unread"><span className="muted">{unreadIn(view)} changed since you last looked</span><button className="link-btn" onClick={() => markAllRead(view)}>Mark all read</button></div>}
       </div>
       <div className="scroll code-list">{!code.loaded ? <div className="empty">Loading…</div>
-        : !shown.length ? <div className="empty">{interestedOnly && ofView.length ? <>Nothing in the statuses you picked.<br /><button className="link-btn" onClick={() => setCodeMode('all')}>Show every status</button></>
-          : view === 'pr' ? `No pull requests you opened or review in the last ${codeDays()} days` : `No ${EMPTY[view]} in the last ${codeDays()} days`}</div>
-        : GROUPS[view].map((title, groupIndex) => <Group key={title} title={title} items={shown.filter((item) => groupOf(item) === groupIndex)} />)}
+        : !shown.length ? <div className="empty">{filtered && ofView.length ? <>Nothing in the statuses you picked.<br /><button className="link-btn" onClick={() => showAllStatuses(view)}>Show every status</button></>
+          : view === 'pr' ? 'No open pull requests that you made or need to review' : `No ${EMPTY[view]} in the look-back period`}</div>
+        : <>{view === 'pr' && <div className="pr-cols pr-head"><span /><span>Created</span><span>Activity</span><span>Reviewers</span><span>Builds</span></div>}
+          {groupsFor(view, shown).map((group) => <Group key={group.id} group={group} view={view} />)}</>}
         {code.loaded && <Watching />}</div>
-      <Resizer name="w-list" direction="right" />
+      {!wide && <Resizer name="w-list" direction="right" />}
     </div>
-    <div className="pane glass detail-pane"><div className="scroll" key={code.selection || ''}><CodeDetail /></div></div>
+    {!wide && <div className="pane glass detail-pane"><button className="icon pane-close" onClick={closeCodeItem} title="Close (Esc)" aria-label="Close">×</button><div className="scroll" key={code.selection}><CodeDetail /></div></div>}
   </section>;
 }
 
-// a section header you can fold; folded sections are remembered
-function Group({ title, items }) {
-  if (!items.length) return null;
-  const folded = (store.get('codeFolded') || []).includes(title);
-  const toggle = () => { const current = store.get('codeFolded') || []; store.set('codeFolded', folded ? current.filter((name) => name !== title) : [...current, title]); render(); };
+// a section you can fold (remembered); repository sections carry a star
+function Group({ group, view }) {
+  if (!group.items.length) return null;
+  const foldState = store.get('codeFoldState') || {};
+  const folded = group.id in foldState ? foldState[group.id] : !!group.defaultFolded;
+  const toggle = () => { store.set('codeFoldState', { ...foldState, [group.id]: !folded }); render(); };
+  const starred = group.repo && starredRepos().includes(group.repo);
+  const attention = group.items.filter(needsYou).length;
   return <section className="code-group">
-    <button className={classNames('group-head', folded && 'folded')} onClick={toggle} aria-expanded={!folded}>{icons.chev}<span>{title}</span><span className="count-pill">{items.length}</span></button>
-    {!folded && items.map((item) => <CodeRow key={item.id} item={item} />)}
+    <div className={classNames('group-head', folded && 'folded')}>
+      {group.repo && <button className={classNames('star', starred && 'on')} onClick={() => toggleStar(group.repo)} title={starred ? 'Unstar this repository' : 'Star this repository: it stays on top, and once any repository is starred only starred ones notify you about runs'}>{starred ? '★' : '☆'}</button>}
+      <button className="group-toggle" onClick={toggle} aria-expanded={!folded} title={group.repo || group.title}>{icons.chev}<span>{group.title}</span></button>
+      {!!attention && group.repo && <span className="chip red">{attention} need you</span>}
+      <span className="count-pill">{group.items.length}</span>
+    </div>
+    {!folded && group.items.map((item) => (view === 'pr' ? <PullRequestRow key={item.id} item={item} /> : <CodeRow key={item.id} item={item} />))}
   </section>;
 }
 
-// All or Interested, and which statuses count as interesting; the same choice decides what notifies you
-function FilterButton({ view, ofView }) {
-  const [open, setOpen] = useState(false);
-  const interestedOnly = codeMode() === 'interested', interested = interest(view);
-  return <div className="bpick" onBlur={(focusEvent) => { if (!focusEvent.currentTarget.contains(focusEvent.relatedTarget)) setOpen(false); }}>
-    <button className={classNames('btn tiny', interestedOnly ? 'primary' : 'ghost')} onClick={() => setOpen(!open)}>Filter: {interestedOnly ? 'Interested' : 'All'} <span className="caret">▾</span></button>
-    {open && <div className="bmenu filter-menu" tabIndex={-1}>
-      <label className="check"><input type="radio" checked={!interestedOnly} onChange={() => setCodeMode('all')} />Show every status</label>
-      <label className="check"><input type="radio" checked={interestedOnly} onChange={() => setCodeMode('interested')} />Only the statuses ticked below</label>
-      <div className="sub">Interested statuses</div>
-      {statusesOf(view).map((status) => <label key={status} className="check"><input type="checkbox" checked={!interested || interested.includes(status)} onChange={() => toggleInterest(view, status)} />
-        <StatusChip status={status} /><span className="muted">{ofView.filter((item) => item.status === status).length || ''}</span></label>)}
-      <p className="hint">Changes in these statuses send a notification, and so does any change to code linked to your tasks.</p>
-    </div>}
+const REVIEW_LABEL = { approved: 'approved', changes: 'requested changes', pending: 'not reviewed yet' };
+const BUILD = { passed: ['✓', 'Builds passed'], failed: ['!', 'A build failed'], running: ['•', 'Builds running'] };
+const commentIcon = <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" /></svg>;
+
+function PullRequestRow({ item }) {
+  const build = BUILD[item.checks];
+  return <button className={classNames('mail-item code-row pr-row pr-cols', state.code.selection === item.id && 'sel', state.code.unread.has(item.id) && 'unread')} onClick={() => openCodeItem(item.id)}>
+    <span className="pr-main">
+      <span className="mi-subj">{item.status === 'Draft' && <span className="chip gray">Draft</span>} {item.title}</span>
+      <span className="code-meta">{item.author} · #{item.number} · {repoName(item.repo)} → <span className="branch">{item.target || '?'}</span>
+        {!['Open', 'Draft'].includes(item.status) && <> · <StatusChip status={item.status} /></>}</span>
+    </span>
+    <span className="pr-created">{ago(item.created)}</span>
+    <span className="pr-activity">{item.comments ? <>{commentIcon}{item.comments}</> : <span className="muted">No activity</span>}</span>
+    <span className="pr-reviewers">{item.reviewers.length ? item.reviewers.slice(0, 4).map((reviewer) => <span key={reviewer.name} className={classNames('rv', reviewer.state)} title={`${reviewer.name}: ${REVIEW_LABEL[reviewer.state]}`}><Avatar name={reviewer.name} className="sm" /></span>)
+      : <i className="muted">No reviewers</i>}{item.reviewers.length > 4 && <span className="muted">+{item.reviewers.length - 4}</span>}</span>
+    <span className="pr-build">{build && <span className={classNames('build', item.checks)} title={build[1]}>{build[0]}</span>}</span>
+  </button>;
+}
+
+// Show: which statuses the list shows. Notify: which changes send a Windows notification.
+function FilterPanel({ view, ofView }) {
+  const shownList = shownStatuses(view), notifyList = interest(view);
+  return <div className="filter-panel">
+    <div className="fp-row fp-head"><span>Status</span><span>Show</span><span>Notify</span></div>
+    {statusesOf(view).map((status) => {
+      const count = ofView.filter((item) => item.status === status).length;
+      return <div key={status} className="fp-row"><span><StatusChip status={status} />{count ? <span className="muted"> {count}</span> : null}</span>
+        <input type="checkbox" aria-label={`Show ${status}`} checked={!shownList || shownList.includes(status)} onChange={() => toggleShown(view, status)} />
+        <input type="checkbox" aria-label={`Notify about ${status}`} checked={!notifyList || notifyList.includes(status)} onChange={() => toggleInterest(view, status)} /></div>;
+    })}
+    <div className="fp-foot">{shownList && <button className="link-btn" onClick={() => showAllStatuses(view)}>Show every status</button>}
+      <span className="muted">Changes to code linked to your tasks always notify you.</span></div>
   </div>;
 }
 
@@ -98,7 +152,9 @@ function CodeDetail() {
   return <>
     <h1 className="t-title">{item.title}</h1>
     <div className="detail-meta"><StatusChip status={item.status} /><span className="muted">{meta}</span></div>
-    <div className="row"><button className="btn ghost tiny" onClick={openLink(item.url)}>{icons.externalLink}Open in {HOST_NAME[item.host]}</button></div>
+    <div className="row"><button className="btn ghost tiny" onClick={openLink(item.url)}>{icons.externalLink}Open in {HOST_NAME[item.host]}</button>
+      {item.kind === 'pr' && <ReviewWithClaude item={item} />}</div>
+    {item.kind === 'pr' && <PullRequestFacts item={item} />}
     {detail?.states && <div className="status-grid"><label className="lbl inline"><span className="st-label">Status</span>
       <select className="field" value={item.status} onChange={(changeEvent) => setIssueStatus(changeEvent.target.value)}>{[...new Set([item.status, ...detail.states])].map((status) => <option key={status}>{status}</option>)}</select></label></div>}
     <LinkedTasks item={item} />
@@ -106,6 +162,67 @@ function CodeDetail() {
     {description && <><div className="sub">Description</div><p className="t-notes">{description}</p></>}
     {item.kind !== 'run' && <Comments item={item} detail={detail} />}
   </>;
+}
+
+function PullRequestFacts({ item }) {
+  return <div className="status-grid">
+    <label className="lbl inline"><span className="st-label">Created</span><span>{ago(item.created) || 'unknown'}</span></label>
+    <label className="lbl inline"><span className="st-label">Reviewers</span><span className="rv-list">{item.reviewers.length ? item.reviewers.map((reviewer) => <span key={reviewer.name} className={classNames('rv-name', reviewer.state)}>{reviewer.name} · {REVIEW_LABEL[reviewer.state]}</span>) : 'No reviewers'}</span></label>
+    <label className="lbl inline"><span className="st-label">Builds</span><span>{BUILD[item.checks]?.[1] || 'No builds reported'}</span></label>
+  </div>;
+}
+
+// ---------- Review with Claude: the first time for a repository, you choose the skill and instructions; after that one click ----------
+const reviewSetups = () => store.get('claudeReview') || {};
+const reviewSetupFor = (repo) => reviewSetups()[repo] || null;
+
+function ReviewWithClaude({ item }) {
+  const [setupOpen, setSetupOpen] = useState(false);
+  const setup = reviewSetupFor(item.repo);
+  const start = async (chosen) => {
+    const folder = await api.reviewStart({ pullRequest: { url: item.url, repo: item.repo, number: item.number, title: item.title, branch: item.branch, target: item.target, author: item.author, status: item.status, text: item.text }, ...chosen });
+    toast(`Claude Code opened to review #${item.number}. Its brief is in ${folder.split(/[\\/]/).slice(-2).join('\\')}`);
+  };
+  return <>
+    {setup ? <BusyButton className="btn tiny cc" busy="Opening Claude Code…" onClick={() => start(setup)} title={`Uses ${setup.invoke ? setup.invoke : 'no skill'}${setup.instructions ? ' with your instructions' : ''}`}>{icons.spark}Review with Claude</BusyButton>
+      : <button className="btn tiny cc" onClick={() => setSetupOpen(true)}>{icons.spark}Review with Claude</button>}
+    {setup && <button className="link-btn" onClick={() => setSetupOpen(true)}>Change review setup</button>}
+    {setupOpen && <ReviewSetup item={item} onClose={() => setSetupOpen(false)} onStart={start} />}
+  </>;
+}
+
+function ReviewSetup({ item, onClose, onStart }) {
+  const saved = reviewSetupFor(item.repo) || store.get('claudeReviewDefault') || {};
+  const [options, setOptions] = useState(null);
+  const [choice, setChoice] = useState(saved.invoke ? `${saved.kind}:${saved.invoke}` : '');
+  const [instructions, setInstructions] = useState(saved.instructions || '');
+  const [repoPath, setRepoPath] = useState(saved.repoPath || '');
+  const [remember, setRemember] = useState(true);
+  const [asDefault, setAsDefault] = useState(!store.get('claudeReviewDefault'));
+  useEffect(() => { api.reviewOptions().then((list) => setOptions(Array.isArray(list) ? list : [])).catch((error) => { toast(errorText(error)); setOptions([]); }); }, []);
+  const chosen = () => { const [kind, ...rest] = choice.split(':'); return { kind: choice ? kind : '', invoke: choice ? rest.join(':') : '', instructions: instructions.trim(), repoPath: repoPath.trim() }; };
+  const start = async () => {
+    const setup = chosen();
+    if (remember) store.set('claudeReview', { ...reviewSetups(), [item.repo]: setup });
+    if (asDefault) store.set('claudeReviewDefault', { ...setup, repoPath: '' });
+    await onStart(setup);
+    onClose();
+  };
+  return <div className="modal-back" onClick={onClose}><div className="modal glass review-setup" role="dialog" aria-modal="true" aria-labelledby="review-title" onClick={(clickEvent) => clickEvent.stopPropagation()}>
+    <h2 id="review-title">How should Claude review {repoName(item.repo)}?</h2>
+    <p className="muted">Claude Code opens in a terminal with this pull request. It won't comment, approve or push unless your instructions say so.</p>
+    <label className="lbl">Skill or agent<select className="field" value={choice} onChange={(changeEvent) => setChoice(changeEvent.target.value)}>
+      <option value="">No skill: a plain review</option>
+      {(options || []).map((option) => <option key={`${option.kind}:${option.invoke}`} value={`${option.kind}:${option.invoke}`}>{option.kind === 'agent' ? 'Agent' : 'Skill'}: {option.name}</option>)}</select></label>
+    {!options && <p className="muted">Looking for your skills…</p>}
+    {choice && <p className="hint">{options?.find((option) => `${option.kind}:${option.invoke}` === choice)?.description?.slice(0, 240)}</p>}
+    <label className="lbl">Your instructions (Claude always follows these)<textarea className="field" rows={4} value={instructions} placeholder="For example: focus on error handling, compare with the design doc in docs/, post the findings as one comment" onChange={(changeEvent) => setInstructions(changeEvent.target.value)} /></label>
+    <label className="lbl">Repository on this computer (optional)<span className="row"><input className="field" value={repoPath} placeholder="Lets Claude read the code and the diff locally" onChange={(changeEvent) => setRepoPath(changeEvent.target.value)} spellCheck="false" />
+      <button className="btn ghost tiny" onClick={async () => { const folder = await api.reviewPickFolder(); if (folder) setRepoPath(folder); }}>Browse…</button></span></label>
+    <label className="check"><input type="checkbox" checked={remember} onChange={(changeEvent) => setRemember(changeEvent.target.checked)} /> Use this for every pull request in {repoName(item.repo)}</label>
+    <label className="check"><input type="checkbox" checked={asDefault} onChange={(changeEvent) => setAsDefault(changeEvent.target.checked)} /> Suggest the same skill and instructions for other repositories</label>
+    <div className="modal-actions"><BusyButton className="btn primary" busy="Opening Claude Code…" onClick={start}>Start review</BusyButton><button className="btn ghost" onClick={onClose}>Cancel</button></div>
+  </div></div>;
 }
 
 // found in the text, or linked by you here; only your own links can be removed
