@@ -3,7 +3,7 @@
 // after 14 days; everything else there is the assistant's or your work and is left alone.
 const fs = require('fs');
 const path = require('path');
-const { plain } = require('./ReviewService');
+const Text = require('../util/Text');
 
 const BRIEF_FILES = ['TASK.md', 'CONTEXT.md', 'INSTRUCTIONS.md', 'PR.md', 'launch.cmd', 'ASSIGNMENT.json', 'result.schema.json']; // an agent's RESULT.json is its work, and stays
 const CONTEXT_EXPORT = /^context-[\w-]+-r\d+-[0-9a-f]{12}\.json$/;
@@ -15,7 +15,7 @@ class TaskFolders {
 
   root() { return path.join(this.#documents(), 'Workmate Desk'); }
   forTask(contextId, title) {
-    const folder = path.join(this.root(), `${plain(title, 40) || 'Task'} [${contextId.replace(/[^\w-]/g, '-')}]`);
+    const folder = path.join(this.root(), `${Text.plainName(title, 40) || 'Task'} [${contextId.replace(/[^\w-]/g, '-')}]`);
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     return folder;
   }

@@ -6,7 +6,8 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { windowsScript, posixScript, shellQuote } = require('../src/main/services/TerminalLauncher');
+const TerminalLauncher = require('../src/main/services/TerminalLauncher');
+const { windowsScript, posixScript, shellQuote } = TerminalLauncher;
 const Secrets = require('../src/main/util/Secrets');
 
 const hostile = `Fix "login" & reset $HOME; rm -rf / \`whoami\` 'quoted' %PATH% | more`;

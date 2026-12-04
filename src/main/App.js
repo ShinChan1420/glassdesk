@@ -13,8 +13,8 @@ const EverhourConnector = require('./connector/EverhourConnector');
 const AiConnectors = require('./connector/ai/AiConnectors');
 const { createTaskActions } = require('./connector/TaskActions');
 const { createAiService } = require('./services/AiService');
-const { openInTerminal } = require('./services/TerminalLauncher');
-const { createAttachments } = require('./services/AttachmentService');
+const TerminalLauncher = require('./services/TerminalLauncher');
+const AttachmentService = require('./services/AttachmentService');
 const { createReview } = require('./services/ReviewService');
 const { createAssembler } = require('./services/ContextAssembler');
 const { createContextService } = require('./services/ContextService');
@@ -71,7 +71,7 @@ class App {
 
     // assistants, context and handoffs
     this.aiReads = new AiReadCache({ storage: database });
-    this.ai = createAiService({ getConfig: () => config.data, saveConfig: () => config.save(), encrypt, decrypt, connectors: AiConnectors.create(), openTerminal: openInTerminal,
+    this.ai = createAiService({ getConfig: () => config.data, saveConfig: () => config.save(), encrypt, decrypt, connectors: AiConnectors.create(), openTerminal: (command) => TerminalLauncher.open(command),
       aiCache: { get: (key) => this.aiReads.get(key), save: (key, result) => this.aiReads.save(key, result) } });
     this.bridge = this.#createBridge(asana, approvals);
     this.claudeCode = new ClaudeCodeConnection({ config, bridge: this.bridge, home: () => app.getPath('home') });
@@ -91,7 +91,7 @@ class App {
         if (record.automationRunId) this.automations.onHandoff(record).catch((error) => console.error('Automation completion:', error.message));
       },
     });
-    this.attachments = createAttachments({ root: () => path.join(userData(), 'attachments'), asanaFetch: asana, asanaToken: () => this.asana.token(), asanaApi: AsanaConnector.API });
+    this.attachments = new AttachmentService({ root: () => path.join(userData(), 'attachments'), asana, token: () => this.asana.token(), api: AsanaConnector.API });
     this.review = createReview({ home: () => app.getPath('home'), documents: () => app.getPath('documents'), prepare: () => this.ai.prepareActivity('review') });
 
     // automations: one engine for every way an automation starts
@@ -182,7 +182,7 @@ class App {
     }
   }
 
-  #housekeeping() { try { this.attachments.cleanAttachmentCache(); this.taskFolders.cleanBriefs(); } catch {} }
+  #housekeeping() { try { this.attachments.cleanCache(); this.taskFolders.cleanBriefs(); } catch {} }
   #safely(what, work) { try { const result = work(); if (result?.catch) result.catch((error) => console.error(`${what}:`, error.message)); } catch (error) { console.error(`${what}:`, error.message); } }
 
   async #ready() {
