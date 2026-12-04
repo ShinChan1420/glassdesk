@@ -8,7 +8,7 @@
     "dev": "node scripts/electron.js . --dev",
     "dev:ui": "next dev ui",
     "build:ui": "next build ui",
-    "test": "node ui/lib/urgency.test.js && node ui/lib/sources.test.js && node services.test.js && node storage.test.js && node --test test/ai.test.js test/ui-data.test.mjs test/launcher.test.js test/safety.test.js test/team-setup.test.js test/context.test.js test/handoff.test.js",
+    "test": "node ui/lib/urgency.test.js && node ui/lib/sources.test.js && node services.test.js && node storage.test.js && node --test test/ai.test.js test/ui-data.test.mjs test/launcher.test.js test/safety.test.js test/team-setup.test.js test/context.test.js test/handoff.test.js test/automation.test.js test/automation-triggers.test.js test/automation-chain.test.js test/automation-failures.test.js test/automation-builder.test.js",
     "dist": "npm run build:ui && electron-builder --win nsis --publish never",
     "dist:mac": "npm run build:ui && electron-builder --mac dmg --publish never",
     "dist:linux": "npm run build:ui && electron-builder --linux AppImage --publish never",
@@ -26,6 +26,7 @@
       "services.js",
       "storage.js",
       "lib/**",
+      "ui/lib/sources.js",
       "ui/out/**"
     ],
     "win": {

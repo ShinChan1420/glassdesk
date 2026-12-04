@@ -5,6 +5,7 @@ import { DEFAULT_TEMPLATES, taskTemplates, taskActions, forgetHost, HOST_NAME, c
 import { milestoneBoards, setMilestoneBoards, asanaProjects } from '../lib/milestones';
 import { Card, Status } from './shared';
 import { AiAssistants, AiRouting, AiPermissions, HandoffRules } from './AiSettings';
+import { AutomationsSettings } from './Automations';
 
 const IS_WINDOWS = typeof api.platform !== 'string' || api.platform === 'win32'; // the sample app in a browser counts as Windows
 
@@ -370,6 +371,7 @@ const SECTIONS = [
   ['tasks', 'Tasks', () => <><Asana /><Jira /><Salesforce /><CalendarMilestones /></>],
   ['code', 'Code', () => <><GitHub /><Bitbucket /><AzureDevOps /><CodeWatch /><PullRequestTasks /></>],
   ['ai', 'AI assistants', () => <><AiAssistants /><AiRouting /><AiPermissions /><HandoffRules /><McpConnection /></>],
+  ['automations', 'Automations', () => <AutomationsSettings />],
   ['time', 'Time tracking', () => <Everhour />],
   ['general', 'App general', () => <><General /><TeamShare /></>],
 ];

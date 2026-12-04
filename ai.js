@@ -207,9 +207,40 @@ async function findClaude() {
 //   profile.publish false = pushing, opening or merging pull requests and posting comments are denied
 const WORKMATE_WRITE_TOOLS = ['add_task_comment', 'link_email_to_task', 'start_timer', 'stop_timer'];
 const CLAUDE_EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit'];
-// access 'read' (headless review): reading files and git history only
-const CLAUDE_READ_TOOLS = ['Read', 'Grep', 'Glob', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git status:*)'];
-const COPILOT_READ_TOOLS = ['read', 'shell(git diff)', 'shell(git log)', 'shell(git show)', 'shell(git status)'];
+// ---------- unattended (headless) profiles ----------
+// Nobody watches a headless run's tool calls, and a deny list can't name every way to publish (curl, a script, an
+// MCP server...). So headless runs get an allow list of tools that exist at all, which the CLI's saved permissions
+// can't widen: in Claude Code 2.1.330, --safe-mode turns off customisations but "permissions work normally", so a
+// user's or a repository's allow rules (or bypassPermissions) would still apply to any tool that is available.
+//   access 'none'  no tools at all (email triage, planning, automations)
+//   access 'read'  read files in the working folder; no shell, no web, no MCP. Git history comes from Workmate Desk
+//                  itself, as data in the prompt (lib/git-evidence.js), instead of a shell the agent drives.
+const CLAUDE_READ_TOOLS = ['Read', 'Grep', 'Glob'];
+// --setting-sources '': no user, project or local settings file, so no saved allow rule or bypassPermissions can
+// widen this (a repository's own .claude/settings.json included). Verified with Claude Code 2.1.330: shell and web
+// don't exist, and a read outside the working folder is denied (permission_denials in the CLI's own report).
+const CLAUDE_HEADLESS_LOCK = ['--setting-sources', '', '--strict-mcp-config', '--permission-mode', 'dontAsk'];
+// Copilot CLI 1.0.120: deny rules win over every allow (saved approvals and allowedUrls included); its built-in
+// GitHub MCP server can open pull requests and comment through the API, which no shell rule covers, so it's off.
+// --disallow-temp-dir: by default Copilot may also read the system temp folder (verified: it read a file there).
+const COPILOT_HEADLESS_LOCK = ['--disable-builtin-mcps', '--no-custom-instructions', '--disallow-temp-dir'];
+// --disable-builtin-mcps leaves the MCP servers you added yourself (~/.copilot/mcp-config.json, e.g. a GitHub server
+// that can open pull requests) and a trusted folder's .mcp.json. They're named one by one and turned off.
+const readJsonc = (file) => { try { return JSON.parse(fileSystem.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:"'\\])\/\/.*$/gm, '$1').replace(/,\s*([}\]])/g, '$1')); } catch { return null; } };
+function copilotMcpServers(cwd, home = process.env.COPILOT_HOME || path.join(operatingSystem.homedir(), '.copilot')) {
+  const names = new Set();
+  const add = (config) => Object.keys(config?.mcpServers || {}).forEach((name) => names.add(name));
+  add(readJsonc(path.join(home, 'mcp-config.json')));
+  for (let directory = cwd ? path.resolve(cwd) : null; directory;) {
+    add(readJsonc(path.join(directory, '.mcp.json'))); add(readJsonc(path.join(directory, '.github', 'mcp.json')));
+    const parent = path.dirname(directory);
+    directory = parent === directory ? null : parent;
+  }
+  return [...names].filter((name) => /^[\w.@/:-]{1,120}$/.test(name));
+}
+const copilotMcpOff = (cwd, home) => copilotMcpServers(cwd, home).flatMap((name) => ['--disable-mcp-server', name]);
+// COPILOT_ALLOW_ALL in the environment would approve every tool without asking (deny rules aside): never passed on
+const copilotEnvironment = () => { const environment = { ...process.env }; delete environment.COPILOT_ALLOW_ALL; return environment; };
 const CLAUDE_PUBLISH_TOOLS = ['Bash(git push:*)', 'Bash(gh pr create:*)', 'Bash(gh pr merge:*)', 'Bash(gh pr comment:*)', 'Bash(gh pr review:*)', 'Bash(gh pr close:*)',
   'Bash(gh issue comment:*)', 'Bash(gh issue create:*)', 'Bash(gh issue close:*)', 'Bash(gh api:*)', 'Bash(gh release:*)', ...WORKMATE_WRITE_TOOLS.map((tool) => `mcp__workmate-desk__${tool}`)];
 const COPILOT_PUBLISH_TOOLS = ['shell(git push)', 'shell(gh pr create)', 'shell(gh pr merge)', 'shell(gh pr comment)', 'shell(gh pr review)', 'shell(gh pr close)',
@@ -221,11 +252,13 @@ function profileArguments(provider, { modify = false, publish = false } = {}) {
     return [...(denied.length ? ['--disallowedTools', denied.join(',')] : []), '--permission-mode', modify ? 'manual' : 'plan'];
   }
   if (provider === 'codex') {
-    // workspace-write has no network unless allowed, so without publish nothing can be pushed or posted
-    return ['--sandbox', modify ? 'workspace-write' : 'read-only', '--ask-for-approval', 'on-request', ...(modify && publish ? ['-c', 'sandbox_workspace_write.network_access=true'] : [])];
+    // Without publish the sandbox's network stays off, said explicitly: -c beats a config.toml that turned it on.
+    // (Codex isn't installed where this was written, so these flags are checked by tests, not against a real CLI.)
+    const network = modify && publish ? ['-c', 'sandbox_workspace_write.network_access=true'] : ['-c', 'sandbox_workspace_write.network_access=false', '-c', 'web_search="disabled"'];
+    return ['--sandbox', modify ? 'workspace-write' : 'read-only', '--ask-for-approval', 'on-request', ...network];
   }
   const denied = [...(modify ? [] : ['write']), ...(publish ? [] : COPILOT_PUBLISH_TOOLS)];
-  return denied.length ? ['--deny-tool', denied.join(', ')] : [];
+  return [...(denied.length ? ['--deny-tool', denied.join(', ')] : []), ...(publish ? [] : ['--disable-builtin-mcps'])];
 }
 
 // ---------- connectors ----------
@@ -287,9 +320,12 @@ function createConnectors({ which = onPath, findClaudeInstall = findClaude, anth
       // Untrusted input, so tools are off ('none') or limited to reading ('read', with edits and publishing denied),
       // and the user's CLAUDE.md, hooks, plugins and MCP servers are skipped (--safe-mode).
       const tools = request.access === 'read'
-        ? ['--allowedTools', CLAUDE_READ_TOOLS.join(','), '--disallowedTools', [...CLAUDE_EDIT_TOOLS, ...CLAUDE_PUBLISH_TOOLS].join(',')]
+        // No --allowedTools: an unscoped "Read" rule pre-approves reading any file on the computer (verified against
+        // Claude Code 2.1.330: it read a file in the home folder). Without it, reads in the working folder are allowed by
+        // default and anything else would need a prompt, which dontAsk turns into a denial.
+        ? ['--tools', CLAUDE_READ_TOOLS.join(','), '--disallowedTools', [...CLAUDE_EDIT_TOOLS, 'Bash', 'WebFetch', 'WebSearch', ...CLAUDE_PUBLISH_TOOLS].join(',')]
         : ['--tools', ''];
-      const { code, out, error } = await runCli(await claudeCli(), [...tools, '-p', '--safe-mode', '--no-session-persistence', ...modelArguments('--model', model),
+      const { code, out, error } = await runCli(await claudeCli(), [...tools, ...CLAUDE_HEADLESS_LOCK, '-p', '--safe-mode', '--no-session-persistence', ...modelArguments('--model', model),
         '--output-format', 'json', '--json-schema', request.jsonSchema, '--system-prompt', request.system], request.prompt, { provider: 'claude', env: claudeEnvironment(), signal, ...(request.cwd ? { cwd: request.cwd } : {}) });
       let cliResult;
       try { cliResult = JSON.parse(out); } catch { throw failure('claude', lastLine(error) || 'returned no answer'); }
@@ -321,7 +357,8 @@ function createConnectors({ which = onPath, findClaudeInstall = findClaude, anth
       const cli = cliFor('codex');
       const schema = path.join(temporaryDirectory, 'schema.json'), answerFile = path.join(temporaryDirectory, 'answer.json');
       fileSystem.writeFileSync(schema, request.jsonSchema);
-      // 'read' keeps the shell (inside the read-only sandbox, without network) so it can run git; 'none' turns everything off
+      // 'read' keeps the shell inside the read-only sandbox, which has no network and can't write (enforced by the OS
+      // sandbox, not by rules a config could widen; --ignore-user-config skips config.toml); 'none' turns everything off
       const off = request.access === 'read' ? CODEX_TOOLS_OFF.filter((feature) => feature !== 'shell_tool' && feature !== 'unified_exec') : CODEX_TOOLS_OFF;
       const workFolder = request.access === 'read' && request.cwd ? request.cwd : temporaryDirectory;
       const { code, out, error } = await runCli(cli, ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
@@ -340,11 +377,13 @@ function createConnectors({ which = onPath, findClaudeInstall = findClaude, anth
 
   // Copilot: the user's signed-in GitHub Copilot CLI. Every built-in tool kind is denied explicitly, and with
   // no allow flags non-interactive mode denies anything else (MCP tools too); the schema goes in the prompt.
-  const COPILOT_LOCKED = ['-s', '--no-ask-user', '--deny-tool', 'shell, write, read, url, memory'];
-  // access 'read' (headless review): reading and git history in cwd only; writing, URLs and memory denied
-  const COPILOT_READ_ONLY = ['-s', '--no-ask-user', '--deny-tool', 'write, url, memory', '--allow-tool', COPILOT_READ_TOOLS.join(', ')];
-  const copilotRun = (prompt, { model, signal, timeoutMilliseconds, access = 'none', cwd }) => inTemporaryDirectory((temporaryDirectory) =>
-    runCli(cliFor('copilot'), [...(access === 'read' ? COPILOT_READ_ONLY : COPILOT_LOCKED), ...modelArguments('--model', model)], prompt, { provider: 'copilot', cwd: access === 'read' && cwd ? cwd : temporaryDirectory, signal, timeoutMilliseconds }));
+  const COPILOT_LOCKED = ['-s', '--no-ask-user', '--deny-tool', 'shell, write, read, url, memory', ...COPILOT_HEADLESS_LOCK];
+  // access 'read' (headless review): reading files in cwd only; shell, writing, URLs and memory denied
+  const COPILOT_READ_ONLY = ['-s', '--no-ask-user', '--deny-tool', 'shell, write, url, memory', '--allow-tool', 'read', ...COPILOT_HEADLESS_LOCK];
+  const copilotRun = (prompt, { model, signal, timeoutMilliseconds, access = 'none', cwd }) => inTemporaryDirectory((temporaryDirectory) => {
+    const folder = access === 'read' && cwd ? cwd : temporaryDirectory;
+    return runCli(cliFor('copilot'), [...(access === 'read' ? COPILOT_READ_ONLY : COPILOT_LOCKED), ...copilotMcpOff(folder), ...modelArguments('--model', model)], prompt, { provider: 'copilot', cwd: folder, env: copilotEnvironment(), signal, timeoutMilliseconds });
+  });
   const copilot = {
     id: 'copilot',
     async detect() { try { return { installed: true, version: await version(cliFor('copilot'), 'copilot') }; } catch { return { installed: false, version: '' }; } },
@@ -367,10 +406,11 @@ function createConnectors({ which = onPath, findClaudeInstall = findClaude, anth
       return request.after ? request.after(parsed) : parsed;
     },
     answer(providerConfig, input, options) { return copilot.ask(providerConfig, triageRequest(input), options); },
-    async terminal(_providerConfig, { model, prompt, profile }) { return { ...cliFor('copilot'), args: [...profileArguments('copilot', profile), ...modelArguments('--model', model), '-i', prompt] }; },
+    // without publish, your own MCP servers (which reach GitHub, chat services...) are off too
+    async terminal(_providerConfig, { model, prompt, profile, cwd }) { return { ...cliFor('copilot'), args: [...profileArguments('copilot', profile), ...(profile?.publish ? [] : copilotMcpOff(cwd)), ...modelArguments('--model', model), '-i', prompt] }; },
   };
 
   return { claude, codex, copilot };
 }
 
-module.exports = { createConnectors, findClaude, runCli, profileArguments, SYSTEM, ANALYSIS_SCHEMA, CLAUDE_READ_TOOLS };
+module.exports = { createConnectors, findClaude, runCli, profileArguments, SYSTEM, ANALYSIS_SCHEMA, CLAUDE_READ_TOOLS, CLAUDE_HEADLESS_LOCK, COPILOT_HEADLESS_LOCK, copilotMcpServers };

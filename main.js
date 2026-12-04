@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, safeStorage, screen, nativeTheme, dialog, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, safeStorage, screen, nativeTheme, dialog, protocol, net, Notification, powerMonitor } = require('electron');
 const { pathToFileURL } = require('url');
 const { spawn, execFileSync } = require('child_process');
 const crypto = require('crypto');
@@ -24,6 +24,15 @@ const { createAssembler } = require('./lib/context-assembly');
 const { createContextService } = require('./lib/context-service');
 const { createHandoffService } = require('./lib/handoff-service');
 const HandoffModel = require('./lib/handoff-model');
+const { createAutomationService } = require('./lib/automation-service');
+const { createTaskActions } = require('./lib/automation-actions');
+const AutomationModel = require('./lib/automation-model');
+const { createTriggers } = require('./lib/automation-triggers');
+const AutomationApi = require('./lib/automation-api');
+const AutomationSchedule = require('./lib/automation-schedule');
+const AutomationEvents = require('./lib/automation-events');
+const { createAutomationBuilder } = require('./lib/automation-builder');
+const Sources = require('./ui/lib/sources');
 const services = require('./services');
 const Storage = require('./storage');
 // The app was called GlassDesk: keep its data folder (sign-ins, links, settings) under the new name.
@@ -88,7 +97,7 @@ async function asanaFetch(apiPath, requestOptions = {}, accessToken = decrypt(co
     headers: { ...requestOptions.headers, Authorization: `Bearer ${accessToken}`, Accept: 'application/json', 'Content-Type': 'application/json' },
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.errors?.[0]?.message || `Asana API ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(body.errors?.[0]?.message || `Asana API ${response.status}`), { status: response.status }); // status: the service answered
   return body;
 }
 
@@ -148,6 +157,7 @@ function approveBridgeWrite({ tool, summary }) {
     mainWindow.show(); mainWindow.focus();
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: 'question', title: 'Claude Code is asking', buttons: ['Don\'t allow', 'Allow'], defaultId: 0, cancelId: 0, noLink: true,
+      // the whole payload, exactly as it will be sent (the bridge refuses anything too long to show in full)
       message: `Claude Code wants to ${tool.replace(/_/g, ' ')}`, detail: `${summary}\n\nThis came through the Claude Code connection. Allow it only if you asked for it.`,
     });
     return response === 1;
@@ -165,6 +175,9 @@ const bridge = bridgeLib.create({
   authorize: approveBridgeWrite,
   audit: (entry) => { config.mcp.audit = [...(config.mcp.audit || []), entry].slice(-200); saveConfig(); },
   taskContext: (taskId, share) => (contextService.get(taskId) ? contextService.exportFor(taskId, { share }).markdown : null),
+  // created further down: looked up when called
+  automations: { list: (...args) => automations.list(...args), start: (...args) => automations.start(...args), run: (...args) => automations.run(...args), cancel: (...args) => automations.cancel(...args) },
+  automationApi: { handle: (...args) => automationApi.handle(...args) },
   notify: (channel, data) => {
     if (!mainWindow) return;
     if (channel === 'open-task') { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); }
@@ -262,7 +275,65 @@ const handoffs = createHandoffService({
   // aiService is created further down (with the IPC handlers): look it up when called
   ai: { explain: (...args) => aiService.explain(...args), prepareActivity: (...args) => aiService.prepareActivity(...args), ask: (...args) => aiService.ask(...args), shareOf: (...args) => aiService.shareOf(...args) },
   getRules: () => config.handoffRules || HandoffModel.DEFAULT_RULES,
-  notify: (record) => mainWindow?.webContents.send('handoff:changed', { id: record.id, taskGid: record.taskGid, status: record.status }),
+  notify: (record) => {
+    mainWindow?.webContents.send('handoff:changed', { id: record.id, taskGid: record.taskGid, status: record.status });
+    // a handoff an automation started: its completion record (and anything set to follow it) is the engine's call
+    if (record.automationRunId) automations.onHandoff(record).catch((error) => console.error('Automation completion:', error.message));
+  },
+});
+
+// ---------- automations: lib/automation-*.js ----------
+// One engine for every way an automation starts. config.automations: { paused, unattended } (both off at first:
+// nothing runs without you until you turn unattended starts on).
+const automationSettings = () => (config.automations ||= { paused: false, unattended: false });
+// local API keys: { id, name, hash, automations, createdAt, revokedAt, lastUsedAt } (the secret itself is never kept)
+const apiCredentials = () => (automationSettings().credentials ||= []);
+const credentialById = (id) => apiCredentials().find((credential) => credential.id === id);
+const showNotification = (title, body) => { try { if (Notification.isSupported()) new Notification({ title, body: String(body).slice(0, 300) }).show(); } catch {} };
+const automations = createAutomationService({
+  storage: new Proxy({}, { get: (_target, name) => (...args) => storage[name](...args) }), // storage opens after start-up
+  ai: { ask: (...args) => aiService.ask(...args), explain: (...args) => aiService.explain(...args), shareOf: (...args) => aiService.shareOf(...args) },
+  context: contextService, contextIdOf,
+  actions: {
+    ...createTaskActions({ asana: (apiPath, options) => asanaFetch(apiPath, options), jira: (apiPath, options) => serviceClients.jiraFetch(apiPath, options),
+      me: () => ({ asanaGid: config.asana?.user?.gid, jiraAccountId: config.jira?.user?.accountId }), Sources }),
+    notify: { label: 'Notify me', run: async ({ title, text }) => showNotification(title, text) },
+    'handoff.start': { label: 'Start a handoff stage', idempotent: false,
+      run: async ({ task, stage, runId }) => { const record = await handoffs.start(String(task), stage, { createdBy: `automation:${runId}`, why: 'Started by an automation', automationRunId: runId }); return { handoffId: record.id }; },
+      // a handoff this run started is in the database or it isn't: no guessing
+      reconcile: async ({ payload }) => { const found = storage.handoffsFor(contextIdOf(payload.task)).find((record) => record.automationRunId === payload.runId && record.stage === payload.stage); return found ? { found: true, result: { handoffId: found.id } } : { found: false }; } },
+  },
+  getSettings: automationSettings, setSettings: (patch) => { Object.assign(automationSettings(), patch); saveConfig(); },
+  checkCredential: (credential, definition) => AutomationApi.permits(credentialById(credential?.id), definition),
+  providers: () => Object.fromEntries(['claude', 'codex', 'copilot'].filter((provider) => config.ai?.[provider]).map((provider) => [provider, config.ai[provider]])),
+  notify: (change) => {
+    mainWindow?.webContents.send('automation:changed', change);
+    if (!['run', 'problem'].includes(change.kind)) triggers?.plan(); // a schedule may have been added, changed, paused or resumed
+    // Anything that needs you, or went wrong, is announced: never only logged. (Stops you made yourself aren't news.)
+    if (change.kind === 'problem') return showNotification('An automation didn\'t start', `${change.why} (Settings → Automations)`);
+    if (change.kind !== 'run' || change.test) return;
+    const message = {
+      awaiting_approval: 'Waiting for your approval (Settings → Automations)',
+      needs_reconciliation: 'A change may or may not have been made. Check it under Settings → Automations',
+      failed: `Failed: ${change.error || 'see Settings → Automations'}. You can retry it from the step that failed`,
+      cancelled: change.byYou ? null : `Stopped: ${change.error || 'see Settings → Automations'}`,
+    }[change.status];
+    if (message) showNotification(change.name || 'Automation', message);
+  },
+});
+
+// schedules and events (lib/automation-triggers.js) and the local API (lib/automation-api.js) start runs only through
+// automations.start(), so they get every check it makes
+let triggers = null;
+triggers = createTriggers({ engine: automations, storage: new Proxy({}, { get: (_target, name) => (...args) => storage[name](...args) }), getSettings: automationSettings });
+const automationApi = AutomationApi.createAutomationApi({ engine: automations, credentials: apiCredentials,
+  touch: (id) => { const credential = credentialById(id); if (credential && Date.now() - (credential.lastUsedAt || 0) > 60000) { credential.lastUsedAt = Date.now(); saveConfig(); } } });
+const publicKey = ({ hash, ...credential }) => credential;
+
+const automationBuilder = createAutomationBuilder({
+  storage: new Proxy({}, { get: (_target, name) => (...args) => storage[name](...args) }),
+  ai: { ask: (...args) => aiService.ask(...args) },
+  providers: () => Object.fromEntries(['claude', 'codex', 'copilot'].filter((provider) => config.ai?.[provider]).map((provider) => [provider, config.ai[provider]])),
 });
 
 // "Work on this": a tracked implement handoff (the manual path; rules never remove it)
@@ -597,6 +668,62 @@ handle('team:import', async () => {
   return { ...publicConfig(), teamFilled: filled };
 });
 handle('handoff:task', (gid, options) => handoffTask(gid, options));
+// automations: definitions, preview and test, runs (history, approvals, cancel, reconcile), stop-all and the switches
+handle('automation:chatSend', (request) => automationBuilder.send(request));
+handle('automation:chatGet', (id) => automationBuilder.get(id));
+handle('automation:chats', () => automationBuilder.list());
+handle('automation:list', () => ({ automations: automations.list(), settings: { ...automationSettings() }, entryPoints: AutomationModel.ENTRY_POINTS, steps: AutomationModel.STEP_TYPES, approvals: AutomationModel.APPROVALS, blank: AutomationModel.NEW_DEFINITION }));
+handle('automation:versions', (id) => automations.versions(String(id)));
+handle('automation:save', (definition) => automations.save(definition));
+handle('automation:enable', (id, enabled) => automations.setEnabled(String(id), !!enabled));
+handle('automation:remove', (id) => automations.remove(String(id)));
+handle('automation:preview', (id, inputs) => automations.preview(String(id), inputs));
+handle('automation:test', (id, inputs, options) => automations.test(String(id), inputs, { runAi: !!options?.runAi }));
+handle('automation:start', (id, inputs) => automations.start({ automationId: String(id), entryPoint: 'manual', inputs, by: 'you' }).run);
+handle('automation:runs', (filter) => automations.runs({ automationId: filter?.automationId ? String(filter.automationId) : null, statuses: Array.isArray(filter?.statuses) ? filter.statuses.map(String) : null, limit: Math.min(200, Number(filter?.limit) || 50) }));
+handle('automation:run', (id) => automations.run(String(id)));
+handle('automation:approve', (id, step, payloadHash) => automations.approve(String(id), { step: Number(step), payloadHash: String(payloadHash) }));
+handle('automation:decline', (id, step) => automations.decline(String(id), { step: Number(step) }));
+handle('automation:cancel', (id) => automations.cancel(String(id)));
+handle('automation:reconcile', (id, decision) => automations.reconcile(String(id), ['check', 'confirmed', 'retry', 'cancel'].includes(decision) ? decision : 'check'));
+handle('automation:stopAll', () => automations.stopAll());
+// failures: retried in place (confirmed writes never resent), dismissed once seen, and listed until then
+handle('automation:retry', (id) => automations.retry(String(id)));
+handle('automation:acknowledge', (id) => automations.acknowledge(String(id)));
+handle('automation:attention', () => automations.attention());
+handle('automation:dismissProblems', () => automations.dismissProblems());
+// chains: what could follow a finished run, and starting one after you've looked at its completion record
+handle('automation:followers', (runId) => automations.followers(String(runId)));
+handle('automation:startAfter', (runId, automationId) => automations.startAfter(String(runId), String(automationId), { automatic: false }).run);
+// events from the window (new mail, pull request changes): checked, de-duplicated and matched in lib/automation-triggers.js
+handle('automation:events', (events) => triggers.ingest(events));
+handle('automation:listening', () => triggers.listening());
+handle('automation:upcoming', () => triggers.upcoming());
+handle('automation:triggerInfo', () => ({ eventTypes: AutomationEvents.EVENT_TYPES, missed: AutomationSchedule.MISSED, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  api: { url: config.mcp?.port ? `http://127.0.0.1:${config.mcp.port}${AutomationApi.PREFIX}` : null, ratePerMinute: AutomationApi.RATE_PER_MINUTE, maxBody: AutomationApi.MAX_BODY } }));
+// API keys: the token is returned once, when made; afterwards only its name, scope and dates are shown
+handle('automation:keys', () => apiCredentials().map(publicKey));
+handle('automation:keyCreate', (name, automationIds) => {
+  const known = new Set(automations.list().map((definition) => definition.id));
+  const { token, credential } = AutomationApi.newCredential({ name, automations: (automationIds || []).filter((id) => known.has(id)) });
+  apiCredentials().push(credential); saveConfig();
+  storage.addAudit({ at: Date.now(), kind: 'apikey:created', keyId: credential.id, name: credential.name, automations: credential.automations }); storage.checkpoint();
+  return { token, credential: publicKey(credential) };
+});
+handle('automation:keyRevoke', (id) => {
+  const credential = credentialById(String(id));
+  if (!credential) throw new Error('No such key');
+  credential.revokedAt = Date.now(); saveConfig();
+  storage.addAudit({ at: Date.now(), kind: 'apikey:revoked', keyId: credential.id }); storage.checkpoint();
+  return apiCredentials().map(publicKey);
+});
+handle('automation:resumeAll', () => automations.resumeAll());
+handle('automation:unattended', (enabled) => { automationSettings().unattended = !!enabled; saveConfig(); storage.addAudit({ at: Date.now(), kind: enabled ? 'unattended:on' : 'unattended:off' }); storage.checkpoint(); return { ...automationSettings() }; });
+// built-in: the window's pull request updates (Settings → Code). The key makes each (pull request, task, change) one run.
+handle('automation:prUpdate', async (inputs, key) => {
+  const { run, created } = automations.start({ automationId: 'sys_pr_task_updates', entryPoint: 'event', inputs, idempotencyKey: String(key), by: 'Settings → Code' });
+  return { created, run: created ? await automations.waitFor(run.id) : run };
+});
 // handoffs: preview, start, follow, approve the next step, resolve conflicts, inspect, cancel; and your rules
 const handoffView = (record) => record && { ...record, result: record.result || null };
 handle('handoff:preview', (gid, stage) => handoffs.preview(String(gid), stage));
@@ -663,6 +790,12 @@ app.whenReady().then(async () => {
   // sign-in can lapse while the app is closed: re-check the assistants whose check is free (Copilot's costs a request)
   for (const provider of ['claude', 'codex']) if (config.ai[provider]) aiService.recheck(provider).catch(() => {});
   try { handoffs.resume(); } catch (error) { console.error('Resuming handoffs:', error.message); }
+  // automations: uncertain writes are checked with their service; interrupted runs pick up again. History is retained.
+  try { automations.resume().catch((error) => console.error('Resuming automations:', error.message)); } catch (error) { console.error('Resuming automations:', error.message); }
+  // schedules: check now (missed runs follow each schedule's policy), and again whenever the computer wakes
+  try { triggers.tick(); } catch (error) { console.error('Schedules:', error.message); }
+  powerMonitor.on('resume', () => { try { triggers.wake(); } catch (error) { console.error('Schedules:', error.message); } });
+  powerMonitor.on('unlock-screen', () => { try { triggers.wake(); } catch {} });
   startBridge().then((port) => (config.mcp.enabled && port !== config.mcp.registeredPort ? registerWithClaude() : null)).catch((error) => console.error('Local bridge:', error.message));
   // start-up app by default for installed builds; the Settings toggle turns it off
   if (app.isPackaged) {

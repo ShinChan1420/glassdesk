@@ -11,7 +11,19 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS context_revisions (task_id TEXT NOT NULL, revision INTEGER NOT NULL, saved_at INTEGER NOT NULL, author TEXT NOT NULL,
     summary TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (task_id, revision));
   CREATE TABLE IF NOT EXISTS handoffs (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL);
-  CREATE INDEX IF NOT EXISTS handoffs_by_task ON handoffs (task_id, created_at);`;
+  CREATE INDEX IF NOT EXISTS handoffs_by_task ON handoffs (task_id, created_at);
+  CREATE TABLE IF NOT EXISTS automations (id TEXT NOT NULL, version INTEGER NOT NULL, saved_at INTEGER NOT NULL, record TEXT NOT NULL, PRIMARY KEY (id, version));
+  CREATE TABLE IF NOT EXISTS automation_runs (id TEXT PRIMARY KEY, automation_id TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, parent_run_id TEXT, record TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS automation_runs_by_automation ON automation_runs (automation_id, created_at);
+  CREATE INDEX IF NOT EXISTS automation_runs_by_status ON automation_runs (status, created_at);
+  CREATE TABLE IF NOT EXISTS automation_events (id TEXT PRIMARY KEY, dedupe_key TEXT NOT NULL UNIQUE, source TEXT NOT NULL, received_at INTEGER NOT NULL, record TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS automation_actions (key TEXT PRIMARY KEY, run_id TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL, record TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS automation_actions_by_run ON automation_actions (run_id);
+  CREATE TABLE IF NOT EXISTS automation_audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, run_id TEXT, kind TEXT NOT NULL, record TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS automation_audit_by_run ON automation_audit (run_id, seq);
+  CREATE TABLE IF NOT EXISTS automation_chats (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, record TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS automation_cursors (source TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);`;
 const CONTEXT_REVISIONS_KEPT = 50;
 
 const readJson = (file) => {
@@ -47,7 +59,7 @@ async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay 
       if (mine === generation) await fileSystem.promises.rename(file + '.bg', file);
     }).catch((error) => console.error('Saving data:', error.message));
   };
-  const persist = () => { if (!writeTimer) writeTimer = setTimeout(writeInBackground, writeDelay); };
+  const persist = () => { if (!writeTimer) { writeTimer = setTimeout(writeInBackground, writeDelay); writeTimer.unref?.(); } }; // flush() on quit writes anything still waiting
 
   // only sections whose text changed are written, and nothing at all when none did
   const written = new Map(rows('SELECT section, value FROM settings'));
@@ -121,6 +133,77 @@ async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay 
   const handoffsFor = (taskId) => rows('SELECT record FROM handoffs WHERE task_id = ? ORDER BY created_at DESC', [taskId]).map(handoffRow);
   const handoffsWithStatus = (statuses) => rows(`SELECT record FROM handoffs WHERE status IN (${statuses.map(() => '?').join(',')}) ORDER BY created_at`, statuses).map(handoffRow);
 
+  // Automations (lib/automation-*.js). Definitions: every save is a new row (id, version), so a run can always name
+  // the exact version it ran. Runs: one row each; the idempotency key is unique, so the same request twice is one run.
+  const json = ([record]) => JSON.parse(record);
+  const placeholders = (list) => list.map(() => '?').join(',');
+  function saveAutomation(definition) { db.run('INSERT INTO automations VALUES (?, ?, ?, ?)', [definition.id, definition.version, definition.savedAt, JSON.stringify(definition)]); persist(); }
+  const automation = (id) => rows('SELECT record FROM automations WHERE id = ? ORDER BY version DESC LIMIT 1', [id]).map(json)[0] || null;
+  const automationVersion = (id, version) => rows('SELECT record FROM automations WHERE id = ? AND version = ?', [id, version]).map(json)[0] || null;
+  const automationVersions = (id) => rows('SELECT record FROM automations WHERE id = ? ORDER BY version DESC', [id]).map(json);
+  const automations = () => rows('SELECT a.record FROM automations a JOIN (SELECT id, MAX(version) AS version FROM automations GROUP BY id) newest ON a.id = newest.id AND a.version = newest.version ORDER BY a.saved_at DESC').map(json);
+
+  // a new run, or the run that already has this idempotency key: { run, created }
+  function insertRun(run) {
+    db.run('INSERT OR IGNORE INTO automation_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [run.id, run.automationId, run.idempotencyKey, run.status, run.createdAt, run.updatedAt, run.parentRunId || null, JSON.stringify(run)]);
+    if (db.getRowsModified()) { persist(); return { run, created: true }; }
+    return { run: rows('SELECT record FROM automation_runs WHERE idempotency_key = ?', [run.idempotencyKey]).map(json)[0], created: false };
+  }
+  function saveRun(run) {
+    db.run('UPDATE automation_runs SET status = ?, updated_at = ?, record = ? WHERE id = ?', [run.status, run.updatedAt, JSON.stringify(run), run.id]);
+    persist();
+  }
+  const automationRun = (id) => rows('SELECT record FROM automation_runs WHERE id = ?', [id]).map(json)[0] || null;
+  const automationRunByKey = (key) => rows('SELECT record FROM automation_runs WHERE idempotency_key = ?', [key]).map(json)[0] || null;
+  function automationRuns({ automationId = null, statuses = null, parentRunId = null, since = null, limit = 100 } = {}) {
+    const where = [], parameters = [];
+    if (automationId) { where.push('automation_id = ?'); parameters.push(automationId); }
+    if (statuses) { where.push(`status IN (${placeholders(statuses)})`); parameters.push(...statuses); }
+    if (parentRunId) { where.push('parent_run_id = ?'); parameters.push(parentRunId); }
+    if (since !== null) { where.push('created_at >= ?'); parameters.push(since); }
+    return rows(`SELECT record FROM automation_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`, [...parameters, limit]).map(json);
+  }
+
+  // events from mail, pull requests, the API...: the same source item at the same revision is stored once
+  function insertEvent(event) {
+    db.run('INSERT OR IGNORE INTO automation_events VALUES (?, ?, ?, ?, ?)', [event.id, event.dedupeKey, event.source, event.receivedAt, JSON.stringify(event)]);
+    if (db.getRowsModified()) { persist(); return { event, created: true }; }
+    return { event: rows('SELECT record FROM automation_events WHERE dedupe_key = ?', [event.dedupeKey]).map(json)[0], created: false };
+  }
+  const automationEvent = (id) => rows('SELECT record FROM automation_events WHERE id = ?', [id]).map(json)[0] || null;
+
+  // external writes: recorded before they are sent, settled after (see INTENT_STATES in lib/automation-model.js)
+  const actionIntent = (key) => rows('SELECT record FROM automation_actions WHERE key = ?', [key]).map(json)[0] || null;
+  function saveActionIntent(intent) { db.run('INSERT OR REPLACE INTO automation_actions VALUES (?, ?, ?, ?, ?)', [intent.key, intent.runId, intent.state, intent.updatedAt, JSON.stringify(intent)]); persist(); }
+  const actionIntentsFor = (runId) => rows('SELECT record FROM automation_actions WHERE run_id = ? ORDER BY updated_at', [runId]).map(json);
+  const actionIntentsWithState = (states) => rows(`SELECT record FROM automation_actions WHERE state IN (${placeholders(states)}) ORDER BY updated_at`, states).map(json);
+
+  function addAudit(entry) { db.run('INSERT INTO automation_audit (at, run_id, kind, record) VALUES (?, ?, ?, ?)', [entry.at, entry.runId || null, entry.kind, JSON.stringify(entry)]); persist(); }
+  const auditFor = (runId) => rows('SELECT record FROM automation_audit WHERE run_id = ? ORDER BY seq', [runId]).map(json);
+  const recentAudit = (limit = 100) => rows('SELECT record FROM automation_audit ORDER BY seq DESC LIMIT ?', [limit]).map(json);
+
+  const automationChat = (id) => rows('SELECT record FROM automation_chats WHERE id = ?', [id]).map(json)[0] || null;
+  const automationChats = () => rows('SELECT record FROM automation_chats ORDER BY updated_at DESC').map(json).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
+  function saveAutomationChat(chat) { db.run('INSERT OR REPLACE INTO automation_chats VALUES (?, ?, ?)', [chat.id, chat.updatedAt, JSON.stringify(chat)]); persist(); }
+
+  const cursor = (source) => rows('SELECT value FROM automation_cursors WHERE source = ?', [source]).map(([value]) => JSON.parse(value))[0] ?? null;
+  function setCursor(source, value, at = Date.now()) { db.run('INSERT OR REPLACE INTO automation_cursors VALUES (?, ?, ?)', [source, JSON.stringify(value), at]); persist(); }
+
+  // finished runs (and their events, writes and audit) older than `before`; runs still open are always kept
+  function pruneAutomationHistory(before) {
+    inTransaction(() => {
+      db.run(`DELETE FROM automation_actions WHERE run_id IN (SELECT id FROM automation_runs WHERE updated_at < ? AND status IN ('succeeded', 'failed', 'cancelled'))`, [before]);
+      db.run(`DELETE FROM automation_audit WHERE at < ? AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM automation_runs WHERE status NOT IN ('succeeded', 'failed', 'cancelled')))`, [before]);
+      db.run(`DELETE FROM automation_runs WHERE updated_at < ? AND status IN ('succeeded', 'failed', 'cancelled')`, [before]);
+      db.run('DELETE FROM automation_events WHERE received_at < ?', [before]);
+    });
+    persist();
+  }
+
+  // A durable checkpoint: everything so far is on disk when this returns. Used before and after external writes,
+  // so a crash can never forget that a write was about to be sent.
+  const checkpoint = () => flush();
+
   // first start with SQLite: bring in the old plain JSON files, save, then delete them so nothing readable is left behind
   let setAside = null;
   if (!existed) {
@@ -136,7 +219,9 @@ async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay 
     try { fileSystem.rmSync(legacyFile, { force: true }); } catch (error) { if (!existed) throw error; console.warn('Removing old file:', error.message); }
   }
 
-  return { readSettings, writeSettings, readAiReads, writeAiReads, saveAiRead, pruneAiReads, readUiState, setUiState, contextHead, contextHistory, contextRevision, saveContextRevision, touchContextHead, saveHandoff, handoff, handoffsFor, handoffsWithStatus, flush, setAside };
+  return { readSettings, writeSettings, readAiReads, writeAiReads, saveAiRead, pruneAiReads, readUiState, setUiState, contextHead, contextHistory, contextRevision, saveContextRevision, touchContextHead, saveHandoff, handoff, handoffsFor, handoffsWithStatus,
+    saveAutomation, automation, automationVersion, automationVersions, automations, insertRun, saveRun, automationRun, automationRunByKey, automationRuns, insertEvent, automationEvent,
+    actionIntent, saveActionIntent, actionIntentsFor, actionIntentsWithState, addAudit, auditFor, recentAudit, automationChat, automationChats, saveAutomationChat, cursor, setCursor, pruneAutomationHistory, checkpoint, flush, setAside };
 }
 
 module.exports = { open };

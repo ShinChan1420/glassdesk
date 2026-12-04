@@ -84,6 +84,41 @@ contextBridge.exposeInMainWorld('api', {
   handoffSetRules: call('handoff:setRules'),
   handoffTestRule: call('handoff:testRule'),
   onHandoffChanged: (listener) => ipcRenderer.on('handoff:changed', (_ipcEvent, change) => listener(change)),
+  automationChatSend: call('automation:chatSend'),
+  automationChatGet: call('automation:chatGet'),
+  automationChats: call('automation:chats'),
+  automations: call('automation:list'),
+  automationVersions: call('automation:versions'),
+  automationSave: call('automation:save'),
+  automationEnable: call('automation:enable'), // (id, enabled)
+  automationRemove: call('automation:remove'),
+  automationPreview: call('automation:preview'), // (id, inputs)
+  automationTest: call('automation:test'), // (id, inputs, { runAi })
+  automationStart: call('automation:start'), // (id, inputs)
+  automationRuns: call('automation:runs'), // ({ automationId, statuses, limit })
+  automationRun: call('automation:run'),
+  automationApprove: call('automation:approve'), // (runId, step, payloadHash)
+  automationDecline: call('automation:decline'), // (runId, step)
+  automationCancel: call('automation:cancel'),
+  automationReconcile: call('automation:reconcile'), // (runId, 'check' | 'confirmed' | 'retry' | 'cancel')
+  automationStopAll: call('automation:stopAll'),
+  automationResumeAll: call('automation:resumeAll'),
+  automationUnattended: call('automation:unattended'),
+  automationPrUpdate: call('automation:prUpdate'), // (inputs, key)
+  automationEvents: call('automation:events'), // ([events]) from mail and code refreshes
+  automationListening: call('automation:listening'),
+  automationUpcoming: call('automation:upcoming'),
+  automationTriggerInfo: call('automation:triggerInfo'),
+  automationKeys: call('automation:keys'),
+  automationKeyCreate: call('automation:keyCreate'), // (name, [automationIds]) -> { token (shown once), credential }
+  automationKeyRevoke: call('automation:keyRevoke'),
+  automationFollowers: call('automation:followers'),
+  automationStartAfter: call('automation:startAfter'), // (runId, automationId): you hand a finished run's task to another automation
+  automationRetry: call('automation:retry'),
+  automationAcknowledge: call('automation:acknowledge'),
+  automationAttention: call('automation:attention'), // { runs: [...needing you], problems: [...refusals with no run] }
+  automationDismissProblems: call('automation:dismissProblems'),
+  onAutomationChanged: (listener) => ipcRenderer.on('automation:changed', (_ipcEvent, change) => listener(change)),
   teamImport: call('team:import'),
   onLinks: (listener) => ipcRenderer.on('links:changed', (_ipcEvent, links) => listener(links)),
   onTimerChanged: (listener) => ipcRenderer.on('timer:changed', () => listener()),
