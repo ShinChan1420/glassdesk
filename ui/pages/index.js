@@ -2,7 +2,7 @@ import Head from 'next/head';
 import dynamic from 'next/dynamic';
 
 // the app needs window.api and the DOM, so it only ever renders in the window, never at build time
-const App = dynamic(() => import('../components/App'), { ssr: false });
+const App = dynamic(() => import('../views/App'), { ssr: false });
 
 export default function Home() {
   return <>

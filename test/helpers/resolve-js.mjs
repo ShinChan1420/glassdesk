@@ -1,7 +1,7 @@
 // Node hooks so the UI's modules (written for Next.js's bundler) load in plain Node for tests:
 //   resolve: they import './core' without the .js extension that Node's ESM loader requires
 //   load:    ES modules under ui/ may contain JSX; TypeScript (a dev dependency) turns it into plain calls
-// UMD files such as ui/lib/urgency.js have no import/export and are left to Node as CommonJS.
+// UMD files such as ui/models/urgency.js have no import/export and are left to Node as CommonJS.
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
 

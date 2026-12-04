@@ -41,7 +41,7 @@ const ContextController = require('./controllers/ContextController');
 const HandoffController = require('./controllers/HandoffController');
 const AutomationController = require('./controllers/AutomationController');
 const ConnectionController = require('./controllers/ConnectionController');
-const Sources = require('../../ui/lib/sources');
+const Sources = require('../../ui/models/sources');
 
 const HOUSEKEEPING_EVERY = 6 * 3600 * 1000;
 // a task as the window names it ("123" for Asana, "jira:OPS-1") -> its context id

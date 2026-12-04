@@ -13,8 +13,8 @@ const calls = [];
 const handlers = {};
 globalThis.window = { api: new Proxy({}, { get: (_target, method) => (...callArguments) => { calls.push([method, ...callArguments]); return (handlers[method] || (() => Promise.resolve({})))(...callArguments); } }) };
 
-const core = await import('../ui/lib/core.js');
-const data = await import('../ui/lib/data.js');
+const core = await import('../ui/models/core.js');
+const data = await import('../ui/controllers/data.js');
 const { state } = core;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 

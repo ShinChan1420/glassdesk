@@ -8,7 +8,7 @@
     "dev": "node scripts/electron.js . --dev",
     "dev:ui": "next dev ui",
     "build:ui": "next build ui",
-    "test": "node ui/lib/urgency.test.js && node ui/lib/sources.test.js && node test/services.test.js && node test/storage.test.js && node --test test/ai.test.js test/ui-data.test.mjs test/launcher.test.js test/safety.test.js test/team-setup.test.js test/context.test.js test/handoff.test.js test/automation.test.js test/automation-triggers.test.js test/automation-chain.test.js test/automation-failures.test.js test/automation-builder.test.js",
+    "test": "node ui/models/urgency.test.js && node ui/models/sources.test.js && node test/services.test.js && node test/storage.test.js && node --test test/ai.test.js test/ui-data.test.mjs test/launcher.test.js test/safety.test.js test/team-setup.test.js test/context.test.js test/handoff.test.js test/automation.test.js test/automation-triggers.test.js test/automation-chain.test.js test/automation-failures.test.js test/automation-builder.test.js",
     "dist": "npm run build:ui && electron-builder --win nsis --publish never",
     "dist:mac": "npm run build:ui && electron-builder --mac dmg --publish never",
     "dist:linux": "npm run build:ui && electron-builder --linux AppImage --publish never",
@@ -20,7 +20,7 @@
     "files": [
       "package.json",
       "src/**",
-      "ui/lib/sources.js",
+      "ui/models/sources.js",
       "ui/out/**"
     ],
     "win": {
