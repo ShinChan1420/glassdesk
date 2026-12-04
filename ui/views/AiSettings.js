@@ -79,7 +79,11 @@ function Provider({ provider }) {
   </div>;
 }
 
-export function AiAssistants() {
+// only: one assistant (the setup wizard); without it every assistant shows, with "connect all available" (Settings)
+export function AiAssistants({ only = null } = {}) {
+  if (only) return <Card badge={icons.spark} badgeClassName="ai" title={NAME[only]} subtitle="Workmate Desk reuses the assistant already signed in on this computer: it uses that account and counts toward its usage.">
+    <Provider provider={only} />
+  </Card>;
   const missing = PROVIDERS.filter((provider) => !ai().providers[provider]?.connected);
   return <Card badge={icons.spark} badgeClassName="ai" title="AI assistants" subtitle="Read each email and advise which task it belongs to, how urgent it is and what to do next. Open a task or pull request in an assistant to work on it."
     status={<span className={classNames('status', connected().some((provider) => ai().providers[provider].ready) && 'ok')}>{connected().length ? `${connected().length} connected` : 'Optional'}</span>}>

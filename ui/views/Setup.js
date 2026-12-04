@@ -58,20 +58,25 @@ function TextColour({ theme }) {
     </div></div>;
 }
 
-function Accounts() {
-  const googleConfig = state.config.google, microsoftConfig = state.config.microsoft, list = state.config.accounts;
+// only: 'google' or 'microsoft' shows just that provider (the setup wizard); without it both show (Settings)
+function Accounts({ only = null } = {}) {
+  const googleConfig = state.config.google, microsoftConfig = state.config.microsoft, list = state.config.accounts.filter((account) => !only || account.provider === only);
+  const shows = (provider) => !only || only === provider;
+  const title = only ? `${providerName(only)} accounts` : 'Mail accounts';
+  const subtitle = { google: 'Sign in with Google: Workspace or personal Gmail. Calendar comes from your first Gmail account.', microsoft: 'Sign in with Microsoft: Outlook or Microsoft 365.' }[only] || 'Gmail and Outlook in one inbox, as many accounts as you like. Calendar comes from your first Gmail account.';
   const remove = async (id) => {
     state.config = await api.accountRemove(id);
     state.emails = state.emails.filter((email) => email.accountId !== id); delete state.mailNext[id];
     if (state.accountFilter === id) state.accountFilter = '';
     rescore(); render();
   };
-  return <Card badge="✉" badgeClassName="g" title="Mail accounts" subtitle="Gmail and Outlook in one inbox, as many accounts as you like. Calendar comes from your first Gmail account."
-    status={list.length ? <span className="status ok">{list.length} connected</span> : <span className="status">Required</span>}>
+  return <Card badge="✉" badgeClassName="g" title={title} subtitle={subtitle}
+    status={list.length ? <span className="status ok">{list.length} connected</span> : <span className="status">{only ? 'Not connected' : 'Required'}</span>}>
     {list.map((account) => <div key={account.id} className="row acct-row"><span><span className={classNames('src', account.provider)}>{providerName(account.provider)}</span> <b>{account.email}</b>
       {account.needsReconnect ? <span className="chip red">Sign-in expired</span> : !account.canModify ? <span className="chip orange">Reconnect to mark mail read</span> : null}</span>
       <span className="acct-btns"><BusyButton className="btn ghost tiny" busy="Waiting for browser…" onClick={connect(() => api.accountReconnect(account.id))}>Reconnect</BusyButton><button className="btn ghost tiny" onClick={() => remove(account.id)}>Disconnect</button></span></div>)}
 
+    {shows('google') && <>
     <div className="sub">Add a Gmail account</div>
     <details className="help" open={!(state.fromSettings || googleConfig.hasSecret)}><summary>Step by step: get a Google client ID (about 5 minutes, once per company)</summary>
       <p className="hint">Already have one? If a colleague or your IT admin set Workmate Desk up before, ask them for the client ID and secret and jump to step 6. One pair works for the whole company.</p>
@@ -88,7 +93,9 @@ function Accounts() {
     <label className="lbl">Client ID<input className="field" id="g-id" defaultValue={googleConfig.clientId} placeholder="1234-abc.apps.googleusercontent.com" spellCheck="false" /></label>
     <label className="lbl">Client secret<input className="field" id="g-secret" type="password" placeholder={googleConfig.hasSecret ? 'Saved (leave blank to keep)' : 'GOCSPX-…'} spellCheck="false" /></label>
     <div className="row end"><BusyButton className="btn primary" busy="Waiting for browser…" onClick={connect(() => api.googleConnect(fieldValue('g-id'), fieldValue('g-secret')))}>Sign in with Google</BusyButton></div>
+    </>}
 
+    {shows('microsoft') && <>
     <div className="sub">Add an Outlook / Microsoft 365 account</div>
     <details className="help" open={!microsoftConfig.clientId}><summary>Step by step: register Workmate Desk with Microsoft (about 5 minutes, once per company)</summary>
       <p className="hint">Your IT admin may already have done this: ask for the application (client) ID and directory (tenant) ID and jump to step 5.</p>
@@ -103,6 +110,7 @@ function Accounts() {
     <label className="lbl">Application (client) ID<input className="field" id="ms-id" defaultValue={microsoftConfig.clientId} placeholder="00000000-0000-0000-0000-000000000000" spellCheck="false" /></label>
     <label className="lbl">Directory (tenant) ID<input className="field" id="ms-tenant" defaultValue={microsoftConfig.tenant} placeholder="Tenant ID, or common for personal Outlook.com" spellCheck="false" /></label>
     <div className="row end"><BusyButton className="btn primary" busy="Waiting for browser…" onClick={connect(() => api.microsoftConnect(fieldValue('ms-id'), fieldValue('ms-tenant')))}>Sign in with Microsoft</BusyButton></div>
+    </>}
   </Card>;
 }
 
