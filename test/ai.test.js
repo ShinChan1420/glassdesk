@@ -5,11 +5,11 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Routing = require('../lib/ai-routing');
-const { AiError, classify } = require('../lib/ai-errors');
-const { createQueue } = require('../lib/ai-queue');
-const { createAiService } = require('../lib/ai-service');
-const { createConnectors } = require('../ai');
+const Routing = require('../src/main/models/AiRouting');
+const { AiError, classify } = require('../src/main/models/AiError');
+const AiQueue = require('../src/main/services/AiQueue');
+const { createAiService } = require('../src/main/services/AiService');
+const { createConnectors } = require('../src/main/connector/AiConnectors');
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-cli.js');
 const fakeWhich = (name) => ({ command: process.execPath, prefixArguments: [FAKE, name] });
@@ -114,7 +114,7 @@ test('error text becomes a code: sign-in, quota or other', () => {
 
 // ---------- the queue ----------
 test('queue: one process per provider at a time, the same request shares one run, cancel works while waiting', async () => {
-  const queue = createQueue();
+  const queue = new AiQueue();
   let active = 0, most = 0, runs = 0;
   const work = async () => { runs++; active++; most = Math.max(most, active); await sleep(30); active--; return 'done'; };
   const signal = new AbortController().signal;
@@ -136,7 +136,7 @@ test('queue: one process per provider at a time, the same request shares one run
 });
 
 test('queue: an attempt past its time limit is stopped with TIMEOUT', async () => {
-  const queue = createQueue();
+  const queue = new AiQueue();
   let sawAbort = false;
   await assert.rejects(queue.attempt('copilot', new AbortController().signal, 40, (signal) => new Promise((resolve) => signal.addEventListener('abort', () => { sawAbort = true; resolve(); }))), (error) => error.code === 'TIMEOUT');
   assert.ok(sawAbort, 'the work was told to stop');
@@ -188,7 +188,7 @@ test('a cancelled or timed-out CLI is killed straight away', async () => {
   setTimeout(() => controller.abort(new AiError('CANCELLED', 'Cancelled')), 200);
   await assert.rejects(running, (error) => error.code === 'CANCELLED');
   assert.ok(Date.now() - started < 5000, 'did not wait for the 30 s fake');
-  const queue = createQueue();
+  const queue = new AiQueue();
   await assert.rejects(queue.attempt('codex', new AbortController().signal, 300, (signal) => connectors.codex.answer(connected.codex, input, { signal })), (error) => error.code === 'TIMEOUT');
   setMode({});
 });

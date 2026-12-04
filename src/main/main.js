@@ -14,27 +14,27 @@ if (!IS_WINDOWS) {
   const extra = [shellPath, path.join(operatingSystem.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   process.env.PATH = [...new Set([...extra.join(':').split(':'), ...(process.env.PATH || '').split(':')].filter(Boolean))].join(':');
 }
-const ai = require('./ai');
-const { createAiService } = require('./lib/ai-service');
-const { openInTerminal } = require('./lib/launcher');
-const { createAttachments } = require('./lib/attachments');
-const { createReview, plain } = require('./lib/review');
-const TeamSetup = require('./lib/team-setup');
-const { createAssembler } = require('./lib/context-assembly');
-const { createContextService } = require('./lib/context-service');
-const { createHandoffService } = require('./lib/handoff-service');
-const HandoffModel = require('./lib/handoff-model');
-const { createAutomationService } = require('./lib/automation-service');
-const { createTaskActions } = require('./lib/automation-actions');
-const AutomationModel = require('./lib/automation-model');
-const { createTriggers } = require('./lib/automation-triggers');
-const AutomationApi = require('./lib/automation-api');
-const AutomationSchedule = require('./lib/automation-schedule');
-const AutomationEvents = require('./lib/automation-events');
-const { createAutomationBuilder } = require('./lib/automation-builder');
-const Sources = require('./ui/lib/sources');
-const services = require('./services');
-const Storage = require('./storage');
+const ai = require('./connector/AiConnectors');
+const { createAiService } = require('./services/AiService');
+const { openInTerminal } = require('./services/TerminalLauncher');
+const { createAttachments } = require('./services/AttachmentService');
+const { createReview, plain } = require('./services/ReviewService');
+const TeamSetup = require('./models/TeamSetup');
+const { createAssembler } = require('./services/ContextAssembler');
+const { createContextService } = require('./services/ContextService');
+const { createHandoffService } = require('./services/HandoffService');
+const HandoffModel = require('./models/Handoff');
+const { createAutomationService } = require('./services/AutomationEngine');
+const { createTaskActions } = require('./connector/TaskActions');
+const AutomationModel = require('./models/Automation');
+const { createTriggers } = require('./services/AutomationTriggers');
+const AutomationApi = require('./api/AutomationApi');
+const AutomationSchedule = require('./models/Schedule');
+const AutomationEvents = require('./models/AutomationEvent');
+const { createAutomationBuilder } = require('./services/AutomationBuilder');
+const Sources = require('../../ui/lib/sources');
+const services = require('./connector/AccountConnectors');
+const Storage = require('./models/Database');
 // The app was called GlassDesk: keep its data folder (sign-ins, links, settings) under the new name.
 // WORKMATE_DATA_DIR lets tests run beside a real copy without touching (or locking) its data.
 app.setPath('userData', process.env.WORKMATE_DATA_DIR || path.join(app.getPath('appData'), 'glassdesk'));
@@ -43,7 +43,8 @@ app.setPath('userData', process.env.WORKMATE_DATA_DIR || path.join(app.getPath('
 // must exit right here: it used to get far enough to start its own local server on the next port and
 // overwrite the dock's connection file before quitting, leaving the dock pointing at nothing.
 if (!app.requestSingleInstanceLock()) { app.exit(0); return; }
-const bridgeLib = require('./bridge');
+const bridgeLib = require('./api/BridgeServer');
+const Dates = require('./util/Dates');
 
 const ASANA_API = 'https://app.asana.com/api/1.0';
 // Smallest sizes that still show every title-bar button plus the Windows caption buttons (~140px)
@@ -104,14 +105,13 @@ async function asanaFetch(apiPath, requestOptions = {}, accessToken = decrypt(co
 // Everhour (time tracking): personal API key from the Everhour profile page
 // Today's date on this PC. Everhour files a timer under `userDate`; without it, it uses its own (UTC)
 // date, which for UTC+ time zones is still yesterday in the morning.
-const localDate = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 async function everhourFetch(apiPath, requestOptions = {}, key = decrypt(config.everhour?.key)) {
   if (!apiPath.startsWith('/')) throw new Error('Bad Everhour path');
   // every timer start (app, dock, Claude Code) goes through here: always file it under today's local date
   if (apiPath === '/timers' && requestOptions.method === 'POST') {
     const body = JSON.parse(requestOptions.body || '{}');
-    requestOptions = { ...requestOptions, body: JSON.stringify({ ...body, userDate: body.userDate || localDate() }) };
+    requestOptions = { ...requestOptions, body: JSON.stringify({ ...body, userDate: body.userDate || Dates.localDay() }) };
   }
   const response = await fetch('https://api.everhour.com' + apiPath, {
     ...requestOptions, headers: { ...requestOptions.headers, 'X-Api-Key': key, 'Content-Type': 'application/json' },
@@ -385,7 +385,7 @@ function setWidget(enabled) {
 
 // The UI is a static Next.js export served as app://desk/…; file:// would break its absolute /_next/ paths.
 // `electron . --dev` loads the Next dev server instead (npm run dev:ui).
-const UI_DIRECTORY = path.join(__dirname, 'ui', 'out');
+const UI_DIRECTORY = path.join(__dirname, '..', '..', 'ui', 'out');
 const DEV_UI = !app.isPackaged && process.argv.includes('--dev');
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 function serveUi() {

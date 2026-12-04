@@ -1,8 +1,8 @@
 // The main process's AI service: connects assistants, keeps routing and permissions, checks sign-in, and runs
 // every request through one queue with routing, fallback and cooldown. main.js wires its methods to IPC.
-const Routing = require('./ai-routing');
-const { AiError, toAiError, rests, fallsBack } = require('./ai-errors');
-const { createQueue } = require('./ai-queue');
+const Routing = require('../models/AiRouting');
+const { AiError, toAiError, rests, fallsBack } = require('../models/AiError');
+const AiQueue = require('./AiQueue');
 
 const REST_MILLISECONDS = 10 * 60 * 1000;
 const ANSWER_TIMEOUT = { claude: 3 * 60 * 1000, codex: 3 * 60 * 1000, copilot: 3 * 60 * 1000 };
@@ -14,7 +14,7 @@ const describe = (error) => {
   return /^[a-z]/.test(error.message) ? `${name} ${error.message}` : `${name}: ${error.message}`;
 };
 
-function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, aiCache, openTerminal, now = () => Date.now(), queue = createQueue({ now }) }) {
+function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, aiCache, openTerminal, now = () => Date.now(), queue = new AiQueue({ now }) }) {
   const aiConfig = () => getConfig().ai;
   const providers = () => Object.fromEntries(Routing.PROVIDER_IDS.filter((provider) => aiConfig()[provider]).map((provider) => [provider, aiConfig()[provider]]));
   const keyFor = (provider) => (provider === 'claude' && aiConfig().claude?.key ? decrypt(aiConfig().claude.key) : undefined);

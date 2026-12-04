@@ -11,14 +11,13 @@
 // Keys: "wmk_<id>_<secret>". Only a hash of the secret is kept; it's compared in constant time. Each key has a scope
 // (the automations it may start), can be revoked at any time, and is limited to RATE_PER_MINUTE requests.
 const crypto = require('crypto');
+const Secrets = require('../util/Secrets');
 
 const PREFIX = '/automations/v1/';
 const MAX_BODY = 32 * 1024;
 const RATE_PER_MINUTE = 30;
 const STATUS = { BAD_INPUT: 400, CONDITIONS: 422, BAD_STATE: 409, NOT_FOUND: 404, FORBIDDEN: 403, DISABLED: 403, UNATTENDED_OFF: 403, PAUSED: 503, RATE_LIMITED: 429, INVALID: 400 };
 
-const hashSecret = (secret) => crypto.createHash('sha256').update(String(secret)).digest('hex');
-const sameHash = (given, expected) => { const left = Buffer.from(String(given)), right = Buffer.from(String(expected)); return left.length === right.length && crypto.timingSafeEqual(left, right); };
 
 // a new key: the token is shown once; the credential (no secret) is what's stored
 function newCredential({ name, automations, now = Date.now() }) {
@@ -27,7 +26,7 @@ function newCredential({ name, automations, now = Date.now() }) {
   if (!scope.length) throw Object.assign(new Error('A key must name at least one automation it may start'), { code: 'BAD_INPUT' });
   const clean = String(name || '').trim().slice(0, 60);
   if (!clean) throw Object.assign(new Error('Name the key after the program that will use it'), { code: 'BAD_INPUT' });
-  return { token: `wmk_${id}_${secret}`, credential: { id, name: clean, hash: hashSecret(secret), automations: scope, createdAt: now, revokedAt: null, lastUsedAt: null } };
+  return { token: `wmk_${id}_${secret}`, credential: { id, name: clean, hash: Secrets.hash(secret), automations: scope, createdAt: now, revokedAt: null, lastUsedAt: null } };
 }
 // may this credential start this automation? (also asked by the engine before each step, so a revoked key stops its runs)
 const permits = (credential, definition) => !!credential && !credential.revokedAt && credential.automations.includes(definition.id);
@@ -41,7 +40,7 @@ function createAutomationApi({ engine, credentials, touch = () => {}, now = () =
     if (!match) return null;
     const credential = credentials().find((entry) => entry.id === match[1]);
     // the hash is compared even for an unknown id, so timing doesn't tell which ids exist
-    const ok = sameHash(hashSecret(match[2]), credential?.hash || '0'.repeat(64));
+    const ok = Secrets.same(Secrets.hash(match[2]), credential?.hash || '0'.repeat(64));
     return ok && credential && !credential.revokedAt ? credential : null;
   }
   function limited(id) {
@@ -92,4 +91,4 @@ function createAutomationApi({ engine, credentials, touch = () => {}, now = () =
   return { handle, authenticate };
 }
 
-module.exports = { createAutomationApi, newCredential, permits, hashSecret, PREFIX, MAX_BODY, RATE_PER_MINUTE };
+module.exports = { createAutomationApi, newCredential, permits, PREFIX, MAX_BODY, RATE_PER_MINUTE };

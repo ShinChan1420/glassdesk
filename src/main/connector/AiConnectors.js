@@ -57,7 +57,8 @@ You triage one email for a busy professional. You compare it with their open wor
 - Write in English, briefly and plainly.
 - Return one JSON object with exactly the fields above and nothing else.`;
 
-const { AiError, classify } = require('./lib/ai-errors');
+const { AiError, classify } = require('../models/AiError');
+const Json = require('../util/Json');
 
 // apiKey undefined = Claude Platform login: the SDK resolves the `ant auth login` profile
 // (or ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN if set) and refreshes the token itself.
@@ -226,13 +227,12 @@ const CLAUDE_HEADLESS_LOCK = ['--setting-sources', '', '--strict-mcp-config', '-
 const COPILOT_HEADLESS_LOCK = ['--disable-builtin-mcps', '--no-custom-instructions', '--disallow-temp-dir'];
 // --disable-builtin-mcps leaves the MCP servers you added yourself (~/.copilot/mcp-config.json, e.g. a GitHub server
 // that can open pull requests) and a trusted folder's .mcp.json. They're named one by one and turned off.
-const readJsonc = (file) => { try { return JSON.parse(fileSystem.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:"'\\])\/\/.*$/gm, '$1').replace(/,\s*([}\]])/g, '$1')); } catch { return null; } };
 function copilotMcpServers(cwd, home = process.env.COPILOT_HOME || path.join(operatingSystem.homedir(), '.copilot')) {
   const names = new Set();
   const add = (config) => Object.keys(config?.mcpServers || {}).forEach((name) => names.add(name));
-  add(readJsonc(path.join(home, 'mcp-config.json')));
+  add(Json.readJsonc(path.join(home, 'mcp-config.json')));
   for (let directory = cwd ? path.resolve(cwd) : null; directory;) {
-    add(readJsonc(path.join(directory, '.mcp.json'))); add(readJsonc(path.join(directory, '.github', 'mcp.json')));
+    add(Json.readJsonc(path.join(directory, '.mcp.json'))); add(Json.readJsonc(path.join(directory, '.github', 'mcp.json')));
     const parent = path.dirname(directory);
     directory = parent === directory ? null : parent;
   }

@@ -1,7 +1,7 @@
 // Team setup file: shares the once-per-company app registrations, never anyone's sign-in.
 const test = require('node:test');
 const assert = require('node:assert');
-const { exportSetup, parseSetup, applySetup } = require('../lib/team-setup');
+const { exportSetup, parseSetup, applySetup } = require('../src/main/models/TeamSetup');
 
 const config = {
   google: { clientId: '123-abc.apps.googleusercontent.com', secret: 'enc:GOCSPX-secretvalue12' },

@@ -1,7 +1,7 @@
 // Reads everything a task's context is built from: the Asana task or Jira issue, the emails linked to it, the code
 // items linked to it, and the AI reads of those emails. Returns what lib/context-model.js merge() expects.
 // Each source is read on its own: one that fails is reported as failed and the others still come through.
-const htmlText = (html) => String(html || '').replace(/<(br|\/p|\/div|\/li)[^>]*>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\n{3,}/g, '\n\n').trim();
+const Html = require('../util/Html');
 const day = (date) => (date ? new Date(date).toISOString().slice(0, 10) : '');
 const COMMENTS_KEPT = 20;
 const CODE_KIND = { pr: 'Pull request', issue: 'Issue', run: 'Pipeline run' };
@@ -34,14 +34,14 @@ function createAssembler({ asana, jira, emailSummary, aiReadFor, linkedThreads, 
     ]);
     const fields = issue.fields || {}, items = [], gaps = [];
     items.push({ id: 's:task:status', section: 'evidence', text: [`Status: ${fields.status?.name || 'unknown'}`, fields.duedate ? `due ${fields.duedate}` : 'no due date', `assigned to ${fields.assignee?.displayName || 'nobody'}`, fields.priority ? `priority ${fields.priority.name}` : ''].filter(Boolean).join(' · ') });
-    const description = htmlText(issue.renderedFields?.description);
+    const description = Html.toText(issue.renderedFields?.description);
     items.push({ id: 's:task:description', section: 'evidence', text: description ? `Description: ${description}` : 'Description: (none)' });
     for (const link of fields.issuelinks || []) {
       const blocker = link.inwardIssue && /block/i.test(link.type?.inward || '') ? link.inwardIssue : null;
       if (blocker && blocker.fields?.status?.statusCategory?.key !== 'done') items.push({ id: `s:task:dep:${blocker.key}`, section: 'blockers', text: `Blocked by ${blocker.key} "${blocker.fields?.summary || ''}" (${blocker.fields?.status?.name || 'open'})` });
     }
     const comments = (commentPage.comments || []).slice().reverse();
-    for (const comment of comments) items.push({ id: `s:task:comment:${comment.id}`, section: 'evidence', text: `Comment by ${comment.author?.displayName || 'Jira'} on ${day(comment.created)}: ${htmlText(comment.renderedBody) || ''}` });
+    for (const comment of comments) items.push({ id: `s:task:comment:${comment.id}`, section: 'evidence', text: `Comment by ${comment.author?.displayName || 'Jira'} on ${day(comment.created)}: ${Html.toText(comment.renderedBody) || ''}` });
     if ((commentPage.total || 0) > comments.length) gaps.push(`Only the newest ${comments.length} of ${commentPage.total} comments are included`);
     return { title: `${key} ${fields.summary || ''}`.trim(), source: { kind: 'task', label: `Jira issue ${key}`, ref: issue.self ? `${new URL(issue.self).origin}/browse/${key}` : '', projects: fields.project?.name ? [fields.project.name] : [] }, items, gaps };
   }
@@ -87,4 +87,4 @@ function createAssembler({ asana, jira, emailSummary, aiReadFor, linkedThreads, 
   };
 }
 
-module.exports = { createAssembler, htmlText };
+module.exports = { createAssembler };

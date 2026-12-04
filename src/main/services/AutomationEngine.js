@@ -11,8 +11,10 @@
 //     outcome is unknown (timeout, crash) is checked with the service before anything is retried
 //   - approval is bound to the exact payload: if what would be sent differs from what you approved, it asks again
 const crypto = require('crypto');
-const Model = require('./automation-model');
-const Completion = require('./automation-completion');
+const Model = require('../models/Automation');
+const Completion = require('../models/CompletionRecord');
+const Json = require('../util/Json');
+const PromptData = require('../util/PromptData');
 
 const MAX_CONCURRENT = 2;
 const WRITE_TIMEOUT = 60 * 1000;
@@ -188,8 +190,8 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   function askRequest(run, definition, step, provider) {
     const share = shareFor(definition, provider);
     const shown = contextFor(run, definition, share);
-    const prompt = [`<instructions>\n${step.instructions}\n</instructions>`, Model.dataBlock('inputs', JSON.stringify(run.inputs, null, 2)),
-      Model.dataBlock('event', JSON.stringify(eventFor(run.event, share))), Model.dataBlock('context', shown.text)].join('\n\n');
+    const prompt = [`<instructions>\n${step.instructions}\n</instructions>`, PromptData.block('inputs', JSON.stringify(run.inputs, null, 2)),
+      PromptData.block('event', JSON.stringify(eventFor(run.event, share))), PromptData.block('context', shown.text)].join('\n\n');
     return { share, contextRevision: shown.revision, request: { system: Model.ASK_SYSTEM, prompt, schema: Model.Answer, jsonSchema: Model.ANSWER_JSON_SCHEMA, access: 'none', unattended: true } };
   }
   // The exact payload of a step: what an approval is bound to, and what is sent
@@ -243,7 +245,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
         const payload = payloadOf(run, definition, step, index);
         if (step.optional && emptyPayload(payload)) { run = saveRun(run, { cursor: index + 1, steps: stepPatch(run, index, { status: 'skipped', note: 'Nothing to do' }) }); continue; }
         // approval: bound to the version and the exact payload; anything different asks again
-        const hash = Model.payloadHash(payload);
+        const hash = Json.hash(payload);
         if (Model.needsApproval(definition, step) && !run.test) {
           const approval = run.approvals[index];
           if (!(approval?.decision === 'approved' && approval.payloadHash === hash && approval.version === run.version)) {
@@ -315,7 +317,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   // pending (recorded, checkpointed) → attempted (checkpointed, then sent) → confirmed | failed | uncertain.
   // A write that is already attempted, uncertain or confirmed is never sent again from here.
   async function perform(run, definition, index, payload) {
-    const key = `${run.id}:${index}`, hash = Model.payloadHash(payload), action = actions[payload.type];
+    const key = `${run.id}:${index}`, hash = Json.hash(payload), action = actions[payload.type];
     if (!action) throw new Model.AutomationError('UNSUPPORTED', `${Model.STEP_TYPES[payload.type]?.label || payload.type} isn't available`);
     let intent = storage.actionIntent(key);
     if (intent && ['confirmed', 'simulated'].includes(intent.state)) return { ...intent.result, intent: intent.state };

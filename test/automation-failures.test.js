@@ -4,9 +4,9 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Storage = require('../storage');
-const { createAutomationService } = require('../lib/automation-service');
-const { createTriggers } = require('../lib/automation-triggers');
+const Storage = require('../src/main/models/Database');
+const { createAutomationService } = require('../src/main/services/AutomationEngine');
+const { createTriggers } = require('../src/main/services/AutomationTriggers');
 
 async function world({ unattended = true } = {}) {
   const storage = await Storage.open({ file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wm-fail-')), 'test.db'), encryptBytes: (bytes) => bytes, decryptBytes: (bytes) => bytes, writeDelay: 60000 });

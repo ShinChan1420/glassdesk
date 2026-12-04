@@ -6,12 +6,12 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Storage = require('../storage');
-const Schedule = require('../lib/automation-schedule');
-const { createAutomationService } = require('../lib/automation-service');
-const { createTriggers } = require('../lib/automation-triggers');
-const Api = require('../lib/automation-api');
-const bridgeLib = require('../bridge');
+const Storage = require('../src/main/models/Database');
+const Schedule = require('../src/main/models/Schedule');
+const { createAutomationService } = require('../src/main/services/AutomationEngine');
+const { createTriggers } = require('../src/main/services/AutomationTriggers');
+const Api = require('../src/main/api/AutomationApi');
+const bridgeLib = require('../src/main/api/BridgeServer');
 
 const HOUR = 3600000, DAY = 24 * HOUR;
 const iso = (instant) => new Date(instant).toISOString();

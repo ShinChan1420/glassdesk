@@ -1,7 +1,8 @@
 // Conversation only: this service can propose definitions, never save, enable or execute an automation.
 const crypto = require('crypto');
 const { z } = require('zod');
-const Model = require('./automation-model');
+const Model = require('../models/Automation');
+const PromptData = require('../util/PromptData');
 const Reply = z.object({
   message: z.string().min(1).max(6000),
   definition: z.string().max(24000).describe('A JSON automation definition, or an empty string while asking questions'),
@@ -32,7 +33,7 @@ function createAutomationBuilder({ storage, ai, providers = () => null, now = ()
         signal: controller.signal, data: [], timeoutMilliseconds: 120000,
         request: (candidate) => {
           const prompt = `Supported example: ${JSON.stringify(Model.NEW_DEFINITION)}\nStep types: ${JSON.stringify(Model.STEP_TYPES)}\nEntry points: ${JSON.stringify(Model.ENTRY_POINTS)}\nInputs: task, text, number, boolean, choice. Conditions: equals, contains, exists, in. Task targets: Asana numeric ID or jira:KEY-1 or jira:KEY-*.\n` +
-            Model.dataBlock('conversation', JSON.stringify(chat.messages)) + '\n' + Model.dataBlock('draft', JSON.stringify(chat.draft));
+            PromptData.block('conversation', JSON.stringify(chat.messages)) + '\n' + PromptData.block('draft', JSON.stringify(chat.draft));
           chat.attempts.push({ at: now(), provider: candidate.provider, model: candidate.model || 'default', system: SYSTEM, prompt, status: 'requested' });
           persist(chat); // record the exact content before handing it to a connector
           return { system: SYSTEM, prompt, schema: Reply, jsonSchema: JSON.stringify(schema), access: 'none', unattended: true };

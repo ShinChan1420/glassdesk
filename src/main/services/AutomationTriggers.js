@@ -5,8 +5,8 @@
 // computer is asleep or Workmate Desk is closed; when it's back, each schedule's missed-run policy decides.
 // Each schedule keeps a cursor (when it was last checked) in the database, and each slot is one run (its idempotency
 // key), so a restart or a second check never runs a slot twice.
-const Schedule = require('./automation-schedule');
-const Events = require('./automation-events');
+const Schedule = require('../models/Schedule');
+const Events = require('../models/AutomationEvent');
 
 const HEARTBEAT = 60 * 1000; // checked at least this often, so a wake from sleep is noticed within a minute
 

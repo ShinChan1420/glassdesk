@@ -2,7 +2,7 @@ const assert = require('assert');
 const fileSystem = require('fs');
 const path = require('path');
 const operatingSystem = require('os');
-const Storage = require('./storage');
+const Storage = require('../src/main/models/Database');
 
 // stand-in for safeStorage: reversible, and leaves no plain text in the file
 const encryptBytes = (bytes) => Buffer.from(bytes.toString('base64').split('').reverse().join(''));

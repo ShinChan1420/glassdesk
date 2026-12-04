@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Storage = require('../storage');
-const Model = require('../lib/automation-model');
-const { createAutomationBuilder } = require('../lib/automation-builder');
+const Storage = require('../src/main/models/Database');
+const Model = require('../src/main/models/Automation');
+const { createAutomationBuilder } = require('../src/main/services/AutomationBuilder');
 
 async function fixture(answer) {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wm-builder-')), 'test.db');

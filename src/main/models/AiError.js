@@ -15,17 +15,24 @@ class AiError extends Error {
 const RESTS = new Set(['MISSING', 'SIGNED_OUT', 'QUOTA', 'TIMEOUT', 'FAILED']);
 const FALLS_BACK = new Set([...RESTS, 'BAD_OUTPUT', 'UNSUPPORTED', 'FORBIDDEN']);
 
-// CLI output and API errors in words -> a code. Order matters: "401 unauthorized" is a sign-in problem, not a crash.
-function classify(text) {
-  const message = String(text || '');
-  if (/not (logged|signed) in|log ?in required|please (log|sign) ?in|unauthori[sz]ed|\b401\b|invalid api key|authenticat|expired token|token (has )?expired|re-?authenticate/i.test(message)) return 'SIGNED_OUT';
-  if (/quota|rate.?limit|\b429\b|usage limit|too many requests|credit balance|overloaded/i.test(message)) return 'QUOTA';
-  return 'FAILED';
-}
-
 const toAiError = (error, provider) => {
   if (error instanceof AiError) { error.provider ||= provider; return error; }
-  return new AiError(classify(error?.message), error?.message || String(error), { provider });
+  return new AiError(AiErrors.classify(error?.message), error?.message || String(error), { provider });
 };
 
-module.exports = { AiError, classify, toAiError, rests: (code) => RESTS.has(code), fallsBack: (code) => FALLS_BACK.has(code) };
+class AiErrors {
+  static AiError = AiError;
+  static toAiError = toAiError;
+  static rests = (code) => RESTS.has(code);
+  static fallsBack = (code) => FALLS_BACK.has(code);
+
+  // CLI output and API errors in words -> a code. Order matters: "401 unauthorized" is a sign-in problem, not a crash.
+  static classify(text) {
+    const message = String(text || '');
+    if (/not (logged|signed) in|log ?in required|please (log|sign) ?in|unauthori[sz]ed|\b401\b|invalid api key|authenticat|expired token|token (has )?expired|re-?authenticate/i.test(message)) return 'SIGNED_OUT';
+    if (/quota|rate.?limit|\b429\b|usage limit|too many requests|credit balance|overloaded/i.test(message)) return 'QUOTA';
+    return 'FAILED';
+  }
+}
+
+module.exports = AiErrors;
