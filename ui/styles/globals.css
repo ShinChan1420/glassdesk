@@ -892,3 +892,11 @@ li.done .wizard-number { background: var(--green); color: #fff; box-shadow: none
 .wizard-summary li { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 13px; }
 .wizard-summary li svg { width: 13px; height: 13px; color: var(--green); }
 .wizard-summary li .muted { margin-left: auto; }
+
+/* the team setup question when setup opens: asks once, then goes after a few seconds (the bar shows how long is left) */
+.wizard-team { align-self: flex-start; margin-top: auto; font-size: 12px; }
+.wizard-prompt { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 50; width: min(460px, calc(100% - 32px)); padding: 16px 18px 14px; border-radius: 16px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; animation: wizard-prompt-in .25s ease-out; }
+.wizard-prompt p { margin: 4px 0 0; }
+.wizard-prompt-timer { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--blue); transform-origin: left; animation-name: wizard-prompt-timer; animation-timing-function: linear; animation-fill-mode: forwards; }
+@keyframes wizard-prompt-in { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes wizard-prompt-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }

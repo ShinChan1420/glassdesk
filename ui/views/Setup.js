@@ -280,16 +280,19 @@ function CalendarMilestones() {
 
 // The once-per-company part of setup, from a file IT or a colleague exported. Sign-ins stay personal.
 const SERVICE_NAME = { google: 'Gmail', microsoft: 'Outlook', salesforce: 'Salesforce', jira: 'Jira' };
+// a team setup file: fills in the company's app registrations, so you only sign in. True when one was imported.
+export async function importTeamSetup() {
+  const result = await api.teamImport();
+  if (!result) return false;
+  const { teamFilled, ...config } = result;
+  state.config = config; state.teamImports = (state.teamImports || 0) + 1; render();
+  toast(`Filled in ${teamFilled.map((service) => SERVICE_NAME[service]).join(', ')}. Now sign in.`);
+  return true;
+}
 function TeamImport() {
   return <div className="card glass"><div className="row" style={{ marginTop: 0 }}>
     <span><b>Got a team setup file?</b><br /><span className="muted">If IT or a colleague already set up Workmate Desk, import their file: it fills in the Google, Microsoft, Salesforce and Jira details below, so you only need to sign in.</span></span>
-    <BusyButton className="btn primary" busy="Opening…" onClick={async () => {
-      const result = await api.teamImport();
-      if (!result) return;
-      const { teamFilled, ...config } = result;
-      state.config = config; state.teamImports = (state.teamImports || 0) + 1; render();
-      toast(`Filled in ${teamFilled.map((service) => SERVICE_NAME[service]).join(', ')}. Now sign in below.`);
-    }}>Import</BusyButton></div></div>;
+    <BusyButton className="btn primary" busy="Opening…" onClick={importTeamSetup}>Import</BusyButton></div></div>;
 }
 function TeamShare() {
   return <Card badge="⇪" badgeClassName="look" title="Team setup" subtitle="Save your company's app registrations to a file colleagues can import on their first screen">
