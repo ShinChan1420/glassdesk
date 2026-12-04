@@ -1,0 +1,224 @@
+// Pure normalizers that turn Gmail, Outlook and Jira data into the shapes the app already uses.
+// Shared by the renderer (window.Sources) and the node test.
+(function (root) {
+  // Thread ids are only unique inside one mailbox, so every mail key carries its account.
+  const mailKey = (accountId, threadId) => `${accountId}|${threadId}`;
+  const addressOf = (from) => ((from.match(/<([^>]+)>/) || [, from])[1] || '').trim().toLowerCase();
+  const nameOf = (from) => from.replace(/<[^>]+>/, '').replace(/"/g, '').trim() || addressOf(from);
+  const header = (message, name) => message.payload?.headers?.find((headerEntry) => headerEntry.name.toLowerCase() === name.toLowerCase())?.value || '';
+
+  function email(account, fields) {
+    return { ...fields, accountId: account.id, provider: account.provider, mailbox: account.email, key: mailKey(account.id, fields.threadId), fromAddress: addressOf(fields.from), fromName: nameOf(fields.from) };
+  }
+
+  function gmailEmail(account, message, decode = (text) => text) {
+    return email(account, {
+      id: message.id, threadId: message.threadId, from: header(message, 'From'), subject: header(message, 'Subject') || '(no subject)',
+      date: new Date(+message.internalDate), snippet: decode(message.snippet), labelIds: message.labelIds || [],
+      webUrl: `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(account.email)}#all/${message.threadId}`,
+    });
+  }
+
+  const addressLine = (recipient) => (recipient?.emailAddress ? `${recipient.emailAddress.name ? `"${recipient.emailAddress.name}" ` : ''}<${recipient.emailAddress.address || ''}>` : '');
+
+  // Outlook flags expressed as the Gmail labels the urgency scorer already understands
+  function outlookLabels(message) {
+    const labels = [];
+    if (!message.isRead) labels.push('UNREAD');
+    if (message.importance === 'high') labels.push('IMPORTANT');
+    if (message.flag?.flagStatus === 'flagged') labels.push('STARRED');
+    if (message.inferenceClassification === 'other') labels.push('CATEGORY_PROMOTIONS'); // Focused Inbox "Other"
+    return labels;
+  }
+
+  function outlookEmail(account, message) {
+    return email(account, {
+      id: message.id, threadId: message.conversationId, from: addressLine(message.from), subject: message.subject || '(no subject)',
+      date: new Date(message.receivedDateTime), snippet: message.bodyPreview || '', labelIds: outlookLabels(message), webUrl: message.webLink || 'https://outlook.office.com/mail/',
+    });
+  }
+
+  // a Jira issue in the shape of an Asana task, so Focus, calendar, linking and the AI treat both alike
+  function jiraTask(site, issue) {
+    const fields = issue.fields || {};
+    return {
+      gid: `jira:${issue.key}`, key: issue.key, source: 'jira', name: `${issue.key} ${fields.summary || ''}`.trim(),
+      due_on: fields.duedate || null, modified_at: fields.updated || null, notes: '',
+      projects: fields.project ? [{ gid: `jira:${fields.project.key}`, name: fields.project.name }] : [],
+      permalink_url: `${site}/browse/${issue.key}`, status: fields.status?.name || '', statusCat: fields.status?.statusCategory?.key || '',
+      assignee: fields.assignee ? { name: fields.assignee.displayName } : null, priority: fields.priority?.name || '',
+    };
+  }
+
+  // Atlassian Document Format for a plain-text comment: one paragraph per non-empty line
+  const toAtlassianDocument = (text) => ({
+    type: 'doc', version: 1,
+    content: String(text).split(/\r?\n/).filter((line) => line.trim()).map((line) => ({ type: 'paragraph', content: [{ type: 'text', text: line }] })),
+  });
+
+  // SOQL string literal escaping; LIKE also needs its wildcards escaped
+  const soql = (value) => String(value).replace(/[\\']/g, (character) => '\\' + character).replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+  const soqlLike = (value) => soql(value).replace(/[%_]/g, (character) => '\\' + character);
+  const isSalesforceId = (value) => /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(String(value || ''));
+
+  // ---------- code hosts: pull requests, pipeline runs and issues from GitHub, Bitbucket and Azure DevOps, in one shape ----------
+  const lower = (value) => String(value ?? '').toLowerCase();
+  const PR_STATUSES = ['Review requested', 'Changes requested', 'Checks failing', 'Approved', 'Open', 'Draft', 'Merged', 'Closed'];
+  const RUN_STATUSES = ['Running', 'Queued', 'Failed', 'Succeeded', 'Cancelled'];
+
+  // task references in a title, branch or description: Jira keys, Asana task links, Azure Boards AB#123
+  const JIRA_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
+  const ASANA_TASK = /app\.asana\.com\/(?:0\/\d+\/(\d+)|1\/\d+\/(?:[a-z]+\/\d+\/)*task\/(\d+))/g;
+  const AZURE_BOARDS = /\bAB#(\d+)\b/g;
+  function linkedRefs(text) {
+    const refs = new Set();
+    for (const [issueKey] of text.matchAll(JIRA_KEY)) refs.add(`jira:${issueKey}`);
+    for (const match of text.matchAll(ASANA_TASK)) refs.add(match[1] || match[2]);
+    for (const [, workItemId] of text.matchAll(AZURE_BOARDS)) refs.add(`azure:${workItemId}`);
+    return [...refs];
+  }
+  const codeItem = (fields) => ({ comments: null, author: '', branch: '', target: '', created: null, reviewers: [], checks: null, text: '', type: '', due: null, ...fields, links: linkedRefs(`${fields.title} ${fields.branch || ''} ${fields.text || ''}`) });
+
+  // what needs you comes first: a review asked of you outranks the pull request's own state
+  function pullRequestStatus({ merged, closed, reviewRequested, draft, changesRequested, checksFailing, approved }) {
+    if (merged) return 'Merged';
+    if (closed) return 'Closed';
+    if (reviewRequested) return 'Review requested';
+    if (draft) return 'Draft';
+    if (changesRequested) return 'Changes requested';
+    if (checksFailing) return 'Checks failing';
+    return approved ? 'Approved' : 'Open';
+  }
+
+  const REVIEW_STATE = { approved: 'approved', changes_requested: 'changes' };
+  const CHECKS = { success: 'passed', failure: 'failed', error: 'failed', pending: 'running', expected: 'running', successful: 'passed', failed: 'failed', inprogress: 'running', stopped: 'failed' };
+  function githubPullRequest(node, reviewRequested, login = '') {
+    const repo = node.repository.nameWithOwner, checks = lower(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state), decision = lower(node.reviewDecision);
+    const reviewed = new Map((node.latestReviews?.nodes || []).map((review) => [review.author?.login, REVIEW_STATE[lower(review.state)] || 'pending']));
+    (node.reviewRequests?.nodes || []).forEach((request) => { const who = request.requestedReviewer; const name = who?.login || who?.name; if (name && !reviewed.has(name)) reviewed.set(name, 'pending'); });
+    return codeItem({
+      id: `github:pr:${repo}#${node.number}`, host: 'github', kind: 'pr', number: node.number, title: node.title, repo, url: node.url, updated: node.updatedAt, mine: !!login && lower(node.author?.login) === lower(login),
+      created: node.createdAt, target: node.baseRefName || '', reviewers: [...reviewed].filter(([name]) => name).map(([name, reviewState]) => ({ name, state: reviewState })), checks: CHECKS[checks] || null,
+      author: node.author?.login || '', branch: node.headRefName || '', text: node.body || '', comments: (node.comments?.totalCount || 0) + (node.reviews?.totalCount || 0),
+      status: pullRequestStatus({ merged: node.merged, closed: lower(node.state) === 'closed', reviewRequested, draft: node.isDraft, changesRequested: decision === 'changes_requested', checksFailing: checks === 'failure' || checks === 'error', approved: decision === 'approved' }),
+      ref: { repo, number: node.number },
+    });
+  }
+
+  function githubIssue(node) {
+    const repo = node.repository.nameWithOwner;
+    return codeItem({
+      id: `github:issue:${repo}#${node.number}`, host: 'github', kind: 'issue', number: node.number, title: node.title, repo, url: node.url, updated: node.updatedAt,
+      author: node.author?.login || '', text: node.body || '', comments: node.comments?.totalCount || 0, status: lower(node.state) === 'closed' ? 'Closed' : 'Open', ref: { repo, number: node.number },
+    });
+  }
+
+  const GITHUB_RUN = { in_progress: 'Running', queued: 'Queued', waiting: 'Queued', requested: 'Queued', pending: 'Queued' };
+  const GITHUB_CONCLUSION = { success: 'Succeeded', neutral: 'Succeeded', skipped: 'Succeeded', cancelled: 'Cancelled' }; // anything else is a failure
+  function githubRun(run) {
+    return codeItem({
+      id: `github:run:${run.id}`, host: 'github', kind: 'run', number: run.run_number, title: `${run.name || 'Workflow'} #${run.run_number}`, repo: run.repository?.full_name || '',
+      url: run.html_url, updated: run.updated_at, author: run.actor?.login || '', branch: run.head_branch || '', text: run.display_title || '',
+      status: lower(run.status) === 'completed' ? GITHUB_CONCLUSION[lower(run.conclusion)] || 'Failed' : GITHUB_RUN[lower(run.status)] || 'Running',
+    });
+  }
+
+  // buildStates: the pull request's build statuses, read separately because the list doesn't carry them
+  function bitbucketPullRequest(pullRequest, userUuid, buildStates = []) {
+    const repo = pullRequest.destination?.repository?.full_name || '', participants = pullRequest.participants || [], state = lower(pullRequest.state);
+    const builds = buildStates.map((buildState) => CHECKS[lower(buildState)]), checks = ['failed', 'running', 'passed'].find((result) => builds.includes(result)) || null;
+    const me = participants.find((participant) => participant.user?.uuid === userUuid);
+    return codeItem({
+      id: `bitbucket:pr:${repo}#${pullRequest.id}`, host: 'bitbucket', kind: 'pr', number: pullRequest.id, title: pullRequest.title, repo, url: pullRequest.links?.html?.href || '',
+      updated: pullRequest.updated_on, author: pullRequest.author?.display_name || '', branch: pullRequest.source?.branch?.name || '', text: pullRequest.description || '', comments: pullRequest.comment_count ?? null,
+      created: pullRequest.created_on || null, target: pullRequest.destination?.branch?.name || '', checks, mine: !!userUuid && pullRequest.author?.uuid === userUuid,
+      reviewers: participants.filter((participant) => lower(participant.role) === 'reviewer').map((participant) => ({ name: participant.user?.display_name || '', state: participant.approved ? 'approved' : lower(participant.state) === 'changes_requested' ? 'changes' : 'pending' })),
+      status: pullRequestStatus({
+        merged: state === 'merged', closed: state === 'declined' || state === 'superseded', reviewRequested: lower(me?.role) === 'reviewer' && !me.approved && !me.state, draft: pullRequest.draft, checksFailing: checks === 'failed',
+        changesRequested: participants.some((participant) => lower(participant.state) === 'changes_requested'), approved: participants.some((participant) => participant.approved),
+      }),
+      ref: { repo, id: pullRequest.id },
+    });
+  }
+
+  const BITBUCKET_RESULT = { successful: 'Succeeded', stopped: 'Cancelled' };
+  function bitbucketPipeline(pipeline, repo) {
+    const stateName = lower(pipeline.state?.name);
+    return codeItem({
+      id: `bitbucket:run:${repo}#${pipeline.build_number}`, host: 'bitbucket', kind: 'run', number: pipeline.build_number, title: `Pipeline #${pipeline.build_number}`, repo,
+      url: `https://bitbucket.org/${repo}/pipelines/results/${pipeline.build_number}`, updated: pipeline.completed_on || pipeline.created_on,
+      author: pipeline.creator?.display_name || '', branch: pipeline.target?.ref_name || '',
+      status: stateName === 'completed' ? BITBUCKET_RESULT[lower(pipeline.state.result?.name)] || 'Failed' : stateName === 'pending' ? 'Queued' : 'Running',
+    });
+  }
+
+  const withoutRefsHeads = (refName) => String(refName || '').replace(/^refs\/heads\//, '');
+  function azurePullRequest(pullRequest, org, userId, comments = null) {
+    const project = pullRequest.repository?.project?.name || '', repoName = pullRequest.repository?.name || '', reviewers = pullRequest.reviewers || [], status = lower(pullRequest.status);
+    const me = reviewers.find((reviewer) => lower(reviewer.id) === lower(userId));
+    return codeItem({
+      id: `azure:pr:${pullRequest.pullRequestId}`, host: 'azure', kind: 'pr', number: pullRequest.pullRequestId, title: pullRequest.title, repo: `${project}/${repoName}`,
+      url: `https://dev.azure.com/${org}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repoName)}/pullrequest/${pullRequest.pullRequestId}`,
+      updated: pullRequest.closedDate || pullRequest.creationDate, author: pullRequest.createdBy?.displayName || '', branch: withoutRefsHeads(pullRequest.sourceRefName), text: pullRequest.description || '',
+      created: pullRequest.creationDate || null, target: withoutRefsHeads(pullRequest.targetRefName), comments, mine: lower(pullRequest.createdBy?.id) === lower(userId),
+      reviewers: reviewers.map((reviewer) => ({ name: reviewer.displayName || '', state: reviewer.vote > 0 ? 'approved' : reviewer.vote < 0 ? 'changes' : 'pending' })),
+      status: pullRequestStatus({
+        merged: status === 'completed', closed: status === 'abandoned', reviewRequested: !!me && !me.vote, draft: pullRequest.isDraft,
+        changesRequested: reviewers.some((reviewer) => reviewer.vote < 0), approved: reviewers.some((reviewer) => reviewer.vote > 0),
+      }),
+      ref: { project, repoId: pullRequest.repository?.id, id: pullRequest.pullRequestId },
+    });
+  }
+
+  const AZURE_RESULT = { succeeded: 'Succeeded', partiallysucceeded: 'Succeeded', canceled: 'Cancelled' };
+  const AZURE_BUILD = { notstarted: 'Queued', postponed: 'Queued', inprogress: 'Running', cancelling: 'Cancelled' };
+  function azureBuild(build) {
+    return codeItem({
+      id: `azure:run:${build.id}`, host: 'azure', kind: 'run', number: build.id, title: `${build.definition?.name || 'Pipeline'} ${build.buildNumber || ''}`.trim(), repo: build.project?.name || '',
+      url: build._links?.web?.href || '', updated: build.finishTime || build.startTime || build.queueTime, author: build.requestedFor?.displayName || '', branch: withoutRefsHeads(build.sourceBranch),
+      status: lower(build.status) === 'completed' ? AZURE_RESULT[lower(build.result)] || 'Failed' : AZURE_BUILD[lower(build.status)] || 'Running',
+    });
+  }
+
+  function azureWorkItem(workItem, org) {
+    const fields = workItem.fields || {}, project = fields['System.TeamProject'] || '';
+    return codeItem({
+      id: `azure:${workItem.id}`, host: 'azure', kind: 'issue', number: workItem.id, title: fields['System.Title'] || '', repo: project, type: fields['System.WorkItemType'] || '',
+      url: `https://dev.azure.com/${org}/${encodeURIComponent(project)}/_workitems/edit/${workItem.id}`, updated: fields['System.ChangedDate'], status: fields['System.State'] || '',
+      due: fields['Microsoft.VSTS.Scheduling.DueDate'] || fields['Microsoft.VSTS.Scheduling.TargetDate'] || null, ref: { project, id: workItem.id, type: fields['System.WorkItemType'] || '' },
+    });
+  }
+
+  // ---------- status comments on tasks: {placeholders} filled in, [label](url) turned into real links ----------
+  const fillTemplate = (template, values) => String(template).replace(/\{(\w+)\}/g, (whole, name) => (name in values ? values[name] : whole));
+  const LINK = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  const lineParts = (line) => {
+    const parts = []; let last = 0;
+    for (const match of line.matchAll(LINK)) {
+      if (match.index > last) parts.push({ text: line.slice(last, match.index) });
+      parts.push({ text: match[1], href: match[2] }); last = match.index + match[0].length;
+    }
+    if (last < line.length) parts.push({ text: line.slice(last) });
+    return parts;
+  };
+  const escapeXml = (text) => String(text).replace(/[&<>"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[character]));
+  const asanaHtml = (text) => `<body>${String(text).split(/\r?\n/).map((line) => lineParts(line).map((part) => (part.href ? `<a href="${escapeXml(part.href)}">${escapeXml(part.text)}</a>` : escapeXml(part.text))).join('')).join('\n')}</body>`;
+  const atlassianWithLinks = (text) => ({
+    type: 'doc', version: 1,
+    content: String(text).split(/\r?\n/).filter((line) => line.trim()).map((line) => ({ type: 'paragraph', content: lineParts(line).map((part) => (part.href ? { type: 'text', text: part.text, marks: [{ type: 'link', attrs: { href: part.href } }] } : { type: 'text', text: part.text })) })),
+  });
+
+  // a rotating check through a long list: re-read the list only once a full pass is done, so every entry gets its turn
+  const needsRelist = (sweep, now, relistEvery) => !sweep.all.length || (sweep.next === 0 && now - sweep.listedAt > relistEvery);
+  const nextBatch = (list, cursor, size) => {
+    const start = cursor < list.length ? cursor : 0;
+    return { batch: list.slice(start, start + size), next: start + size >= list.length ? 0 : start + size };
+  };
+
+  const api = {
+    needsRelist, nextBatch, fillTemplate, asanaHtml, atlassianWithLinks,
+    mailKey, gmailEmail, outlookEmail, outlookLabels, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
+    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
+  };
+  if (typeof module !== 'undefined') module.exports = api; else root.Sources = api;
+})(this);
