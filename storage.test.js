@@ -39,7 +39,7 @@ const decryptBytes = (encrypted) => Buffer.from(encrypted.toString().split('').r
   fileSystem.writeFileSync(brokenConfig, '{ half written');
   const fresh = await Storage.open({ file: path.join(brokenFolder, 'workmate-desk.db'), legacy: { config: brokenConfig }, encryptBytes, decryptBytes });
   assert.deepStrictEqual(fresh.readSettings(), {});
-  assert.ok(!fileSystem.existsSync(brokenConfig) && fileSystem.readdirSync(brokenFolder).some((name) => name.startsWith('config.json.unreadable-')));
+  assert.ok(!fileSystem.existsSync(brokenConfig) && fresh.setAside.includes('config.json.unreadable-') && fileSystem.existsSync(fresh.setAside));
   fileSystem.rmSync(brokenFolder, { recursive: true, force: true });
 
   fileSystem.rmSync(folder, { recursive: true, force: true });

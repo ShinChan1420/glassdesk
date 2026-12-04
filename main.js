@@ -752,6 +752,7 @@ app.whenReady().then(async () => {
   const helper = await moveSavedSettings();
   createWindow();
   helper?.destroy();
+  if (storage.setAside) dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Workmate Desk', message: 'Your old settings file could not be read, so Workmate Desk started fresh.', detail: `It is kept, unchanged, as ${storage.setAside}. Send it to whoever looks after Workmate Desk if you need it recovered; otherwise delete it.` });
 });
 app.on('before-quit', () => { quitting = true; });
 app.on('will-quit', () => storage?.flush());

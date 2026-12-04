@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { state, api, render, store, toast, errorText, BusyButton, classNames, icons, providerName, openLink } from '../lib/core';
 import { leaveSetup, setTheme, applyTheme, setMuted, rescore, contrast as contrastOf, parseColor } from '../lib/data';
-import { DEFAULT_TEMPLATES, taskTemplates, taskActions, HOST_NAME, connectedHosts, CODE_DAYS, RUN_COUNTS, codeDays, runsPerSource, watched, setWatched, codeSources } from '../lib/code';
+import { DEFAULT_TEMPLATES, taskTemplates, taskActions, forgetHost, HOST_NAME, connectedHosts, CODE_DAYS, RUN_COUNTS, codeDays, runsPerSource, watched, setWatched, codeSources } from '../lib/code';
 import { milestoneBoards, setMilestoneBoards, asanaProjects } from '../lib/milestones';
 
 const IS_WINDOWS = typeof api.platform !== 'string' || api.platform === 'win32'; // the sample app in a browser counts as Windows
@@ -171,7 +171,7 @@ function Salesforce() {
 }
 
 // ---------- code hosts ----------
-const disconnectCode = (host) => async () => { state.config = await api.codeDisconnect(host); state.code.items = state.code.items.filter((item) => item.host !== host); render(); };
+const disconnectCode = (host) => async () => { state.config = await api.codeDisconnect(host); forgetHost(host); state.code.items = state.code.items.filter((item) => item.host !== host); render(); };
 const connectCode = (host, fieldIds) => connect(() => api.codeConnect(host, Object.fromEntries(Object.entries(fieldIds).map(([fieldName, id]) => [fieldName, fieldValue(id)]))));
 
 function CodeHostCard({ host, badge, title, subtitle, signedIn, steps, children, fieldIds }) {

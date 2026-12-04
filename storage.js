@@ -11,7 +11,8 @@ const SCHEMA = `
 
 const readJson = (file) => {
   if (!fileSystem.existsSync(file)) return { value: null };
-  try { return { value: JSON.parse(fileSystem.readFileSync(file, 'utf8')) }; } catch (error) { return { error }; }
+  const text = fileSystem.readFileSync(file, 'utf8'); // a lock or permission error stops the start and is retried next time
+  try { return { value: JSON.parse(text) }; } catch (error) { return { error }; }
 };
 
 // file: the database; legacy: { config, aiCache } JSON files from before SQLite, imported once and then deleted
@@ -82,17 +83,18 @@ async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay 
   }
 
   // first start with SQLite: bring in the old plain JSON files, save, then delete them so nothing readable is left behind
+  let setAside = null;
   if (!existed) {
     const legacyConfig = legacy.config ? readJson(legacy.config) : { value: null }, legacyAiCache = legacy.aiCache ? readJson(legacy.aiCache) : { value: null };
     // an unreadable config is renamed and kept for you to recover; an unreadable AI cache is only a cache
-    if (legacyConfig.error) fileSystem.renameSync(legacy.config, `${legacy.config}.unreadable-${Date.now()}`);
+    if (legacyConfig.error) { setAside = `${legacy.config}.unreadable-${Date.now()}`; fileSystem.renameSync(legacy.config, setAside); }
     if (legacyConfig.value) writeSettings(legacyConfig.value);
     if (legacyAiCache.value) writeAiReads(legacyAiCache.value);
     flush();
     for (const legacyFile of Object.values(legacy)) fileSystem.rmSync(legacyFile, { force: true });
   }
 
-  return { readSettings, writeSettings, readAiReads, writeAiReads, saveAiRead, pruneAiReads, readUiState, setUiState, flush };
+  return { readSettings, writeSettings, readAiReads, writeAiReads, saveAiRead, pruneAiReads, readUiState, setUiState, flush, setAside };
 }
 
 module.exports = { open };

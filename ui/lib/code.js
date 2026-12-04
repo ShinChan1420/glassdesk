@@ -108,13 +108,16 @@ export async function codeSources(host) {
 // a review can be asked in any repository: every 30 minutes look in all of them, and keep reading the ones that had one
 const SWEEP_EVERY = 30 * 60 * 1000;
 const reviewSweeps = {};
-async function reviewSources(host, allSources, hasReviewForMe) {
-  const sweep = reviewSweeps[host] ||= { at: 0, sources: [] };
+async function reviewSources(host, allSources, hasPullRequestForMe) {
+  const sweep = reviewSweeps[host] ||= { at: 0, lastHit: {} };
   if (Date.now() - sweep.at > SWEEP_EVERY) {
-    sweep.sources = await pool(await allSources(), 4, async (source) => ((await hasReviewForMe(source)) ? source : null));
+    const hits = await pool(await allSources(), 4, async (source) => ((await hasPullRequestForMe(source)) ? source : null));
+    hits.forEach((source) => { sweep.lastHit[source] = Date.now(); });
     sweep.at = Date.now();
   }
-  return sweep.sources;
+  // a source found once stays read for the whole look-back, so a merge there is still seen
+  const keepSince = Date.now() - (codeDays() || 3650) * DAY;
+  return Object.keys(sweep.lastHit).filter((source) => sweep.lastHit[source] > keepSince);
 }
 
 const GITHUB_PR = 'number title url state isDraft merged createdAt updatedAt body headRefName baseRefName reviewDecision repository { nameWithOwner } author { login } comments { totalCount } reviews { totalCount } '
@@ -163,7 +166,7 @@ async function loadBitbucket() {
   const pullRequestList = (apiPath, query) => bitbucketAll(`${apiPath}?state=OPEN&state=MERGED&state=DECLINED&pagelen=50&q=${encodeURIComponent(query)}&fields=${BITBUCKET_PR_FIELDS}`);
   const [authored, reviewing, pipelines] = await Promise.all([
     bitbucketWorkspaces().then((workspaces) => pool(workspaces, 4, (workspace) => pullRequestList(`/workspaces/${encodeURIComponent(workspace)}/pullrequests/${encodeURIComponent(uuid)}`, openOrRecent))),
-    reviewSources('bitbucket', () => bitbucketRepos(), async (repo) => (await api.code('bitbucket', `/repositories/${repo}/pullrequests?pagelen=1&q=${encodeURIComponent(`reviewers.uuid="${uuid}" AND state="OPEN"`)}`)).values.length > 0)
+    reviewSources('bitbucket', () => bitbucketRepos(), async (repo) => (await api.code('bitbucket', `/repositories/${repo}/pullrequests?state=OPEN&state=MERGED&state=DECLINED&pagelen=1&q=${encodeURIComponent(`reviewers.uuid="${uuid}" AND ${openOrRecent}`)}`)).values.length > 0)
       .then((swept) => pool([...new Set([...repos, ...swept])], 4, (repo) => pullRequestList(`/repositories/${repo}/pullrequests`, `reviewers.uuid="${uuid}" AND ${openOrRecent}`))),
     pool(repos, 4, async (repo) => (await api.code('bitbucket', `/repositories/${repo}/pipelines?sort=-created_on&pagelen=${runsPerSource()}`)).values.map((pipeline) => ({ ...Sources.bitbucketPipeline(pipeline, repo), mine: pipeline.creator?.uuid === uuid }))),
   ]);
@@ -209,7 +212,10 @@ async function loadAzure() {
   state.code.sources.azure = projects;
   const [pullRequests, builds, workItems] = await Promise.all([
     reviewSources('azure', async () => (await azureAll('/_apis/projects?api-version=7.1')).map((project) => project.name),
-      async (project) => (await Promise.all(['reviewerId', 'creatorId'].map((role) => azure(`${inProject(project)}/git/pullrequests?searchCriteria.${role}=${user.id}&searchCriteria.status=active&$top=1&api-version=7.1`)))).some((response) => response.value.length > 0))
+      async (project) => (await Promise.all(['reviewerId', 'creatorId'].flatMap((role) => [
+        azure(`${inProject(project)}/git/pullrequests?searchCriteria.${role}=${user.id}&searchCriteria.status=active&$top=1&api-version=7.1`),
+        azure(`${inProject(project)}/git/pullrequests?searchCriteria.${role}=${user.id}&searchCriteria.status=all&searchCriteria.queryTimeRangeType=closed&searchCriteria.minTime=${sinceDate()}&$top=1&api-version=7.1`),
+      ]))).some((response) => response.value.length > 0))
       .then((swept) => pool([...new Set([...projects, ...swept])], 4, (project) => azurePullRequests(project, user.id))),
     pool(projects, 4, async (project) => (await azure(`${inProject(project)}/build/builds?requestedFor=${user.id}&minTime=${sinceDate()}&$top=${runsPerSource()}&queryOrder=queueTimeDescending&api-version=7.1`)).value),
     azureWorkItems("SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.State] NOT IN ('Closed', 'Done', 'Removed', 'Completed') ORDER BY [System.ChangedDate] DESC"),
@@ -218,7 +224,7 @@ async function loadAzure() {
   // the list has no comment count, so read it for open pull requests: new comments can then notify you
   const counts = new Map(await pool(unique.filter((pullRequest) => String(pullRequest.status).toLowerCase() === 'active'), 4, async (pullRequest) => [pullRequest.pullRequestId, (await azureTextComments(pullRequest.repository.project.name, pullRequest.repository.id, pullRequest.pullRequestId)).length]));
   return [
-    ...unique.map((pullRequest) => Sources.azurePullRequest(pullRequest, org, user.id, counts.get(pullRequest.pullRequestId) ?? null)),
+    ...unique.map((pullRequest) => Sources.azurePullRequest(pullRequest, org, user.id, counts.has(pullRequest.pullRequestId) ? counts.get(pullRequest.pullRequestId) : codeById(`azure:pr:${pullRequest.pullRequestId}`)?.comments ?? null)),
     ...builds.flat().map((build) => ({ ...Sources.azureBuild(build), mine: true })), ...workItems.map((workItem) => ({ ...Sources.azureWorkItem(workItem, org), mine: true })),
   ];
 }
@@ -309,7 +315,9 @@ export async function moveTaskTo(gid, target) {
 
 // when your pull request gets reviewers or merges: comment on its linked tasks (and move them), once each, if you turned it on
 const RECENT_PR = 3 * DAY;
-async function runTaskActions(changes) {
+let taskActionsRunning = Promise.resolve();
+const runTaskActions = (changes) => (taskActionsRunning = taskActionsRunning.then(() => runTaskActionsNow(changes)).catch(() => {}));
+async function runTaskActionsNow(changes) {
   const actions = taskActions();
   if (!actions.onReview && !actions.onMerge) return;
   const posted = store.get('taskPosts') || {};
@@ -330,7 +338,7 @@ async function runTaskActions(changes) {
       } catch (error) { toast(`${taskById(gid).name}: ${errorText(error)}`); }
     }
   }
-  store.set('taskPosts', posted);
+  store.set('taskPosts', Object.fromEntries(Object.entries(posted).slice(-2000)));
 }
 
 // ---------- navigation ----------
@@ -344,6 +352,10 @@ export function markAllRead(view) {
   store.set('codeUnread', [...state.code.unread]); render();
 }
 export function openCodeSettings() { state.backTo = 'code'; state.view = 'setup'; state.fromSettings = true; state.setupTab = 'code'; render(); }
+export function forgetHost(host) {
+  const seen = store.get('codeSeen') || {};
+  store.set('codeSeen', Object.fromEntries(Object.entries(seen).filter(([seenKey]) => seenKey !== `@${host}` && !seenKey.startsWith(`${host}:`))));
+}
 export function closeCodeItem() { state.code.selection = null; state.code.detail = null; render(); }
 export function gotoCode(id) { state.view = 'code'; openCodeItem(id); }
 export const selectedCodeItem = () => codeById(state.code.selection);
