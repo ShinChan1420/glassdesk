@@ -92,12 +92,12 @@
 
   const REVIEW_STATE = { approved: 'approved', changes_requested: 'changes' };
   const CHECKS = { success: 'passed', failure: 'failed', error: 'failed', pending: 'running', expected: 'running', successful: 'passed', failed: 'failed', inprogress: 'running', stopped: 'failed' };
-  function githubPullRequest(node, reviewRequested) {
+  function githubPullRequest(node, reviewRequested, login = '') {
     const repo = node.repository.nameWithOwner, checks = lower(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state), decision = lower(node.reviewDecision);
     const reviewed = new Map((node.latestReviews?.nodes || []).map((review) => [review.author?.login, REVIEW_STATE[lower(review.state)] || 'pending']));
     (node.reviewRequests?.nodes || []).forEach((request) => { const who = request.requestedReviewer; const name = who?.login || who?.name; if (name && !reviewed.has(name)) reviewed.set(name, 'pending'); });
     return codeItem({
-      id: `github:pr:${repo}#${node.number}`, host: 'github', kind: 'pr', number: node.number, title: node.title, repo, url: node.url, updated: node.updatedAt,
+      id: `github:pr:${repo}#${node.number}`, host: 'github', kind: 'pr', number: node.number, title: node.title, repo, url: node.url, updated: node.updatedAt, mine: !!login && lower(node.author?.login) === lower(login),
       created: node.createdAt, target: node.baseRefName || '', reviewers: [...reviewed].filter(([name]) => name).map(([name, reviewState]) => ({ name, state: reviewState })), checks: CHECKS[checks] || null,
       author: node.author?.login || '', branch: node.headRefName || '', text: node.body || '', comments: (node.comments?.totalCount || 0) + (node.reviews?.totalCount || 0),
       status: pullRequestStatus({ merged: node.merged, closed: lower(node.state) === 'closed', reviewRequested, draft: node.isDraft, changesRequested: decision === 'changes_requested', checksFailing: checks === 'failure' || checks === 'error', approved: decision === 'approved' }),
@@ -123,16 +123,18 @@
     });
   }
 
-  function bitbucketPullRequest(pullRequest, userUuid) {
+  // buildStates: the pull request's build statuses, read separately because the list doesn't carry them
+  function bitbucketPullRequest(pullRequest, userUuid, buildStates = []) {
     const repo = pullRequest.destination?.repository?.full_name || '', participants = pullRequest.participants || [], state = lower(pullRequest.state);
+    const builds = buildStates.map((buildState) => CHECKS[lower(buildState)]), checks = ['failed', 'running', 'passed'].find((result) => builds.includes(result)) || null;
     const me = participants.find((participant) => participant.user?.uuid === userUuid);
     return codeItem({
       id: `bitbucket:pr:${repo}#${pullRequest.id}`, host: 'bitbucket', kind: 'pr', number: pullRequest.id, title: pullRequest.title, repo, url: pullRequest.links?.html?.href || '',
       updated: pullRequest.updated_on, author: pullRequest.author?.display_name || '', branch: pullRequest.source?.branch?.name || '', text: pullRequest.description || '', comments: pullRequest.comment_count ?? null,
-      created: pullRequest.created_on || null, target: pullRequest.destination?.branch?.name || '',
+      created: pullRequest.created_on || null, target: pullRequest.destination?.branch?.name || '', checks, mine: !!userUuid && pullRequest.author?.uuid === userUuid,
       reviewers: participants.filter((participant) => lower(participant.role) === 'reviewer').map((participant) => ({ name: participant.user?.display_name || '', state: participant.approved ? 'approved' : lower(participant.state) === 'changes_requested' ? 'changes' : 'pending' })),
       status: pullRequestStatus({
-        merged: state === 'merged', closed: state === 'declined' || state === 'superseded', reviewRequested: lower(me?.role) === 'reviewer' && !me.approved && !me.state, draft: pullRequest.draft,
+        merged: state === 'merged', closed: state === 'declined' || state === 'superseded', reviewRequested: lower(me?.role) === 'reviewer' && !me.approved && !me.state, draft: pullRequest.draft, checksFailing: checks === 'failed',
         changesRequested: participants.some((participant) => lower(participant.state) === 'changes_requested'), approved: participants.some((participant) => participant.approved),
       }),
       ref: { repo, id: pullRequest.id },
@@ -151,14 +153,14 @@
   }
 
   const withoutRefsHeads = (refName) => String(refName || '').replace(/^refs\/heads\//, '');
-  function azurePullRequest(pullRequest, org, userId) {
+  function azurePullRequest(pullRequest, org, userId, comments = null) {
     const project = pullRequest.repository?.project?.name || '', repoName = pullRequest.repository?.name || '', reviewers = pullRequest.reviewers || [], status = lower(pullRequest.status);
     const me = reviewers.find((reviewer) => lower(reviewer.id) === lower(userId));
     return codeItem({
       id: `azure:pr:${pullRequest.pullRequestId}`, host: 'azure', kind: 'pr', number: pullRequest.pullRequestId, title: pullRequest.title, repo: `${project}/${repoName}`,
       url: `https://dev.azure.com/${org}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repoName)}/pullrequest/${pullRequest.pullRequestId}`,
       updated: pullRequest.closedDate || pullRequest.creationDate, author: pullRequest.createdBy?.displayName || '', branch: withoutRefsHeads(pullRequest.sourceRefName), text: pullRequest.description || '',
-      created: pullRequest.creationDate || null, target: withoutRefsHeads(pullRequest.targetRefName),
+      created: pullRequest.creationDate || null, target: withoutRefsHeads(pullRequest.targetRefName), comments, mine: lower(pullRequest.createdBy?.id) === lower(userId),
       reviewers: reviewers.map((reviewer) => ({ name: reviewer.displayName || '', state: reviewer.vote > 0 ? 'approved' : reviewer.vote < 0 ? 'changes' : 'pending' })),
       status: pullRequestStatus({
         merged: status === 'completed', closed: status === 'abandoned', reviewRequested: !!me && !me.vote, draft: pullRequest.isDraft,
@@ -187,7 +189,27 @@
     });
   }
 
+  // ---------- status comments on tasks: {placeholders} filled in, [label](url) turned into real links ----------
+  const fillTemplate = (template, values) => String(template).replace(/\{(\w+)\}/g, (whole, name) => (name in values ? values[name] : whole));
+  const LINK = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  const lineParts = (line) => {
+    const parts = []; let last = 0;
+    for (const match of line.matchAll(LINK)) {
+      if (match.index > last) parts.push({ text: line.slice(last, match.index) });
+      parts.push({ text: match[1], href: match[2] }); last = match.index + match[0].length;
+    }
+    if (last < line.length) parts.push({ text: line.slice(last) });
+    return parts;
+  };
+  const escapeXml = (text) => String(text).replace(/[&<>"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[character]));
+  const asanaHtml = (text) => `<body>${String(text).split(/\r?\n/).map((line) => lineParts(line).map((part) => (part.href ? `<a href="${escapeXml(part.href)}">${escapeXml(part.text)}</a>` : escapeXml(part.text))).join('')).join('\n')}</body>`;
+  const atlassianWithLinks = (text) => ({
+    type: 'doc', version: 1,
+    content: String(text).split(/\r?\n/).filter((line) => line.trim()).map((line) => ({ type: 'paragraph', content: lineParts(line).map((part) => (part.href ? { type: 'text', text: part.text, marks: [{ type: 'link', attrs: { href: part.href } }] } : { type: 'text', text: part.text })) })),
+  });
+
   const api = {
+    fillTemplate, asanaHtml, atlassianWithLinks,
     mailKey, gmailEmail, outlookEmail, outlookLabels, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
     PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
   };

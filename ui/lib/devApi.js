@@ -88,6 +88,7 @@ const noop = () => {};
 const known = {
   reviewOptions: () => ok([{ kind: 'skill', name: 'code-review', invoke: 'code-review', description: 'Review code against the team standards.' }, { kind: 'agent', name: 'innomate-review-tooling:independent-reviewer', invoke: 'innomate-review-tooling:independent-reviewer', description: 'Fresh, independent reviewer for a PR.' }]),
   reviewStart: () => ok('C:\Users\you\Documents\Workmate Desk\Reviews\web #14'), reviewPickFolder: () => ok('C:\code\web'),
+  codeLinks: () => ok({}), setCodeLinks: (itemId, gids) => ok(gids.length ? { [itemId]: gids } : {}),
   config: () => ok(config), uiState: () => ok({ ...localStorage }),
   setUiState: (entries) => { Object.entries(entries).forEach(([entryKey, value]) => (value === null ? localStorage.removeItem(entryKey) : localStorage.setItem(entryKey, value))); return ok(); },
   links: () => ok({}), urgency: () => ok({ threads: {}, senders: {} }), filters: () => ok(['asana.com', 'everhour.com']),

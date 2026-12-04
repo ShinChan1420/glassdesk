@@ -317,8 +317,6 @@ code { font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; background
 .cchip span { color: var(--text2); margin-right: 4px; font-variant-numeric: tabular-nums; }
 .cchip.ev { background: color-mix(in srgb, var(--blue) 15%, transparent); border-left: 2.5px solid var(--blue); }
 .cchip.ev.declined { opacity: .45; text-decoration: line-through; }
-.cchip.task { background: color-mix(in srgb, var(--orange) 15%, transparent); color: color-mix(in srgb, var(--orange) 70%, var(--text)); font-weight: 500; }
-.cchip.task.overdue { background: color-mix(in srgb, var(--red) 15%, transparent); color: var(--red); }
 .more { font-size: 11px; color: var(--text3); padding-left: 6px; }
 .cal-side .scroll { padding: 18px 14px; }
 .side-date { font-size: 22px; font-weight: 700; margin: 0 4px 14px; line-height: 1.2; }
@@ -326,7 +324,6 @@ code { font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; background
 .day-item { display: flex; gap: 10px; padding: 10px; border-radius: 14px; cursor: pointer; transition: background .12s; }
 .day-item:hover, .day-item.open { background: var(--fill); }
 .day-item .bar { width: 4px; border-radius: 4px; background: var(--blue); flex: none; }
-.day-item.task .bar { background: var(--orange); } .day-item.task.overdue .bar { background: var(--red); }
 .day-item.declined { opacity: .5; }
 .day-item > div { flex: 1; min-width: 0; }
 .di-time { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
@@ -685,7 +682,6 @@ body.still .w-more svg { animation: none; }
 
 /* Calendar: task ranges and milestones */
 .ldot.ms { background: var(--purple); border-radius: 2px; transform: rotate(45deg); }
-.cchip.task.span { background: color-mix(in srgb, var(--orange) 7%, transparent); font-weight: 400; opacity: .85; }
 .day-item.ms .bar { background: var(--purple); } .day-item.ms.overdue .bar { background: var(--red); } .day-item.ms.soon .bar { background: var(--orange); } .day-item.ms.done { opacity: .6; }
 .day-item.ms .chips { margin-top: 4px; }
 .ms-progress { height: 4px; border-radius: 4px; background: var(--fill2); margin-top: 6px; overflow: hidden; }
@@ -718,12 +714,9 @@ body.still .w-more svg { animation: none; }
 
 /* Calendar: task ranges as bars, milestones you can't miss */
 .cell-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-.cbar { z-index: 1; display: flex; align-items: center; gap: 4px; margin: 1px 0; padding: 0 7px; font-size: 11px; font-weight: 500; cursor: pointer; overflow: hidden;
-  background: color-mix(in srgb, var(--orange) 26%, transparent); color: color-mix(in srgb, var(--orange) 55%, var(--text)); }
-.cbar.starts { margin-left: 6px; border-top-left-radius: 7px; border-bottom-left-radius: 7px; box-shadow: inset 3px 0 0 var(--orange); }
+.cbar { z-index: 1; display: flex; align-items: center; gap: 4px; margin: 1px 0; padding: 0 7px; font-size: 11px; font-weight: 500; cursor: pointer; overflow: hidden; }
+.cbar.starts { margin-left: 6px; border-top-left-radius: 7px; border-bottom-left-radius: 7px; }
 .cbar.ends { margin-right: 6px; border-top-right-radius: 7px; border-bottom-right-radius: 7px; }
-.cbar.overdue { background: color-mix(in srgb, var(--red) 24%, transparent); color: color-mix(in srgb, var(--red) 60%, var(--text)); }
-.cbar.overdue.starts { box-shadow: inset 3px 0 0 var(--red); }
 .cbar:hover { filter: brightness(1.15); }
 .cbar-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cbar-due { flex: none; font-size: 9px; }
@@ -735,22 +728,17 @@ body.still .w-more svg { animation: none; }
 .cchip.ms.overdue { background: var(--red); color: #fff; }
 .cchip.ms.done { background: color-mix(in srgb, var(--purple) 30%, transparent); color: var(--text2); }
 
-.watching { padding: 14px 12px 8px; border-top: 1px solid var(--hair); margin-top: 10px; font-size: 12px; }
 .watching p { margin: 0 0 6px; }
 .watching .link-btn { padding: 0; }
 
 /* Code list: folding sections, even spacing */
 .code-list { padding: 4px 8px 8px; }
 .code-group + .code-group { margin-top: 6px; }
-.group-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 6px 6px; border: 0; background: none; color: var(--text3); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; text-align: left; }
-.group-head:hover { color: var(--text2); }
-.group-head .chev { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .15s; }
-.group-head.folded .chev { transform: none; }
 .group-head .count-pill { margin-left: auto; text-transform: none; letter-spacing: 0; }
 .code-list .mail-item { margin: 1px 0; }
 .code-unread { margin-top: 8px; font-size: 12px; }
 .code-unread .link-btn { padding: 0; }
-.watching { margin: 12px 6px 4px; padding: 12px 0 0; }
+.watching { margin: 12px 6px 4px; padding: 12px 0 0; border-top: 1px solid var(--hair); font-size: 12px; }
 .detail-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 10px; }
 .detail-meta .chip { flex: none; }
 
@@ -772,7 +760,6 @@ body.still .w-more svg { animation: none; }
 .group-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-toggle:hover { color: var(--text2); }
 .group-toggle .chev { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .15s; }
-.group-head.folded .chev { transform: none; }
 .group-head .star { border: 0; background: none; padding: 0 2px; font-size: 15px; line-height: 1; color: var(--text3); }
 .group-head .star.on { color: var(--orange); }
 .pr-cols { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
@@ -806,12 +793,16 @@ body.still .w-more svg { animation: none; }
 
 /* Calendar tasks coloured by project; overdue keeps a red edge */
 .cchip.task { background: color-mix(in srgb, var(--pc, var(--orange)) 22%, transparent); color: color-mix(in srgb, var(--pc, var(--orange)) 62%, var(--text)); box-shadow: inset 2.5px 0 0 var(--pc, var(--orange)); }
-.cchip.task.overdue { background: color-mix(in srgb, var(--pc, var(--orange)) 22%, transparent); color: color-mix(in srgb, var(--pc, var(--orange)) 62%, var(--text)); box-shadow: inset 2.5px 0 0 var(--red); }
-.cchip.task.span { background: color-mix(in srgb, var(--pc, var(--orange)) 10%, transparent); }
+.cchip.task.overdue { box-shadow: inset 2.5px 0 0 var(--red); }
 .cbar { background: color-mix(in srgb, var(--pc, var(--orange)) 26%, transparent); color: color-mix(in srgb, var(--pc, var(--orange)) 60%, var(--text)); }
 .cbar.starts { box-shadow: inset 3px 0 0 var(--pc, var(--orange)); }
-.cbar.overdue { background: color-mix(in srgb, var(--pc, var(--orange)) 26%, transparent); color: color-mix(in srgb, var(--pc, var(--orange)) 60%, var(--text)); }
 .cbar.overdue.starts { box-shadow: inset 3px 0 0 var(--red); }
 .cbar.overdue .cbar-due { color: var(--red); }
 .day-item.task .bar { background: var(--pc, var(--orange)); }
+.cchip.task { font-weight: 500; }
 .day-item.task.overdue .bar { background: linear-gradient(var(--red) 0 30%, var(--pc, var(--orange)) 30%); }
+
+.status-post { margin: 8px 0 12px; padding: 10px 12px; }
+.status-post .row { justify-content: space-between; }
+.status-post textarea { margin-top: 8px; width: 100%; }
+.suggest-head { margin: 8px 0 2px; font-size: 12px; }

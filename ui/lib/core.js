@@ -27,13 +27,23 @@ export const useRender = () => useSyncExternalStore(subscribe, snapshot, snapsho
 
 // remembered choices live in the app's encrypted database; this is the copy loaded at start-up (loadStore), written through on every change
 let saved = {};
+const parsed = new Map();
 export const store = {
-  get: (storageKey) => { try { return JSON.parse(saved[storageKey] ?? 'null'); } catch { return null; } },
-  set: (storageKey, value) => { saved[storageKey] = JSON.stringify(value); api.setUiState({ [storageKey]: saved[storageKey] }); },
+  get: (storageKey) => {
+    if (!parsed.has(storageKey)) { let value = null; try { value = JSON.parse(saved[storageKey] ?? 'null'); } catch {} parsed.set(storageKey, value); }
+    return parsed.get(storageKey);
+  },
+  set: (storageKey, value) => {
+    const text = JSON.stringify(value);
+    parsed.delete(storageKey);
+    if (saved[storageKey] === text) return;
+    saved[storageKey] = text; api.setUiState({ [storageKey]: text });
+  },
 };
 // before SQLite these were in the window's local storage: move them in once, then clear it
 export async function loadStore() {
   saved = await api.uiState();
+  parsed.clear();
   if (Object.keys(saved).length || !localStorage.length) return;
   saved = { ...localStorage };
   await api.setUiState(saved);

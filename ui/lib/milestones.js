@@ -50,7 +50,7 @@ export async function loadMilestones() {
   const results = await Promise.allSettled([asanaMilestones(), jiraMilestones(), githubMilestones()]);
   results.filter((result) => result.status === 'rejected').forEach((result) => toast(`Milestones: ${errorText(result.reason)}`));
   const list = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
-  state.milestones = { loading: false, list: list.sort((first, second) => (first.due || '9999').localeCompare(second.due || '9999')) };
+  state.milestones = { loading: false, at: Date.now(), list: list.sort((first, second) => (first.due || '9999').localeCompare(second.due || '9999')) };
   render();
 }
 

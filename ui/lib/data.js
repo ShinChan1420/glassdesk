@@ -9,7 +9,7 @@ import { state, api, render, toast, store, loadStore, errorText, decodeEntities,
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const GRAPH = 'https://graph.microsoft.com/v1.0/me';
 const GCAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
-const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character])); // only for the email iframe document
+export const escapeHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character])); // only for the email iframe document
 
 // ---------- mail ----------
 
@@ -205,7 +205,7 @@ export async function loadBody(email) {
 
 // ---------- readable email colours: WCAG AA, 4.5:1 ----------
 let colorContext;
-function parseColor(value) {
+export function parseColor(value) {
   if (!value || /^(inherit|initial|unset|revert|currentcolor|transparent)$/i.test(value.trim())) return null;
   colorContext ||= document.createElement('canvas').getContext('2d');
   colorContext.fillStyle = '#010203'; colorContext.fillStyle = value; // an invalid value leaves the sentinel
@@ -219,7 +219,7 @@ const luminance = (rgb) => {
   const [red, green, blue] = rgb.map((channel) => (channel /= 255) <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 };
-const contrast = (first, second) => { const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a); return (light + 0.05) / (dark + 0.05); };
+export const contrast = (first, second) => { const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a); return (light + 0.05) / (dark + 0.05); };
 // moves the text colour toward black or white, whichever the background allows, until it reads at 4.5:1
 function readable(foreground, background) {
   const target = contrast([0, 0, 0], background) > contrast([255, 255, 255], background) ? [0, 0, 0] : [255, 255, 255];
@@ -431,7 +431,7 @@ async function loadTasks() {
 }
 
 // a subtask has no project of its own; it lives on its parent's board
-const boardsOf = (task) => (task.projects?.length ? task.projects : task.parent?.projects || []);
+export const boardsOf = (task) => (task.projects?.length ? task.projects : task.parent?.projects || []);
 
 export async function loadBoard(boardSource) {
   if (state.doneView && state.boardSource !== boardSource) { state.boardSource = boardSource; loadDone(); }
@@ -745,6 +745,8 @@ async function loadJira() {
     if (!nextPageToken || response.isLast) break;
   }
   state.jira = issues.map((issue) => Sources.jiraTask(state.config.jira.site, issue));
+  // every project you can see, so a key named in a pull request can link to an issue that isn't yours
+  state.jiraProjectKeys = new Set((await api.jira('/project').catch(() => [])).map((project) => project.key));
   state.jiraLoaded = true;
 }
 
@@ -922,8 +924,6 @@ export function itemsByDay() {
     const dueDate = Urgency.dueDate(task);
     if (!dueDate || (!state.showHidden && isHiddenTask(task.gid))) continue;
     addItem(key(dueDate), { kind: 'task', id: task.gid, task, sort: task.due_at ? +dueDate : Infinity });
-    // a task with a start date also shows on every day from its start up to the day before it's due
-    if (state.showRanges && task.start_on) for (let day = localDate(task.start_on); day < startOfDay(dueDate); day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) addItem(key(day), { kind: 'task', id: task.gid, task, span: true, sort: Infinity });
   }
   if (state.milestones) for (const milestone of state.milestones.list) if (milestone.due) addItem(milestone.due, { kind: 'milestone', id: milestone.id, milestone, sort: -2 });
   itemsByDayKey.forEach((dayItems) => dayItems.sort((firstItem, secondItem) => firstItem.sort - secondItem.sort));
@@ -964,7 +964,7 @@ export function rescore() {
   mailsByTask = byTask;
 }
 
-const signalGids = () => new Set([...Object.entries(state.links).filter(([linkKey]) => !linkKey.startsWith('code:')).flatMap(([, gids]) => gids), ...mailsByTask.keys()]);
+const signalGids = () => new Set([...Object.values(state.links).flat(), ...mailsByTask.keys()]);
 
 // tasks worth attention now (Focus pane, Priority tab, widget), most pressing first
 export function rankedTasks(maxRank = 9) {
@@ -1056,7 +1056,8 @@ export async function loadAll() {
   (await Promise.allSettled(jobs)).forEach((result) => result.status === 'rejected' && toast(errorText(result.reason)));
   state.loading = false;
   rescore(); render();
-  if (state.milestones) loadMilestones(); // after boards, Jira and Code: milestones come from their projects
+  // after boards, Jira and Code: milestones come from their projects; they change rarely, so at most every 30 minutes
+  if (state.milestones && Date.now() - (state.milestones.at || 0) > 30 * 60 * 1000) loadMilestones();
   // Tasks opened before boards loaded fell back to My Tasks: move to the real home board unless you picked one
   if (state.view === 'tasks' && state.boardSource === 'my' && !state.pickedBoard && homeBoard() !== 'my') loadBoard(homeBoard());
   checkNotices();
@@ -1182,7 +1183,7 @@ export async function setTheme(patch) { state.ui = await api.setTheme(patch); ap
 // ---------- start-up ----------
 export async function boot() {
   await loadStore();
-  [state.config, state.links, state.urgencyOverrides, state.muted, state.pic] = await Promise.all([api.config(), api.links(), api.urgency(), api.filters(), api.wallpaper()]);
+  [state.config, state.links, state.codeLinks, state.urgencyOverrides, state.muted, state.pic] = await Promise.all([api.config(), api.links(), api.codeLinks(), api.urgency(), api.filters(), api.wallpaper()]);
   state.ui = state.config.ui;
   state.mailDays = store.get('mailDays') ?? 14;
   state.mailMax = store.get('mailMax') ?? 100;

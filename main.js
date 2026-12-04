@@ -40,6 +40,9 @@ let config = { google: {}, microsoft: {}, jira: {}, salesforce: {}, asana: {}, a
 const AI_ORDER = ['claude', 'codex', 'copilot']; // auto-route order for email reads
 const loadConfig = () => {
   config = { ...config, ...storage.readSettings() };
+  // code links first lived in the email links under a code: prefix
+  config.codeLinks ||= {};
+  for (const linkKey of Object.keys(config.links || {}).filter((candidate) => candidate.startsWith('code:'))) { config.codeLinks[linkKey.slice(5)] = config.links[linkKey]; delete config.links[linkKey]; }
   if (config.ai.mode || config.ai.key) config.ai = { claude: { mode: config.ai.mode || 'key', key: config.ai.key, version: config.ai.version } }; // before Codex and Copilot, ai was Claude only
 };
 const saveConfig = () => storage.writeSettings(config);
@@ -245,7 +248,7 @@ async function registerWithClaude() {
 async function handoffTask(gid) {
   const taskMarkdown = await bridge.taskMarkdown(gid);
   // the task name comes from Asana (anyone on the project can set it): keep only plain characters for the folder
-  const name = (taskMarkdown.match(/^# (.+)$/m)?.[1] || '').replace(/[^\p{L}\p{N} _.,()-]/gu, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '').slice(0, 60) || `Task ${gid}`;
+  const name = plain(taskMarkdown.match(/^# (.+)$/m)?.[1], 60) || `Task ${gid}`;
   const taskFolder = path.join(app.getPath('documents'), 'Workmate Desk', name);
   fileSystem.mkdirSync(taskFolder, { recursive: true });
   fileSystem.writeFileSync(path.join(taskFolder, 'TASK.md'), taskMarkdown);
@@ -404,11 +407,9 @@ async function moveSavedSettings() {
   const helperWindow = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true } });
   try {
     await helperWindow.loadURL(pathToFileURL(path.join(UI_DIRECTORY, '404.html')).toString()); // any html page: all file:// pages share one storage
-    const savedStorageJson = await helperWindow.webContents.executeJavaScript('JSON.stringify({ ...localStorage })');
-    if (savedStorageJson !== '{}') {
-      await helperWindow.loadURL('app://desk/404.html'); // a page of the new origin that doesn't start the app
-      await helperWindow.webContents.executeJavaScript(`(() => { const o = ${savedStorageJson}; for (const k in o) if (localStorage.getItem(k) === null) localStorage.setItem(k, o[k]); })()`);
-    }
+    const savedStorage = JSON.parse(await helperWindow.webContents.executeJavaScript('JSON.stringify({ ...localStorage })'));
+    const current = storage.readUiState();
+    storage.setUiState(Object.fromEntries(Object.entries(savedStorage).filter(([storageKey]) => !(storageKey in current))));
     // a source run (npm start) copies but doesn't mark it done, so the installed app still moves what you change meanwhile
     if (app.isPackaged) { config.ui.storageMoved = true; saveConfig(); }
   } catch (error) { console.error('Moving saved settings:', error.message); }
@@ -575,13 +576,10 @@ async function routeAnalysis(input) {
 // arrives in its thread, or when you ask ("Analyse again"). Entries older than 90 days are dropped.
 const aiCachePath = () => path.join(app.getPath('userData'), 'ai-cache.json'); // before SQLite; imported once, then deleted
 let aiCache = null;
-const aiStore = () => (aiCache ||= storage.readAiReads());
-function saveAiStore() {
-  const cutoff = Date.now() - 90 * 86400000;
-  for (const [cacheKey, entry] of Object.entries(aiCache)) if (!entry?.at || entry.at < cutoff) delete aiCache[cacheKey];
-  storage.writeAiReads(aiCache);
-}
-handle('ai:save', (key, result) => { if (key && result) { aiStore()[key] = { at: Date.now(), result }; saveAiStore(); } });
+const AI_KEEP_DAYS = 90;
+const aiStore = () => { if (!aiCache) { storage.pruneAiReads(Date.now() - AI_KEEP_DAYS * 86400000); aiCache = storage.readAiReads(); } return aiCache; };
+const saveAiRead = (key, result) => { const entry = { at: Date.now(), result }; aiStore()[key] = entry; storage.saveAiRead(key, entry); };
+handle('ai:save', (key, result) => { if (key && result) saveAiRead(key, result); });
 handle('ai:cached', (keys) => {
   const cache = aiStore();
   return Object.fromEntries((keys || []).filter((cacheKey) => cache[cacheKey]).map((cacheKey) => [cacheKey, cache[cacheKey].result]));
@@ -591,7 +589,7 @@ handle('ai:analyze', async (input) => {
   if (key && !input.force && cache[key]) return cache[key].result; // already read: no Claude call
   if (!publicConfig().ai.connected) throw new Error('AI is not connected');
   const result = await routeAnalysis(input);
-  if (key) { cache[key] = { at: Date.now(), result }; saveAiStore(); }
+  if (key) saveAiRead(key, result);
   return result;
 });
 
@@ -612,6 +610,12 @@ handle('everhour:fetch', async (apiPath, requestOptions) => {
 
 handle('asana:fetch', (apiPath, requestOptions) => asanaFetch(apiPath, requestOptions));
 
+handle('code-links:get', () => config.codeLinks);
+handle('code-links:set', (itemId, gids) => {
+  if (gids.length) config.codeLinks[itemId] = [...new Set(gids)]; else delete config.codeLinks[itemId];
+  saveConfig();
+  return config.codeLinks;
+});
 handle('links:get', () => config.links);
 handle('links:set', (threadId, gids) => {
   if (gids.length) config.links[threadId] = [...new Set(gids)]; else delete config.links[threadId];
@@ -731,7 +735,7 @@ app.whenReady().then(async () => {
     app.quit(); return;
   }
   loadConfig();
-  if (services.migrate(config, aiStore())) { saveConfig(); saveAiStore(); }
+  if (services.migrate(config, aiStore())) { saveConfig(); storage.writeAiReads(aiStore()); }
   if (app.isPackaged && IS_WINDOWS) ensureStartMenuShortcut();
   nativeTheme.themeSource = theme().mode;
   try { cleanAttachmentCache(); } catch {}

@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('api', {
   everhour: call('everhour:fetch'),
   asana: call('asana:fetch'),
   links: call('links:get'),
+  codeLinks: call('code-links:get'),
+  setCodeLinks: call('code-links:set'),
   urgency: call('urgency:get'),
   filters: call('filters:get'),
   setFilters: call('filters:set'),

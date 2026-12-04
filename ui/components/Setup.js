@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { state, api, render, store, toast, errorText, BusyButton, classNames, icons, providerName, openLink } from '../lib/core';
-import { leaveSetup, setTheme, applyTheme, setMuted, rescore } from '../lib/data';
-import { HOST_NAME, CODE_DAYS, RUN_COUNTS, codeDays, runsPerSource, watched, setWatched, codeSources } from '../lib/code';
+import { leaveSetup, setTheme, applyTheme, setMuted, rescore, contrast as contrastOf, parseColor } from '../lib/data';
+import { DEFAULT_TEMPLATES, taskTemplates, taskActions, HOST_NAME, connectedHosts, CODE_DAYS, RUN_COUNTS, codeDays, runsPerSource, watched, setWatched, codeSources } from '../lib/code';
 import { milestoneBoards, setMilestoneBoards, asanaProjects } from '../lib/milestones';
 
 const IS_WINDOWS = typeof api.platform !== 'string' || api.platform === 'win32'; // the sample app in a browser counts as Windows
@@ -44,9 +44,7 @@ function Appearance() {
 }
 
 // WCAG contrast between the chosen text colour and the panel colour of the current mode
-const luminance = (hex) => [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255).map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
-  .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
-const contrast = (firstHex, secondHex) => { const [lighter, darker] = [luminance(firstHex), luminance(secondHex)].sort((first, second) => second - first); return (lighter + 0.05) / (darker + 0.05); };
+const contrast = (firstHex, secondHex) => contrastOf(parseColor(firstHex), parseColor(secondHex));
 const TEXT_PRESETS = [['#1d1d1f', 'Black'], ['#3a3a3c', 'Graphite'], ['#1c3d6e', 'Navy'], ['#f5f5f7', 'White'], ['#ffe9a8', 'Cream']];
 
 function TextColour({ theme }) {
@@ -241,7 +239,7 @@ const SOURCE_NOUN = { github: 'repositories', bitbucket: 'repositories', azure: 
 const CALLS_PER_SOURCE = { github: 'one call', bitbucket: 'two calls', azure: 'four or more calls' };
 
 function CodeWatch() {
-  const hosts = Object.keys(HOST_NAME).filter((host) => state.config[host]?.connected);
+  const hosts = connectedHosts();
   if (!hosts.length) return null;
   const setNumber = (storeKey) => (changeEvent) => { store.set(storeKey, +changeEvent.target.value); render(); };
   return <Card badge={icons.eye} badgeClassName="look" title="What to watch" subtitle="How far back the Code tab looks, and which repositories and projects it reads. Pick as many as you like.">
@@ -254,6 +252,24 @@ function CodeWatch() {
       value={watched(host)} onChange={(list) => setWatched(host, list)} loadOptions={() => codeSources(host)}
       hint={`Each one costs ${CALLS_PER_SOURCE[host]} on every refresh (every 3 minutes). There's no cap: if ${HOST_NAME[host]} says you're over its rate limit, the Code tab shows that message and keeps what it had.${host === 'github' ? ' Pull requests and issues come from every repository; this choice is for Actions runs and milestones.' : ''}`} />)}
     </details>
+  </Card>;
+}
+
+// status comments for a pull request's linked tasks, and what may happen on their own
+function PullRequestTasks() {
+  if (!connectedHosts().length) return null;
+  const templates = taskTemplates(), actions = taskActions();
+  const saveTemplate = (which) => (blurEvent) => store.set('taskTemplates', { ...taskTemplates(), [which]: blurEvent.target.value.trim() || DEFAULT_TEMPLATES[which] });
+  const setAction = (patch) => { store.set('taskActions', { ...taskActions(), ...patch }); render(); };
+  return <Card badge={icons.link} badgeClassName="look" title="Pull requests and tasks" subtitle="What a pull request posts on its linked tasks, by hand from its panel or on its own">
+    <label className="lbl">While it's under review<textarea className="field" rows={2} defaultValue={templates.review} onBlur={saveTemplate('review')} /></label>
+    <label className="lbl">Once it's merged<textarea className="field" rows={2} defaultValue={templates.merged} onBlur={saveTemplate('merged')} /></label>
+    <p className="hint">Fill-ins: {'{pr} {link} {title} {reviewers} {branch} {source} {author} {repo}'}. Write [text](link) for a link. Clear a box to get the default back.</p>
+    <div className="sub">On its own (your pull requests only)</div>
+    <label className="toggle"><input type="checkbox" checked={actions.onReview} onChange={(changeEvent) => setAction({ onReview: changeEvent.target.checked })} /><span />Post the review comment on linked tasks once it has reviewers</label>
+    <label className="toggle" style={{ marginTop: 10 }}><input type="checkbox" checked={actions.onMerge} onChange={(changeEvent) => setAction({ onMerge: changeEvent.target.checked })} /><span />Post the merged comment on linked tasks when it merges</label>
+    <label className="lbl">Then move linked tasks to (column or status name; leave empty to not move them)<input className="field" defaultValue={actions.moveTo} placeholder="Done" onBlur={(blurEvent) => setAction({ moveTo: blurEvent.target.value.trim() })} /></label>
+    <p className="hint">A task only moves where its board allows it: the Asana board needs a column with that name, and Jira's workflow must allow that status. Otherwise it stays put and you get a message. Each comment is posted once per task.</p>
   </Card>;
 }
 
@@ -401,7 +417,7 @@ function General() {
 const SECTIONS = [
   ['email', 'Email', () => <><Accounts /><MailSettings /></>],
   ['tasks', 'Tasks', () => <><Asana /><Jira /><Salesforce /><CalendarMilestones /></>],
-  ['code', 'Code', () => <><GitHub /><Bitbucket /><AzureDevOps /><CodeWatch /></>],
+  ['code', 'Code', () => <><GitHub /><Bitbucket /><AzureDevOps /><CodeWatch /><PullRequestTasks /></>],
   ['ai', 'AI assistants', () => <><AiAssistants /><McpConnection /></>],
   ['time', 'Time tracking', () => <Everhour />],
   ['general', 'App general', General],

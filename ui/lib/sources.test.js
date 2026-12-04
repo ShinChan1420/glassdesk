@@ -102,4 +102,18 @@ assert.strictEqual(reviewedPr.target, 'main');
 assert.deepStrictEqual(Sources.bitbucketPullRequest({ id: 4, title: 't', state: 'OPEN', destination: { repository: { full_name: 'w/r' }, branch: { name: 'master' } },
   participants: [{ role: 'REVIEWER', approved: false, state: 'changes_requested', user: { uuid: '{x}', display_name: 'Mo' } }] }, '{me}').reviewers, [{ name: 'Mo', state: 'changes' }]);
 
+// a failing Bitbucket build makes the status Checks failing; mine comes from the author
+const failing = Sources.bitbucketPullRequest({ id: 5, title: 't', state: 'OPEN', author: { uuid: '{me}' }, destination: { repository: { full_name: 'w/r' } }, participants: [] }, '{me}', ['SUCCESSFUL', 'FAILED']);
+assert.strictEqual(failing.checks, 'failed');
+assert.strictEqual(failing.status, 'Checks failing');
+assert.strictEqual(failing.mine, true);
+assert.strictEqual(Sources.githubPullRequest({ number: 1, title: 't', url: 'u', state: 'OPEN', repository: { nameWithOwner: 'a/b' }, author: { login: 'Ann' } }, false, 'ann').mine, true);
+
+// status comments: placeholders fill in, unknown ones stay, links become real links and text is escaped
+const filled = Sources.fillTemplate('[{pr}]({link}) is merged to {branch}. {nope}', { pr: 'PR #3', link: 'https://x.io/pr/3', branch: 'main' });
+assert.strictEqual(filled, '[PR #3](https://x.io/pr/3) is merged to main. {nope}');
+assert.strictEqual(Sources.asanaHtml('[PR #3](https://x.io/pr/3) is <done> & merged'), '<body><a href="https://x.io/pr/3">PR #3</a> is &lt;done&gt; &amp; merged</body>');
+assert.deepStrictEqual(Sources.atlassianWithLinks('See [PR](https://x.io/1).').content[0].content,
+  [{ type: 'text', text: 'See ' }, { type: 'text', text: 'PR', marks: [{ type: 'link', attrs: { href: 'https://x.io/1' } }] }, { type: 'text', text: '.' }]);
+
 console.log('sources tests passed');

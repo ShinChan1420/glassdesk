@@ -43,9 +43,8 @@ export const TaskRow = ({ task, children }) => <div className="task-row">
 
 export const MiniMail = ({ email }) => <a href="#" className="mini-mail" onClick={linkClickHandler(() => gotoMail(email.key))}><b>{email.fromName}</b> {email.subject}</a>;
 
-export function RelatedMail({ gid }) {
-  const mails = threadsForTask(gid);
-  return mails.length ? <><div className="sub">Related mail</div>{mails.map((email) => <MiniMail key={email.key} email={email} />)}</> : null;
+export function RelatedMail({ gid, mails = threadsForTask(gid) }) {
+  return mails.length ? <><div className="sub">Related mail {mails.length}</div>{mails.map((email) => <MiniMail key={email.key} email={email} />)}</> : null;
 }
 
 export const CommentRow = ({ name, avatar, meta, action, children }) => <div className="comment">

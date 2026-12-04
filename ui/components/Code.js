@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { state, api, render, store, toast, errorText, BusyButton, Avatar, classNames, icons, formatShortDate, openLink, allTasks } from '../lib/core';
+import { state, api, render, store, toast, errorText, BusyButton, Avatar, classNames, icons, formatShortDate, openLink, allTasks, taskById } from '../lib/core';
 import {
   HOST_NAME, CODE_VIEWS, interest, statusesOf, toggleInterest, shownStatuses, isShown, toggleShown, showAllStatuses, openCodeItem, gotoCode, selectedCodeItem, linkedOf, codeForTask, postCodeComment, setIssueStatus,
-  setCodeLinks, codeLinkKey, mailForCode, codeForMail, codeDays, openCodeSettings, markAllRead, starredRepos, toggleStar, closeCodeItem,
+  setCodeLinks, manualLinks, suggestedTasks, statusComment, commentOnTask, CLOSED_PR, mailForCode, codeForMail, codeDays, openCodeSettings, markAllRead, starredRepos, toggleStar, closeCodeItem,
 } from '../lib/code';
 import { matchesQuery } from '../lib/data';
-import { Resizer, CommentRow, Composer, TaskRow, MiniMail } from './shared';
+import { Resizer, CommentRow, Composer, TaskRow, MiniMail, RelatedMail } from './shared';
 
 // red: needs you now · orange: soon or waiting on you · green: done · gray: everything else
 const STATUS_TONE = {
@@ -27,7 +27,7 @@ const ago = (date) => {
   if (hours < 24 * 7) return `${Math.floor(hours / 24)} day${Math.floor(hours / 24) === 1 ? '' : 's'} ago`;
   return new Date(date).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 };
-const CLOSED = ['Merged', 'Closed'];
+const CLOSED = CLOSED_PR;
 
 // pull requests: what waits on you, what you made, everything else; runs and issues: one group per repository, starred first
 function groupsFor(view, items) {
@@ -38,9 +38,9 @@ function groupsFor(view, items) {
     { id: 'pr:closed', title: 'Merged or closed', items: items.filter((item) => CLOSED.includes(item.status)), defaultFolded: true },
   ];
   const stars = starredRepos(), byRepo = new Map();
-  items.forEach((item) => byRepo.set(item.repo, [...(byRepo.get(item.repo) || []), item]));
-  const latest = (list) => Math.max(...list.map((item) => +new Date(item.updated) || 0));
-  return [...byRepo].sort(([firstRepo, firstList], [secondRepo, secondList]) => stars.includes(secondRepo) - stars.includes(firstRepo) || latest(secondList) - latest(firstList))
+  items.forEach((item) => { if (!byRepo.has(item.repo)) byRepo.set(item.repo, []); byRepo.get(item.repo).push(item); });
+  const latest = new Map([...byRepo].map(([repo, list]) => [repo, Math.max(...list.map((item) => +new Date(item.updated) || 0))]));
+  return [...byRepo].sort(([firstRepo], [secondRepo]) => stars.includes(secondRepo) - stars.includes(firstRepo) || latest.get(secondRepo) - latest.get(firstRepo))
     .map(([repo, list]) => ({ id: `${view}:${repo}`, title: repoName(repo), repo, items: list, defaultFolded: !!stars.length && !stars.includes(repo) }));
 }
 
@@ -49,7 +49,9 @@ export default function Code() {
   const query = code.query.trim().toLowerCase();
   const ofView = code.items.filter((item) => item.kind === view);
   const shown = ofView.filter((item) => isShown(item) && (!query || `${item.title} ${item.repo} ${item.branch} ${item.number}`.toLowerCase().includes(query)));
-  const unreadIn = (kind) => code.items.filter((item) => item.kind === kind && code.unread.has(item.id)).length;
+  const unreadCounts = {};
+  code.items.forEach((item) => { if (code.unread.has(item.id)) unreadCounts[item.kind] = (unreadCounts[item.kind] || 0) + 1; });
+  const unreadIn = (kind) => unreadCounts[kind] || 0;
   const wide = !code.selection;
   return <section className={classNames('cases code-view', wide && 'wide')}>
     <div className="pane glass list-pane">
@@ -158,7 +160,7 @@ function CodeDetail() {
     {detail?.states && <div className="status-grid"><label className="lbl inline"><span className="st-label">Status</span>
       <select className="field" value={item.status} onChange={(changeEvent) => setIssueStatus(changeEvent.target.value)}>{[...new Set([item.status, ...detail.states])].map((status) => <option key={status}>{status}</option>)}</select></label></div>}
     <LinkedTasks item={item} />
-    <RelatedMail item={item} />
+    <RelatedMail mails={mailForCode(item)} />
     {description && <><div className="sub">Description</div><p className="t-notes">{description}</p></>}
     {item.kind !== 'run' && <Comments item={item} detail={detail} />}
   </>;
@@ -228,19 +230,26 @@ function ReviewSetup({ item, onClose, onStart }) {
 // found in the text, or linked by you here; only your own links can be removed
 function LinkedTasks({ item }) {
   const [query, setQuery] = useState('');
-  const linked = linkedOf(item), manual = state.links[codeLinkKey(item)] || [], linkedIds = new Set(linked.map((target) => target.id));
+  const [draft, setDraft] = useState(null); // { gid, which, text } while writing a status comment
+  const linked = linkedOf(item), manual = manualLinks(item), linkedIds = new Set(linked.map((target) => target.id)), suggestions = suggestedTasks(item);
+  const startDraft = (gid, which) => setDraft({ gid, which, text: statusComment(item, which) });
   const hits = query.trim() ? allTasks().filter((task) => !linkedIds.has(task.gid) && matchesQuery(task, query.trim())).slice(0, 8) : [];
   return <><div className="sub">Linked tasks {linked.length || ''}</div>
     {linked.map((target) => <div key={target.id} className="dep"><span className="tdot" /><a href="#" className="dep-name" onClick={(clickEvent) => { clickEvent.preventDefault(); target.open(); }}>{target.name}</a>
+      {item.kind === 'pr' && taskById(target.id) && <button className="link-btn" onClick={() => startDraft(target.id, item.status === 'Merged' ? 'merged' : 'review')} title="Comment on this task with the pull request's status">Post status</button>}
       {manual.includes(target.id) ? <button className="link-btn" onClick={() => setCodeLinks(item, manual.filter((gid) => gid !== target.id))}>Unlink</button> : <span className="muted">named in the text</span>}</div>)}
+    {draft && <div className="status-post glass-inner">
+      <div className="row"><b>Comment on {taskById(draft.gid)?.name}</b><span className="seg mini">{[['review', 'Under review'], ['merged', 'Merged']].map(([which, label]) => <button key={which} className={draft.which === which ? 'on' : ''} onClick={() => startDraft(draft.gid, which)}>{label}</button>)}</span></div>
+      <textarea className="field" rows={3} value={draft.text} onChange={(changeEvent) => setDraft({ ...draft, text: changeEvent.target.value })} />
+      <p className="hint">[text](link) becomes a link. Change the templates in Settings → Code → Pull requests and tasks.</p>
+      <div className="row end"><button className="btn ghost tiny" onClick={() => setDraft(null)}>Cancel</button>
+        <BusyButton className="btn primary tiny" busy="Posting…" onClick={async () => { await commentOnTask(draft.gid, draft.text); toast(`Status posted on ${taskById(draft.gid)?.name}`); setDraft(null); }}>Post comment</BusyButton></div>
+    </div>}
+    {!!suggestions.length && <><p className="muted suggest-head">Suggested, from words in its title, branch and description</p>
+      {suggestions.map((task) => <TaskRow key={task.gid} task={task}><button className="btn tiny" onClick={() => setCodeLinks(item, [...manual, task.gid])}>Link</button></TaskRow>)}</>}
     <input className="field search" type="search" placeholder="Link a task: type part of its name" value={query} onChange={(changeEvent) => setQuery(changeEvent.target.value)} />
     {!!hits.length && <div className="search-results">{hits.map((task) => <TaskRow key={task.gid} task={task}><button className="btn tiny" onClick={() => { setQuery(''); setCodeLinks(item, [...manual, task.gid]); }}>Link</button></TaskRow>)}</div>}
     {query.trim() && !hits.length && <p className="muted">No matching task</p>}</>;
-}
-
-function RelatedMail({ item }) {
-  const mails = mailForCode(item);
-  return mails.length ? <><div className="sub">Related mail {mails.length}</div>{mails.map((email) => <MiniMail key={email.key} email={email} />)}</> : null;
 }
 
 function Comments({ item, detail }) {

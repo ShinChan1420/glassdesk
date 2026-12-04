@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import Urgency from '../lib/urgency';
-import { state, api, render, store, hue, classNames, icons, key, sameDay, formatTime, htmlToText, allTasks, isJira, dueClass, dueLabel, openLink } from '../lib/core';
+import { state, api, render, store, hue, classNames, icons, key, sameDay, formatTime, htmlToText, allTasks, isJira, dueClass, dueLabel, openLink, DAY } from '../lib/core';
 import { loadMilestones, milestoneState } from '../lib/milestones';
-import { calendarGrid, itemsByDay, rangeTasks, hideTask, isHiddenTask, startOfDay, setCalendarMonth, setHidden, isHiddenEvent, declined, eventStart, eventEnd, gotoTask, showTasks } from '../lib/data';
+import { calendarGrid, itemsByDay, rangeTasks, hideTask, isHiddenTask, startOfDay, boardsOf, setCalendarMonth, setHidden, isHiddenEvent, declined, eventStart, eventEnd, gotoTask, showTasks } from '../lib/data';
 import { Resizer, TaskRow, MiniMail, RelatedMail } from './shared';
 
 const pick = (calendarItem, dayKey) => (clickEvent) => {
@@ -14,14 +14,25 @@ const pick = (calendarItem, dayKey) => (clickEvent) => {
 };
 
 function Chip({ it: calendarItem, day: dayKey }) {
-  if (calendarItem.kind === 'event') return <div className={classNames('cchip ev', declined(calendarItem.calendarEvent) && 'declined', isHiddenEvent(calendarItem.calendarEvent) && 'hidden-ev')} onClick={pick(calendarItem, dayKey)}>{!calendarItem.allDay && <span>{formatTime(eventStart(calendarItem.calendarEvent))}</span>}{calendarItem.calendarEvent.summary || '(busy)'}</div>;
-  if (calendarItem.kind === 'milestone') return <div className={classNames('cchip ms', MILESTONE_TONE[milestoneState(calendarItem.milestone)])} onClick={pick(calendarItem, dayKey)}>⬥ {calendarItem.milestone.name}</div>;
-  return <div className={classNames('cchip task', dueClass(calendarItem.task), calendarItem.span && 'span')} style={{ '--pc': projectColour(calendarItem.task) }} onClick={pick(calendarItem, dayKey)} title={calendarItem.span ? `${calendarItem.task.name}: ${dateRange(calendarItem.task)}` : undefined}>{calendarItem.span ? '▸' : '◆'} {calendarItem.task.name}</div>;
+  if (calendarItem.kind === 'event') return <div className={classNames('cchip ev', declined(calendarItem.calendarEvent) && 'declined', isHiddenEvent(calendarItem.calendarEvent) && 'hidden-ev')} title={eventTip(calendarItem.calendarEvent, calendarItem.allDay)} onClick={pick(calendarItem, dayKey)}>{!calendarItem.allDay && <span>{formatTime(eventStart(calendarItem.calendarEvent))}</span>}{calendarItem.calendarEvent.summary || '(busy)'}</div>;
+  if (calendarItem.kind === 'milestone') return <div className={classNames('cchip ms', MILESTONE_TONE[milestoneState(calendarItem.milestone)])} title={milestoneTip(calendarItem.milestone)} onClick={pick(calendarItem, dayKey)}>⬥ {calendarItem.milestone.name}</div>;
+  return <div className={classNames('cchip task', dueClass(calendarItem.task))} style={{ '--pc': projectColour(calendarItem.task) }} title={taskTip(calendarItem.task)} onClick={pick(calendarItem, dayKey)}>◆ {calendarItem.task.name}</div>;
 }
+
+// what each calendar item is, on hover
+const projectNames = (task) => boardsOf(task).map((project) => project.name).filter(Boolean).join(', ');
+const taskTip = (task) => [task.name, `${isJira(task.gid) ? 'Jira issue' : 'Asana task'} · ${projectNames(task) || 'no project'}`, task.start_on ? dateRange(task) : dueLabel(task),
+  task.status && `Status: ${task.status}`, task.assignee?.name && `Assigned to ${task.assignee.name}`, isHiddenTask(task.gid) && 'Hidden on the calendar', 'Click for details'].filter(Boolean).join('\n');
+const eventTip = (calendarEvent, allDay) => [calendarEvent.summary || '(busy)', `Calendar event · ${allDay ? 'all day' : `${formatTime(eventStart(calendarEvent))} – ${formatTime(eventEnd(calendarEvent))}`}`,
+  calendarEvent.location && `Where: ${calendarEvent.location}`, calendarEvent.attendees?.length && `${calendarEvent.attendees.length} guest${calendarEvent.attendees.length === 1 ? '' : 's'}`, calendarEvent.recurringEventId && 'Repeats (routine)',
+  declined(calendarEvent) && 'You declined', 'Click for details'].filter(Boolean).join('\n');
+const milestoneTip = (milestone) => [`Milestone: ${milestone.name}`, `${milestone.source} · ${milestone.project}`, milestone.due ? `Due ${shortDate(milestone.due)} · ${milestoneState(milestone)}` : milestoneState(milestone),
+  milestone.total && `${milestone.total - milestone.open} of ${milestone.total} issues done`].filter(Boolean).join('\n');
+const itemName = (calendarItem) => ({ event: calendarItem.calendarEvent?.summary, milestone: calendarItem.milestone?.name }[calendarItem.kind] ?? calendarItem.task?.name) || '(busy)';
 
 // each project its own colour; ServiceOps doesn't count, and a task with no other project is white
 const SKIPPED_PROJECT = /service\s*ops/i;
-const projectColour = (task) => { const project = (task.projects?.length ? task.projects : task.parent?.projects || []).find((candidate) => !SKIPPED_PROJECT.test(candidate.name || '')); return project ? `hsl(${hue(project.gid)} 72% 62%)` : '#ffffff'; };
+const projectColour = (task) => { const project = boardsOf(task).find((candidate) => !SKIPPED_PROJECT.test(candidate.name || '')); return project ? `hsl(${hue(project.gid)} 72% 62%)` : '#ffffff'; };
 const shortDate = (dateText) => new Date(`${dateText}T00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' });
 const dateRange = (task) => `${shortDate(task.start_on)} → ${dueLabel(task).replace(/^Due /, '')}`;
 const MILESTONE_TONE = { Overdue: 'overdue', 'Due this week': 'soon', Done: 'done' };
@@ -29,7 +40,7 @@ const MILESTONE_GROUPS = ['Overdue', 'Due this week', 'Upcoming', 'No date', 'Do
 const toggleStored = (stateKey) => () => { state[stateKey] = !state[stateKey]; store.set(stateKey, state[stateKey]); state.calendarItem = null; render(); };
 
 const MAX_LANES = 3, MAX_ITEMS = 3;
-const dayIndex = (date, weekStart) => Math.round((startOfDay(date) - weekStart) / 86400000);
+const dayIndex = (date, weekStart) => Math.round((startOfDay(date) - weekStart) / DAY);
 const selectDay = (dayKey) => () => { state.calendarDay = dayKey; state.calendarItem = null; state.calendarSide = null; render(); };
 
 // one week row: day boxes underneath, task-range bars in lanes across them, then each day's own items
@@ -50,20 +61,21 @@ function Week({ days, byDay, ranges, today, selectedDayKey }) {
       const dayKey = key(cellDate), milestones = (byDay.get(dayKey) || []).filter((item) => item.kind === 'milestone');
       return <div key={dayKey} className={classNames('cell', cellDate.getMonth() !== state.calendarMonth.getMonth() && 'out', sameDay(cellDate, today) && 'today', dayKey === selectedDayKey && 'sel', milestones.length && 'has-ms')}
         style={{ gridColumn: index + 1, gridRow: '1 / -1' }} onClick={selectDay(dayKey)}>
-        <span className="cell-top">{milestones.length ? <span className="ms-flag" title={milestones.map((item) => item.milestone.name).join('\n')}>⬥ {milestones.length > 1 ? milestones.length : 'Milestone'}</span> : <span />}<span className="num">{cellDate.getDate()}</span></span></div>;
+        <span className="cell-top">{milestones.length ? <span className="ms-flag" title={milestones.map((item) => milestoneTip(item.milestone)).join('\n\n')}>⬥ {milestones.length > 1 ? milestones.length : 'Milestone'}</span> : <span />}<span className="num">{cellDate.getDate()}</span></span></div>;
     })}
     {segments.filter((segment) => segment.lane < MAX_LANES).map((segment) => {
       const starts = dayIndex(segment.start, weekStart) === segment.from, ends = dayIndex(segment.end, weekStart) === segment.to;
       return <div key={segment.task.gid} className={classNames('cbar', dueClass(segment.task), starts && 'starts', ends && 'ends', isHiddenTask(segment.task.gid) && 'hidden-ev')} style={{ '--pc': projectColour(segment.task), gridColumn: `${segment.from + 1} / ${segment.to + 2}`, gridRow: segment.lane + 2 }}
-        title={`${segment.task.name}: ${dateRange(segment.task)}`} onClick={pick({ kind: 'task', id: segment.task.gid }, key(days[segment.from]))}>
+        title={taskTip(segment.task)} onClick={pick({ kind: 'task', id: segment.task.gid }, key(days[segment.from]))}>
         <span className="cbar-name">{starts ? '' : '‹ '}{segment.task.name}</span>{ends && <span className="cbar-due">◆</span>}</div>;
     })}
     {days.map((cellDate, index) => {
       const dayKey = key(cellDate);
       const items = (byDay.get(dayKey) || []).filter((item) => !item.span && !(item.kind === 'task' && rangeIds.has(item.id)));
-      const hidden = items.length - MAX_ITEMS + segments.filter((segment) => segment.lane >= MAX_LANES && segment.from <= index && segment.to >= index).length;
+      const overflow = [...items.slice(MAX_ITEMS).map(itemName), ...segments.filter((segment) => segment.lane >= MAX_LANES && segment.from <= index && segment.to >= index).map((segment) => segment.task.name)];
+      const hidden = overflow.length;
       return <div key={dayKey} className={classNames('cell-items', cellDate.getMonth() !== state.calendarMonth.getMonth() && 'out')} style={{ gridColumn: index + 1, gridRow: lanes + 2 }} onClick={selectDay(dayKey)}>
-        {items.slice(0, MAX_ITEMS).map((calendarItem) => <Chip key={calendarItem.kind + calendarItem.id} it={calendarItem} day={dayKey} />)}{hidden > 0 && <div className="more">+{hidden} more</div>}</div>;
+        {items.slice(0, MAX_ITEMS).map((calendarItem) => <Chip key={calendarItem.kind + calendarItem.id} it={calendarItem} day={dayKey} />)}{hidden > 0 && <div className="more" title={`${overflow.join('\n')}\n\nClick the day to see them all`}>+{hidden} more</div>}</div>;
     })}
   </div>;
 }
@@ -78,7 +90,8 @@ export default function Calendar() {
   const selectedDayKey = state.calendarDay || key(today);
   const [year, month, dayOfMonth] = selectedDayKey.split('-').map(Number);
   const selectedDate = new Date(year, month - 1, dayOfMonth);
-  const dayItems = byDay.get(selectedDayKey) || [];
+  const onSelectedDay = (byDay.get(selectedDayKey) || []), selectedIds = new Set(onSelectedDay.map((item) => item.id));
+  const dayItems = [...onSelectedDay, ...ranges.filter((range) => range.start <= selectedDate && selectedDate < range.end && !selectedIds.has(range.task.gid)).map((range) => ({ kind: 'task', id: range.task.gid, task: range.task, sort: Infinity }))];
   const undated = allTasks().filter((task) => !Urgency.dueDate(task)).length;
   const milestoneAlerts = (state.milestones?.list || []).filter((milestone) => ['Overdue', 'Due this week'].includes(milestoneState(milestone))).length;
   const shift = (monthOffset) => setCalendarMonth(new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth() + monthOffset, 1));
@@ -91,7 +104,7 @@ export default function Calendar() {
         <button className={classNames('btn tiny', state.calendarSide === 'milestones' ? 'primary' : 'ghost')} title="Quick check: which milestones are overdue, due this week or coming up"
           onClick={() => { state.calendarSide = state.calendarSide === 'milestones' ? null : 'milestones'; render(); }}>⬥ Milestones{milestoneAlerts ? ` (${milestoneAlerts})` : ''}</button>
         {!!routineCount && <button className={classNames('btn tiny', state.showRoutine ? 'ghost' : 'primary')} title="Recurring events such as standups and 1:1s"
-          onClick={() => { state.showRoutine = !state.showRoutine; store.set('showRoutine', state.showRoutine); state.calendarItem = null; render(); }}>{state.showRoutine ? 'Hide routine' : `Show routine (${routineCount})`}</button>}
+          onClick={toggleStored('showRoutine')}>{state.showRoutine ? 'Hide routine' : `Show routine (${routineCount})`}</button>}
         {!!hiddenCount && <button className={classNames('btn tiny', state.showHidden ? 'primary' : 'ghost')} title="Events and tasks you hid on this calendar" onClick={() => { state.showHidden = !state.showHidden; render(); }}>{icons.eye}Hidden ({hiddenCount})</button>}
         <div className="cal-nav"><button className="icon" onClick={() => shift(-1)}>{icons.back}</button>
           <button className="btn ghost tiny" onClick={() => setCalendarMonth(new Date(today.getFullYear(), today.getMonth(), 1), key(today))}>Today</button>

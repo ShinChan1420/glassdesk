@@ -51,7 +51,7 @@ function create({ mail, asana, everhour, getConfig, saveConfig, notify }) {
   }
   const tidy = (text) => text.replace(/\n{3,}/g, '\n\n').trim();
 
-  const threadsLinkedTo = (gid) => Object.entries(config().links || {}).filter(([threadKey, taskGids]) => !threadKey.startsWith('code:') && taskGids.includes(gid)).map(([threadKey]) => threadKey);
+  const threadsLinkedTo = (gid) => Object.entries(config().links || {}).filter(([, taskGids]) => taskGids.includes(gid)).map(([threadKey]) => threadKey);
 
   async function threadSummary(key) {
     const { accountId, thread } = splitKey(key);
