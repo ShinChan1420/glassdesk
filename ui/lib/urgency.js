@@ -75,6 +75,7 @@
   function taskSignal(task, linkedGids, now = new Date(), manual = '') {
     if (manual === 'urgent') return { signal: true, why: 'Urgent, set by you', rank: -2 };
     if (manual === 'high') return { signal: true, why: 'High, set by you', rank: -1 };
+    if (manual === 'medium') return { signal: true, why: 'Medium, set by you', rank: 2 };
     if (manual === 'normal') return { signal: false, why: 'Normal, set by you', rank: 9 };
     const daysUntilDue = daysUntil(task, now);
     if (daysUntilDue !== null && daysUntilDue < 0) return { signal: true, why: 'Overdue', rank: 0 };
@@ -87,7 +88,7 @@
   }
 
   // Manual choice always wins: one email beats a sender rule, both beat the automatic score.
-  const MANUAL_SCORE = { urgent: 100, high: 50, normal: -100 };
+  const MANUAL_SCORE = { urgent: 100, high: 50, medium: 20, normal: -100 };
   function applyOverride(automaticScore, threadLevel, senderLevel) {
     const level = threadLevel || senderLevel;
     if (!level) return { ...automaticScore, manual: '' };

@@ -1,4 +1,4 @@
-// Sign-in and API access for mail accounts (Gmail, Outlook via Microsoft Graph), Jira Cloud and Salesforce.
+// Sign-in and API access for mail accounts (Gmail, Outlook via Microsoft Graph), Jira Cloud, Salesforce, GitHub, Bitbucket and Azure DevOps.
 // Runs in the main process; the renderer only ever sees paths and results, never tokens.
 const http = require('http');
 const crypto = require('crypto');
@@ -245,7 +245,57 @@ function create({ getConfig, saveConfig, encrypt, decrypt, open }) {
   }
   function disconnectSalesforce() { config().salesforce = { clientId: config().salesforce?.clientId, loginUrl: config().salesforce?.loginUrl }; access.delete('salesforce'); saveConfig(); }
 
-  return { mailFetch, connectGoogle, connectMicrosoft, reconnect, removeAccount, jiraFetch, connectJira, salesforceFetch, connectSalesforce, disconnectSalesforce };
+  // ---------- code hosts: GitHub, Bitbucket Cloud and Azure DevOps (personal tokens) ----------
+  const basic = (user, secret) => 'Basic ' + Buffer.from(`${user}:${secret}`).toString('base64');
+  const CODE_HOSTS = {
+    github: { name: 'GitHub', base: () => 'https://api.github.com', auth: (hostConfig) => `Bearer ${decrypt(hostConfig.token)}`, headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } },
+    bitbucket: { name: 'Bitbucket', base: () => 'https://api.bitbucket.org/2.0', auth: (hostConfig) => basic(hostConfig.email, decrypt(hostConfig.token)), headers: { Accept: 'application/json' } },
+    azure: { name: 'Azure DevOps', base: (hostConfig) => `https://dev.azure.com/${encodeURIComponent(hostConfig.org)}`, auth: (hostConfig) => basic('', decrypt(hostConfig.token)), headers: { Accept: 'application/json' } },
+  };
+  const codeHost = (host) => CODE_HOSTS[host] || (() => { throw new Error('Unknown code host'); })();
+
+  async function codeFetch(host, apiPath, requestOptions = {}, hostConfig = config()[host]) {
+    const hostInfo = codeHost(host);
+    if (!hostConfig?.token) throw new Error(`${hostInfo.name} is not connected`);
+    if (!apiPath.startsWith('/') || apiPath.includes('..')) throw new Error(`Bad ${hostInfo.name} path`);
+    const response = await fetch(hostInfo.base(hostConfig) + apiPath, {
+      ...requestOptions, headers: { 'Content-Type': 'application/json', ...hostInfo.headers, ...requestOptions.headers, Authorization: hostInfo.auth(hostConfig) },
+    });
+    if (response.status === 203) throw new Error(`${hostInfo.name} rejected the token; create a new one in Settings`); // Azure answers a bad token with its sign-in page
+    if (response.status === 204) return {};
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.message || body.error?.message || `${hostInfo.name} API ${response.status}`);
+    return body;
+  }
+
+  async function connectCode(host, fields = {}) {
+    const token = String(fields.token || '').trim();
+    if (!token) throw new Error(`Paste a ${codeHost(host).name} token`);
+    const hostConfig = { token: encrypt(token) };
+    if (host === 'bitbucket') {
+      hostConfig.email = String(fields.email || '').trim();
+      if (!hostConfig.email) throw new Error('Enter your Atlassian account email');
+    }
+    if (host === 'azure') {
+      hostConfig.org = String(fields.org || '').trim().replace(/^https?:\/\/dev\.azure\.com\//i, '').replace(/^https?:\/\/([\w-]+)\.visualstudio\.com.*/i, '$1').split('/')[0];
+      if (!/^[\w-]+$/.test(hostConfig.org)) throw new Error('Organization is the name after dev.azure.com/, for example contoso');
+    }
+    switch (host) {
+      case 'github': { const user = await codeFetch(host, '/user', {}, hostConfig); hostConfig.user = { login: user.login, name: user.name || user.login }; break; }
+      case 'bitbucket': { const user = await codeFetch(host, '/user', {}, hostConfig); hostConfig.user = { uuid: user.uuid, name: user.display_name }; break; }
+      default: { const connection = await codeFetch(host, '/_apis/connectionData', {}, hostConfig); hostConfig.user = { id: connection.authenticatedUser.id, name: connection.authenticatedUser.providerDisplayName }; }
+    }
+    config()[host] = hostConfig;
+    saveConfig();
+  }
+  function disconnectCode(host) {
+    codeHost(host);
+    const { email, org } = config()[host] || {};
+    config()[host] = { email, org };
+    saveConfig();
+  }
+
+  return { mailFetch, connectGoogle, connectMicrosoft, reconnect, removeAccount, jiraFetch, connectJira, salesforceFetch, connectSalesforce, disconnectSalesforce, codeFetch, connectCode, disconnectCode };
 }
 
 module.exports = { create, migrate, SALESFORCE_PORT, SALESFORCE_API_VERSION };

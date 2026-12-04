@@ -1,11 +1,13 @@
+import { useEffect } from 'react';
 import Urgency from '../lib/urgency';
-import { state, render, store, classNames, icons, key, sameDay, formatTime, htmlToText, allTasks, isJira, dueClass, openLink } from '../lib/core';
-import { calendarGrid, itemsByDay, setCalendarMonth, setHidden, isHiddenEvent, declined, eventStart, eventEnd, gotoTask, showTasks } from '../lib/data';
+import { state, api, render, store, classNames, icons, key, sameDay, formatTime, htmlToText, allTasks, isJira, dueClass, dueLabel, openLink } from '../lib/core';
+import { loadMilestones, milestoneState } from '../lib/milestones';
+import { calendarGrid, itemsByDay, rangeTasks, startOfDay, setCalendarMonth, setHidden, isHiddenEvent, declined, eventStart, eventEnd, gotoTask, showTasks } from '../lib/data';
 import { Resizer, TaskRow, MiniMail, RelatedMail } from './shared';
 
 const pick = (calendarItem, dayKey) => (clickEvent) => {
   clickEvent.stopPropagation();
-  if (dayKey) state.calendarDay = dayKey;
+  if (dayKey) { state.calendarDay = dayKey; state.calendarSide = null; }
   const same = state.calendarItem?.id === calendarItem.id && state.calendarItem?.kind === calendarItem.kind;
   state.calendarItem = same && !dayKey ? null : { kind: calendarItem.kind, id: calendarItem.id };
   render();
@@ -13,12 +15,60 @@ const pick = (calendarItem, dayKey) => (clickEvent) => {
 
 function Chip({ it: calendarItem, day: dayKey }) {
   if (calendarItem.kind === 'event') return <div className={classNames('cchip ev', declined(calendarItem.calendarEvent) && 'declined', isHiddenEvent(calendarItem.calendarEvent) && 'hidden-ev')} onClick={pick(calendarItem, dayKey)}>{!calendarItem.allDay && <span>{formatTime(eventStart(calendarItem.calendarEvent))}</span>}{calendarItem.calendarEvent.summary || '(busy)'}</div>;
-  return <div className={classNames('cchip task', dueClass(calendarItem.task))} onClick={pick(calendarItem, dayKey)}>◆ {calendarItem.task.name}</div>;
+  if (calendarItem.kind === 'milestone') return <div className={classNames('cchip ms', MILESTONE_TONE[milestoneState(calendarItem.milestone)])} onClick={pick(calendarItem, dayKey)}>⬥ {calendarItem.milestone.name}</div>;
+  return <div className={classNames('cchip task', dueClass(calendarItem.task), calendarItem.span && 'span')} onClick={pick(calendarItem, dayKey)} title={calendarItem.span ? `${calendarItem.task.name}: ${dateRange(calendarItem.task)}` : undefined}>{calendarItem.span ? '▸' : '◆'} {calendarItem.task.name}</div>;
+}
+
+const shortDate = (dateText) => new Date(`${dateText}T00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' });
+const dateRange = (task) => `${shortDate(task.start_on)} → ${dueLabel(task).replace(/^Due /, '')}`;
+const MILESTONE_TONE = { Overdue: 'overdue', 'Due this week': 'soon', Done: 'done' };
+const MILESTONE_GROUPS = ['Overdue', 'Due this week', 'Upcoming', 'No date', 'Done'];
+const toggleStored = (stateKey) => () => { state[stateKey] = !state[stateKey]; store.set(stateKey, state[stateKey]); state.calendarItem = null; render(); };
+
+const MAX_LANES = 3, MAX_ITEMS = 3;
+const dayIndex = (date, weekStart) => Math.round((startOfDay(date) - weekStart) / 86400000);
+const selectDay = (dayKey) => () => { state.calendarDay = dayKey; state.calendarItem = null; state.calendarSide = null; render(); };
+
+// one week row: day boxes underneath, task-range bars in lanes across them, then each day's own items
+function Week({ days, byDay, ranges, today, selectedDayKey }) {
+  const weekStart = startOfDay(days[0]);
+  const segments = ranges.filter((range) => range.start <= days[6] && range.end >= weekStart)
+    .map((range) => ({ ...range, from: Math.max(0, dayIndex(range.start, weekStart)), to: Math.min(6, dayIndex(range.end, weekStart)) }))
+    .sort((first, second) => first.from - second.from || (second.to - second.from) - (first.to - first.from));
+  const laneEnds = [];
+  for (const segment of segments) {
+    let lane = laneEnds.findIndex((lastDay) => lastDay < segment.from);
+    if (lane < 0) { lane = laneEnds.length; laneEnds.push(-1); }
+    laneEnds[lane] = segment.to; segment.lane = lane;
+  }
+  const lanes = Math.min(laneEnds.length, MAX_LANES), rangeIds = new Set(segments.map((segment) => segment.task.gid));
+  return <div className="cal-week" style={{ gridTemplateRows: `28px ${lanes ? `repeat(${lanes}, 20px) ` : ''}minmax(0, 1fr)` }}>
+    {days.map((cellDate, index) => {
+      const dayKey = key(cellDate), milestones = (byDay.get(dayKey) || []).filter((item) => item.kind === 'milestone');
+      return <div key={dayKey} className={classNames('cell', cellDate.getMonth() !== state.calendarMonth.getMonth() && 'out', sameDay(cellDate, today) && 'today', dayKey === selectedDayKey && 'sel', milestones.length && 'has-ms')}
+        style={{ gridColumn: index + 1, gridRow: '1 / -1' }} onClick={selectDay(dayKey)}>
+        <span className="cell-top">{milestones.length ? <span className="ms-flag" title={milestones.map((item) => item.milestone.name).join('\n')}>⬥ {milestones.length > 1 ? milestones.length : 'Milestone'}</span> : <span />}<span className="num">{cellDate.getDate()}</span></span></div>;
+    })}
+    {segments.filter((segment) => segment.lane < MAX_LANES).map((segment) => {
+      const starts = dayIndex(segment.start, weekStart) === segment.from, ends = dayIndex(segment.end, weekStart) === segment.to;
+      return <div key={segment.task.gid} className={classNames('cbar', dueClass(segment.task), starts && 'starts', ends && 'ends')} style={{ gridColumn: `${segment.from + 1} / ${segment.to + 2}`, gridRow: segment.lane + 2 }}
+        title={`${segment.task.name}: ${dateRange(segment.task)}`} onClick={pick({ kind: 'task', id: segment.task.gid }, key(days[segment.from]))}>
+        <span className="cbar-name">{starts ? '' : '‹ '}{segment.task.name}</span>{ends && <span className="cbar-due">◆</span>}</div>;
+    })}
+    {days.map((cellDate, index) => {
+      const dayKey = key(cellDate);
+      const items = (byDay.get(dayKey) || []).filter((item) => !item.span && !(item.kind === 'task' && rangeIds.has(item.id)));
+      const hidden = items.length - MAX_ITEMS + segments.filter((segment) => segment.lane >= MAX_LANES && segment.from <= index && segment.to >= index).length;
+      return <div key={dayKey} className={classNames('cell-items', cellDate.getMonth() !== state.calendarMonth.getMonth() && 'out')} style={{ gridColumn: index + 1, gridRow: lanes + 2 }} onClick={selectDay(dayKey)}>
+        {items.slice(0, MAX_ITEMS).map((calendarItem) => <Chip key={calendarItem.kind + calendarItem.id} it={calendarItem} day={dayKey} />)}{hidden > 0 && <div className="more">+{hidden} more</div>}</div>;
+    })}
+  </div>;
 }
 
 export default function Calendar() {
+  useEffect(() => { if (!state.milestones) loadMilestones(); }, []);
   const grid = calendarGrid(state.calendarMonth);
-  const byDay = itemsByDay();
+  const byDay = itemsByDay(), ranges = rangeTasks();
   const routineCount = state.events.filter((calendarEvent) => calendarEvent.recurringEventId).length;
   const hiddenCount = state.events.filter(isHiddenEvent).length;
   const today = new Date();
@@ -27,12 +77,16 @@ export default function Calendar() {
   const selectedDate = new Date(year, month - 1, dayOfMonth);
   const dayItems = byDay.get(selectedDayKey) || [];
   const undated = allTasks().filter((task) => !Urgency.dueDate(task)).length;
+  const milestoneAlerts = (state.milestones?.list || []).filter((milestone) => ['Overdue', 'Due this week'].includes(milestoneState(milestone))).length;
   const shift = (monthOffset) => setCalendarMonth(new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth() + monthOffset, 1));
   return <section className="cal">
     <div className="pane glass cal-main">
       <div className="cal-head">
         <h2><b>{state.calendarMonth.toLocaleDateString([], { month: 'long' })}</b> {state.calendarMonth.getFullYear()}</h2>
-        <div className="legend"><span className="ldot ev" />Calendar<span className="ldot task" />Task due</div>
+        <span className="legend-help" title="Blue: calendar events · Orange: task due dates, red once overdue · Bars: a task from its start to its due date · Purple ⬥: milestones" aria-label="Colour key">?</span>
+        <button className={classNames('btn tiny', state.showRanges ? 'primary' : 'ghost')} title="Show each task on every day from its start date to its due date" onClick={toggleStored('showRanges')}>Task ranges</button>
+        <button className={classNames('btn tiny', state.calendarSide === 'milestones' ? 'primary' : 'ghost')} title="Quick check: which milestones are overdue, due this week or coming up"
+          onClick={() => { state.calendarSide = state.calendarSide === 'milestones' ? null : 'milestones'; render(); }}>⬥ Milestones{milestoneAlerts ? ` (${milestoneAlerts})` : ''}</button>
         {!!routineCount && <button className={classNames('btn tiny', state.showRoutine ? 'ghost' : 'primary')} title="Recurring events such as standups and 1:1s"
           onClick={() => { state.showRoutine = !state.showRoutine; store.set('showRoutine', state.showRoutine); state.calendarItem = null; render(); }}>{state.showRoutine ? 'Hide routine' : `Show routine (${routineCount})`}</button>}
         {!!hiddenCount && <button className={classNames('btn tiny', state.showHidden ? 'primary' : 'ghost')} title="Events you hid in Workmate Desk" onClick={() => { state.showHidden = !state.showHidden; render(); }}>{icons.eye}Hidden ({hiddenCount})</button>}
@@ -41,22 +95,38 @@ export default function Calendar() {
           <button className="icon" onClick={() => shift(1)}>{icons.forward}</button></div>
       </div>
       <div className="cal-dow">{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((weekday) => <span key={weekday}>{weekday}</span>)}</div>
-      <div className="cal-grid">{grid.map((cellDate) => {
-        const dayKey = key(cellDate), items = byDay.get(dayKey) || [];
-        return <div key={dayKey} className={classNames('cell', cellDate.getMonth() !== state.calendarMonth.getMonth() && 'out', sameDay(cellDate, today) && 'today', dayKey === selectedDayKey && 'sel')} onClick={() => { state.calendarDay = dayKey; state.calendarItem = null; render(); }}>
-          <span className="num">{cellDate.getDate()}</span>
-          <div className="cell-items">{items.slice(0, 3).map((calendarItem) => <Chip key={calendarItem.kind + calendarItem.id} it={calendarItem} day={dayKey} />)}{items.length > 3 && <div className="more">+{items.length - 3} more</div>}</div></div>;
-      })}</div>
+      <div className="cal-grid">{Array.from({ length: 6 }, (_, weekIndex) => grid.slice(weekIndex * 7, weekIndex * 7 + 7))
+        .map((days) => <Week key={key(days[0])} days={days} byDay={byDay} ranges={ranges} today={today} selectedDayKey={selectedDayKey} />)}</div>
     </div>
-    <aside className="pane glass cal-side"><div className="scroll">
+    <aside className="pane glass cal-side"><div className="scroll">{state.calendarSide === 'milestones' ? <MilestonePanel /> : <>
       <h2 className="side-date">{selectedDate.toLocaleDateString([], { weekday: 'long' })}<br /><span className="muted">{selectedDate.toLocaleDateString([], { day: 'numeric', month: 'long' })}</span></h2>
       {dayItems.length ? dayItems.map((calendarItem) => <DayItem key={calendarItem.kind + calendarItem.id} it={calendarItem} />) : <div className="empty">Nothing scheduled</div>}
       {!!undated && <button className="noise-toggle" onClick={showTasks}>{undated} open {undated === 1 ? 'task has' : 'tasks have'} no due date</button>}
-    </div><Resizer name="w-cal" direction="left" /></aside>
+    </>}</div><Resizer name="w-cal" direction="left" /></aside>
   </section>;
 }
 
+function MilestonePanel() {
+  const milestones = state.milestones;
+  const heading = <h2 className="side-date">Milestones<br /><span className="muted">Asana, Jira versions and GitHub</span></h2>;
+  if (!milestones || (milestones.loading && !milestones.list.length)) return <>{heading}<div className="empty">Loading milestones…</div></>;
+  if (!milestones.list.length) return <>{heading}<div className="empty">No milestones<br /><span className="muted">Asana milestones on your boards, Jira versions of your issues' projects and GitHub milestones of your repositories show here.</span></div></>;
+  return <>{heading}{MILESTONE_GROUPS.map((group) => [group, milestones.list.filter((milestone) => milestoneState(milestone) === group)]).filter(([, list]) => list.length)
+    .map(([group, list]) => <div key={group}><div className="sub">{group} {list.length}</div>{list.map((milestone) => <MilestoneRow key={milestone.id} milestone={milestone} />)}</div>)}</>;
+}
+
+// an Asana milestone opens as a task; Jira and GitHub ones open on the web
+function MilestoneRow({ milestone }) {
+  const status = milestoneState(milestone), finished = milestone.total ? milestone.total - milestone.open : 0;
+  return <div className={classNames('day-item ms', MILESTONE_TONE[status])} onClick={milestone.gid ? () => gotoTask(milestone.gid) : () => api.open(milestone.url)}>
+    <span className="bar" /><div><div className="di-time">{milestone.source} · {milestone.project}{milestone.due ? ` · ${shortDate(milestone.due)}` : ''}</div><div className="di-title">{milestone.name}</div>
+      <div className="chips"><span className={classNames('chip', { Overdue: 'red', 'Due this week': 'orange', Done: 'green' }[status] || 'gray')}>{status}</span>
+        {!!milestone.total && <span className="chip gray">{finished}/{milestone.total} issues done</span>}</div>
+      {!!milestone.total && <div className="ms-progress"><span style={{ width: `${Math.round((100 * finished) / milestone.total)}%` }} /></div>}</div></div>;
+}
+
 function DayItem({ it: calendarItem }) {
+  if (calendarItem.kind === 'milestone') return <MilestoneRow milestone={calendarItem.milestone} />;
   const open = state.calendarItem?.kind === calendarItem.kind && state.calendarItem?.id === calendarItem.id;
   const keep = (clickEvent) => clickEvent.stopPropagation(); // clicks on plain text inside an opened item don't collapse it
   const withoutCollapsing = (action) => (clickEvent) => { clickEvent.stopPropagation(); action(); };
@@ -89,7 +159,7 @@ function DayItem({ it: calendarItem }) {
   }
   const task = calendarItem.task;
   return <div className={classNames('day-item task', dueClass(task), open && 'open')} onClick={pick(calendarItem)}>
-    <span className="bar" /><div><div className="di-time">{task.due_at ? formatTime(new Date(task.due_at)) : 'Due'} · {isJira(task.gid) ? 'Jira' : 'Asana'}</div><div className="di-title">{task.name}</div>
+    <span className="bar" /><div><div className="di-time">{task.start_on ? dateRange(task) : task.due_at ? formatTime(new Date(task.due_at)) : 'Due'} · {isJira(task.gid) ? 'Jira' : 'Asana'}</div><div className="di-title">{task.name}</div>
       {open && <div className="di-detail" onClick={keep}>
         {!!task.projects?.length && <p className="muted">{task.projects.map((project) => project.name).join(', ')}</p>}
         {task.notes && <p className="desc">{task.notes.slice(0, 500)}</p>}

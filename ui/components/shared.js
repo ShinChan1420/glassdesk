@@ -14,7 +14,7 @@ export function Clock() {
 export const Check = ({ task }) => <button className={classNames('tc-check', task.completed && 'on')} title={task.completed ? 'Reopen' : 'Mark complete'} aria-label={`${task.completed ? 'Reopen' : 'Mark complete'} ${task.name}`}
   disabled={state.completing.has(task.gid)} onClick={(clickEvent) => { clickEvent.stopPropagation(); (task.completed ? reopenTask : completeTask)(task.gid); }}>{icons.check}</button>;
 
-const LEVELS = [['', 'Auto'], ['urgent', 'Urgent'], ['high', 'High'], ['normal', 'Normal']];
+const LEVELS = [['', 'Auto'], ['urgent', 'Urgent'], ['high', 'High'], ['medium', 'Medium'], ['normal', 'Normal']];
 
 // kind: 'threads' (one email), 'senders' or 'tasks'; autoLevel shows what Auto would pick when a manual choice hides it
 export function UrgencyPicker({ kind, itemKey, label, autoLevel }) {
@@ -27,7 +27,7 @@ export function UrgencyPicker({ kind, itemKey, label, autoLevel }) {
 export const LevelSelect = ({ kind, itemKey }) => <select className={classNames('lv-select', state.urgencyOverrides[kind]?.[itemKey] && 'set')} title="Set priority" aria-label="Priority"
   value={state.urgencyOverrides[kind]?.[itemKey] || ''} onChange={(changeEvent) => setUrgency(kind, itemKey, changeEvent.target.value)}>{LEVELS.map(([level, levelLabel]) => <option key={level} value={level}>{levelLabel}</option>)}</select>;
 
-export const LevelChip =({ level }) => (level === 'urgent' || level === 'high' ? <span className={classNames('chip', URGENCY_TONE[level])}>{capitalize(level)}</span> : null);
+export const LevelChip =({ level }) => (['urgent', 'high', 'medium'].includes(level) ? <span className={classNames('chip', URGENCY_TONE[level])}>{capitalize(level)}</span> : null);
 
 const linkClickHandler = (action) => (clickEvent) => { clickEvent.preventDefault(); clickEvent.stopPropagation(); action(); };
 

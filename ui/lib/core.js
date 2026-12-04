@@ -8,7 +8,7 @@ export const DAY = 86400000;
 export const state = {
   config: null, ui: {}, view: 'mail', fromSettings: false,
   emails: [], tasks: [], events: [], links: {}, urgencyOverrides: { threads: {}, senders: {} }, muted: [], mailNext: {}, accountFilter: '', mailDays: 14, mailMax: 100,
-  jira: [], cases: { list: [], query: '', scope: 'mine', selection: null, detail: null, form: null, meta: null, ownerQuery: '', owners: [] },
+  jira: [], code: { view: 'pr', items: [], sources: {}, unread: new Set(), selection: null, detail: null, query: '', loaded: false }, cases: { list: [], query: '', scope: 'mine', selection: null, detail: null, form: null, meta: null, ownerQuery: '', owners: [] },
   timer: null, everhourTime: {}, sections: {}, attachments: {}, files: [], drafts: {}, completing: new Set(), taskQuery: '', boardOpened: false, defaultBoard: null, userTaskList: null, mySections: [], boards: [], boardSource: 'my', board: null, taskSelection: null, taskDetail: null, lastLoad: 0, teamView: false, doneView: false, done: null,
   selection: null, bodies: {}, ai: {}, aiPending: new Set(), aiErrors: {},
   filter: 'all', query: '', showNoise: false, loading: false,
@@ -25,7 +25,20 @@ const subscribe = (subscriber) => { subscribers.add(subscriber); return () => su
 const snapshot = () => version;
 export const useRender = () => useSyncExternalStore(subscribe, snapshot, snapshot);
 
-export const store = { get: (storageKey) => { try { return JSON.parse(localStorage.getItem(storageKey)); } catch { return null; } }, set: (storageKey, value) => { try { localStorage.setItem(storageKey, JSON.stringify(value)); } catch {} } };
+// remembered choices live in the app's encrypted database; this is the copy loaded at start-up (loadStore), written through on every change
+let saved = {};
+export const store = {
+  get: (storageKey) => { try { return JSON.parse(saved[storageKey] ?? 'null'); } catch { return null; } },
+  set: (storageKey, value) => { saved[storageKey] = JSON.stringify(value); api.setUiState({ [storageKey]: saved[storageKey] }); },
+};
+// before SQLite these were in the window's local storage: move them in once, then clear it
+export async function loadStore() {
+  saved = await api.uiState();
+  if (Object.keys(saved).length || !localStorage.length) return;
+  saved = { ...localStorage };
+  await api.setUiState(saved);
+  localStorage.clear();
+}
 
 let toastTimer;
 export function toast(message) {
@@ -82,7 +95,7 @@ export const dueLabel = (task) => {
   return `Due ${Urgency.dueDate(task).toLocaleDateString([], { day: 'numeric', month: 'short' })}`;
 };
 export const dueClass = (task) => { const daysUntilDue = Urgency.daysUntil(task, new Date()); return daysUntilDue === null ? '' : daysUntilDue < 0 ? 'overdue' : daysUntilDue <= 1 ? 'soon' : ''; };
-export const URGENCY_TONE = { urgent: 'red', high: 'orange', normal: 'gray', low: 'gray' };
+export const URGENCY_TONE = { urgent: 'red', high: 'orange', medium: 'blue', normal: 'gray', low: 'gray' };
 export const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
 export const dueTone = (task) => ({ overdue: 'red', soon: 'orange' }[dueClass(task)] || 'gray');
 export const formatFileSize = (sizeInBytes) => (sizeInBytes > 1048576 ? `${(sizeInBytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(sizeInBytes / 1024))} KB`);

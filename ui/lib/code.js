@@ -1,0 +1,331 @@
+// The Code tab: pull requests, pipeline runs and issues from GitHub, Bitbucket and Azure DevOps.
+import Sources from './sources';
+import { state, api, render, toast, store, errorText, pool, DAY, taskById } from './core';
+import { notify, gotoTask, htmlLines, setLinks } from './data';
+
+export const HOST_NAME = { github: 'GitHub', bitbucket: 'Bitbucket', azure: 'Azure DevOps' };
+export const CODE_VIEWS = [['pr', 'Pull requests'], ['run', 'Pipelines'], ['issue', 'Issues']];
+const KIND_NAME = { pr: 'pull request', run: 'pipeline run', issue: 'issue' };
+const post = (body, method = 'POST') => ({ method, body: JSON.stringify(body) });
+
+const connectedHosts = () => Object.keys(HOST_NAME).filter((host) => state.config[host]?.connected);
+export const codeOn = () => connectedHosts().length > 0;
+
+// ---------- statuses you care about: they filter the list in Interested mode and decide what notifies you ----------
+const DEFAULT_INTEREST = { pr: ['Review requested', 'Changes requested', 'Checks failing'], run: ['Running', 'Failed'], issue: null }; // null: every status
+export const interest = (view) => { const saved = store.get('codeInterest') || {}; return view in saved ? saved[view] : DEFAULT_INTEREST[view]; };
+export const isInterested = (item) => { const statuses = interest(item.kind); return !statuses || statuses.includes(item.status); };
+export const statusesOf = (view) => [...new Set([...({ pr: Sources.PR_STATUSES, run: Sources.RUN_STATUSES }[view] || []), ...state.code.items.filter((item) => item.kind === view).map((item) => item.status)])];
+export function toggleInterest(view, status) {
+  const saved = store.get('codeInterest') || {}, current = interest(view) || statusesOf(view);
+  saved[view] = current.includes(status) ? current.filter((candidate) => candidate !== status) : [...current, status];
+  store.set('codeInterest', saved); render();
+}
+export const codeMode = () => store.get('codeMode') || 'all';
+export const setCodeMode = (mode) => { store.set('codeMode', mode); render(); };
+
+// ---------- what to watch: chosen in Settings → Code ----------
+export const CODE_DAYS = [7, 14, 30, 90, 365];
+export const RUN_COUNTS = [10, 25, 50, 100];
+const AUTO_COUNT = 10;
+export const codeDays = () => store.get('codeDays') || 14;
+export const runsPerSource = () => store.get('codeRuns') || 10;
+const sinceDate = () => new Date(Date.now() - codeDays() * DAY).toISOString().slice(0, 10);
+// [{ id, name }] you ticked, or null for the most recently active ones
+export const watched = (host) => (store.get('codeWatch') || {})[host] ?? null;
+export function setWatched(host, list) { store.set('codeWatch', { ...(store.get('codeWatch') || {}), [host]: list }); render(); }
+const watchedIds = async (host, automatic) => watched(host)?.map((source) => source.id) ?? (await automatic()).slice(0, AUTO_COUNT);
+
+// every page, however many there are; only the service's own rate limit stops it
+const PAGE = 100;
+export async function githubAll(apiPath) {
+  const items = [];
+  for (let page = 1; ; page++) {
+    const batch = await api.code('github', `${apiPath}${apiPath.includes('?') ? '&' : '?'}per_page=${PAGE}&page=${page}`);
+    items.push(...batch);
+    if (batch.length < PAGE) return items;
+  }
+}
+async function bitbucketAll(apiPath) {
+  const items = [];
+  for (let next = apiPath; next;) {
+    const batch = await api.code('bitbucket', next);
+    items.push(...batch.values);
+    next = batch.next?.replace('https://api.bitbucket.org/2.0', '');
+  }
+  return items;
+}
+const azure = (apiPath, requestOptions) => api.code('azure', apiPath, requestOptions);
+const inProject = (project) => `/${encodeURIComponent(project)}/_apis`;
+async function azureAll(apiPath) {
+  const items = [];
+  for (let skip = 0; ; skip += PAGE) {
+    const batch = (await azure(`${apiPath}&$top=${PAGE}&$skip=${skip}`)).value;
+    items.push(...batch);
+    if (batch.length < PAGE) return items;
+  }
+}
+
+// Bitbucket retired its cross-workspace repository list in 2026: list your workspaces, then each one's repositories
+async function bitbucketWorkspaces() {
+  const workspaces = (await bitbucketAll(`/user/workspaces?pagelen=${PAGE}`)).map((entry) => entry.workspace?.slug ?? entry.slug).filter(Boolean);
+  if (!workspaces.length) throw new Error('Bitbucket shows no workspaces for this token. Create it with the read:workspace:bitbucket scope.');
+  return workspaces;
+}
+async function bitbucketRepos(perWorkspace) {
+  const repoPath = (workspace) => `/repositories/${encodeURIComponent(workspace)}?role=member&sort=-updated_on&pagelen=${perWorkspace || PAGE}&fields=next,values.full_name,values.updated_on`;
+  const repos = (await pool(await bitbucketWorkspaces(), 4, (workspace) => (perWorkspace ? api.code('bitbucket', repoPath(workspace)).then((page) => page.values) : bitbucketAll(repoPath(workspace))))).flat();
+  return repos.sort((first, second) => (second.updated_on || '').localeCompare(first.updated_on || '')).map((repo) => repo.full_name);
+}
+
+// the full lists Settings offers to tick
+export async function codeSources(host) {
+  switch (host) {
+    case 'github': return (await githubAll('/user/repos?sort=pushed&affiliation=owner,collaborator,organization_member')).map((repo) => ({ id: repo.full_name, name: repo.full_name }));
+    case 'bitbucket': return (await bitbucketRepos()).map((fullName) => ({ id: fullName, name: fullName }));
+    default: return (await azureAll('/_apis/projects?api-version=7.1')).map((project) => ({ id: project.name, name: project.name }));
+  }
+}
+
+// ---------- loading ----------
+const GITHUB_PR = 'number title url state isDraft merged updatedAt body headRefName reviewDecision repository { nameWithOwner } author { login } comments { totalCount } reviews { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }';
+const GITHUB_ISSUE = 'number title url state updatedAt body repository { nameWithOwner } author { login } comments { totalCount }';
+const githubSearchQuery = (fields) => `query($search: String!, $after: String) { search(query: $search, type: ISSUE, first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } }`;
+// GitHub's search itself stops at 1,000 results
+async function githubSearch(search, fields) {
+  const nodes = [];
+  for (let after = null; ;) {
+    const response = await api.code('github', '/graphql', post({ query: githubSearchQuery(fields), variables: { search, after } }));
+    if (!response.data) throw new Error(`GitHub: ${response.errors?.[0]?.message || 'no answer'}`);
+    nodes.push(...response.data.search.nodes.filter((node) => node.number));
+    if (!response.data.search.pageInfo.hasNextPage) return nodes;
+    after = response.data.search.pageInfo.endCursor;
+  }
+}
+
+async function loadGithub() {
+  const login = state.config.github.user.login;
+  const [mine, review, issues, repos] = await Promise.all([
+    githubSearch(`is:pr author:@me updated:>=${sinceDate()}`, `... on PullRequest { ${GITHUB_PR} }`),
+    githubSearch('is:pr is:open review-requested:@me archived:false', `... on PullRequest { ${GITHUB_PR} }`),
+    githubSearch('is:issue is:open assignee:@me archived:false', `... on Issue { ${GITHUB_ISSUE} }`),
+    watchedIds('github', async () => (await api.code('github', `/user/repos?sort=pushed&per_page=${AUTO_COUNT}&affiliation=owner,collaborator,organization_member`)).map((repo) => repo.full_name)),
+  ]);
+  state.code.sources.github = repos;
+  const pullRequests = new Map();
+  mine.forEach((node) => pullRequests.set(node.url, { ...Sources.githubPullRequest(node, false), mine: true }));
+  review.forEach((node) => pullRequests.set(node.url, { ...Sources.githubPullRequest(node, true), mine: node.author?.login === login }));
+  const runs = await pool(repos, 4, async (repo) => (await api.code('github', `/repos/${repo}/actions/runs?actor=${encodeURIComponent(login)}&created=>=${sinceDate()}&per_page=${runsPerSource()}`)).workflow_runs || []);
+  return [...pullRequests.values(), ...issues.map((node) => ({ ...Sources.githubIssue(node), mine: true })), ...runs.flat().map((run) => ({ ...Sources.githubRun(run), mine: true }))];
+}
+
+const BITBUCKET_PR_FIELDS = ['id', 'title', 'state', 'draft', 'updated_on', 'comment_count', 'description', 'author.display_name', 'author.uuid', 'source.branch.name', 'destination.repository.full_name',
+  'links.html.href', 'participants.role', 'participants.state', 'participants.approved', 'participants.user.uuid'].map((field) => 'values.' + field).concat('next').join(',');
+async function loadBitbucket() {
+  const uuid = state.config.bitbucket.user?.uuid;
+  const repos = await watchedIds('bitbucket', () => bitbucketRepos(AUTO_COUNT));
+  state.code.sources.bitbucket = repos;
+  const query = encodeURIComponent(`(author.uuid="${uuid}" OR reviewers.uuid="${uuid}") AND updated_on > ${sinceDate()}`);
+  const [pullRequests, pipelines] = await Promise.all([
+    pool(repos, 4, async (repo) => (await bitbucketAll(`/repositories/${repo}/pullrequests?state=OPEN&state=MERGED&state=DECLINED&pagelen=50&q=${query}&fields=${BITBUCKET_PR_FIELDS}`)).map((pullRequest) => ({ ...Sources.bitbucketPullRequest(pullRequest, uuid), mine: pullRequest.author?.uuid === uuid }))),
+    pool(repos, 4, async (repo) => (await api.code('bitbucket', `/repositories/${repo}/pipelines?sort=-created_on&pagelen=${runsPerSource()}`)).values.map((pipeline) => ({ ...Sources.bitbucketPipeline(pipeline, repo), mine: pipeline.creator?.uuid === uuid }))),
+  ]);
+  return [...pullRequests.flat(), ...pipelines.flat()];
+}
+
+const AZURE_FIELDS = ['System.Title', 'System.State', 'System.WorkItemType', 'System.TeamProject', 'System.ChangedDate', 'Microsoft.VSTS.Scheduling.DueDate', 'Microsoft.VSTS.Scheduling.TargetDate', 'Microsoft.VSTS.Scheduling.StartDate'];
+const AZURE_BATCH = 200; // the most ids workitemsbatch takes in one call
+
+async function azureWorkItems(wiql) {
+  const { workItems } = await azure('/_apis/wit/wiql?api-version=7.1', post({ query: wiql }));
+  const ids = workItems.map((workItem) => workItem.id), batches = [];
+  for (let index = 0; index < ids.length; index += AZURE_BATCH) batches.push(ids.slice(index, index + AZURE_BATCH));
+  return (await Promise.all(batches.map(async (batch) => (await azure('/_apis/wit/workitemsbatch?api-version=7.1', post({ ids: batch, fields: AZURE_FIELDS, errorPolicy: 'omit' }))).value))).flat().filter(Boolean);
+}
+
+// open pull requests plus the ones closed inside the look-back period, where you're author or reviewer
+async function azurePullRequests(project, userId) {
+  const base = `${inProject(project)}/git/pullrequests?api-version=7.1`;
+  const queries = ['creatorId', 'reviewerId'].flatMap((role) => [
+    `${base}&searchCriteria.${role}=${userId}&searchCriteria.status=active`,
+    `${base}&searchCriteria.${role}=${userId}&searchCriteria.status=all&searchCriteria.queryTimeRangeType=closed&searchCriteria.minTime=${sinceDate()}`,
+  ]);
+  return (await Promise.all(queries.map(azureAll))).flat();
+}
+
+const azureCommentCount = async (pullRequest) => (await azure(`${inProject(pullRequest.repository.project.name)}/git/repositories/${pullRequest.repository.id}/pullRequests/${pullRequest.pullRequestId}/threads?api-version=7.1`)).value
+  .reduce((count, thread) => count + (thread.comments || []).filter((comment) => String(comment.commentType).toLowerCase() === 'text' && !comment.isDeleted).length, 0);
+
+async function loadAzure() {
+  const { org, user } = state.config.azure;
+  const projects = await watchedIds('azure', async () => (await azure(`/_apis/projects?$top=${AUTO_COUNT}&api-version=7.1`)).value.map((project) => project.name));
+  state.code.sources.azure = projects;
+  const [pullRequests, builds, workItems] = await Promise.all([
+    pool(projects, 4, (project) => azurePullRequests(project, user.id)),
+    pool(projects, 4, async (project) => (await azure(`${inProject(project)}/build/builds?requestedFor=${user.id}&minTime=${sinceDate()}&$top=${runsPerSource()}&queryOrder=queueTimeDescending&api-version=7.1`)).value),
+    azureWorkItems("SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.State] NOT IN ('Closed', 'Done', 'Removed', 'Completed') ORDER BY [System.ChangedDate] DESC"),
+  ]);
+  const unique = [...new Map(pullRequests.flat().map((pullRequest) => [pullRequest.pullRequestId, pullRequest])).values()];
+  // the list has no comment count, so read it for open pull requests: new comments can then notify you
+  const counts = new Map(await pool(unique.filter((pullRequest) => String(pullRequest.status).toLowerCase() === 'active'), 4, async (pullRequest) => [pullRequest.pullRequestId, await azureCommentCount(pullRequest)]));
+  return [
+    ...unique.map((pullRequest) => ({ ...Sources.azurePullRequest(pullRequest, org, user.id), comments: counts.get(pullRequest.pullRequestId) ?? null, mine: String(pullRequest.createdBy?.id).toLowerCase() === String(user.id).toLowerCase() })),
+    ...builds.flat().map((build) => ({ ...Sources.azureBuild(build), mine: true })), ...workItems.map((workItem) => ({ ...Sources.azureWorkItem(workItem, org), mine: true })),
+  ];
+}
+
+const LOADERS = { github: loadGithub, bitbucket: loadBitbucket, azure: loadAzure };
+export async function loadCode() {
+  const hosts = connectedHosts(), items = [];
+  if (!hosts.length) { state.code.items = []; return; }
+  if (state.config.jira.connected && !state.jiraProjectKeys) state.jiraProjectKeys = new Set((await api.jira('/project').catch(() => [])).map((project) => project.key));
+  const loaded = [];
+  (await Promise.allSettled(hosts.map((host) => LOADERS[host]()))).forEach((result, hostIndex) => {
+    if (result.status === 'fulfilled') { items.push(...result.value); loaded.push(hosts[hostIndex]); return; }
+    toast(errorText(result.reason));
+    items.push(...state.code.items.filter((item) => item.host === hosts[hostIndex])); // a host that failed keeps what it showed
+  });
+  state.code.items = items.sort((firstItem, secondItem) => (new Date(secondItem.updated) || 0) - (new Date(firstItem.updated) || 0));
+  state.code.loaded = true;
+  noticeChanges(loaded, items);
+}
+
+// ---------- what changed since the last refresh: unread dots, and notices for statuses you're interested in ----------
+const signature = (item) => `${item.status}|${item.comments ?? ''}`;
+// hosts: the ones that loaded this time; a host that failed is never marked as seen, so its first real load stays quiet
+function noticeChanges(hosts, items) {
+  const seen = store.get('codeSeen') || {}, unread = state.code.unread, changes = [];
+  for (const item of items) {
+    const before = seen[item.id];
+    if (!seen[`@${item.host}`] || before === signature(item)) continue; // a host's first load only records what exists
+    const [beforeStatus, beforeComments] = (before || '').split('|');
+    const what = !before ? `New ${KIND_NAME[item.kind]}` : beforeStatus !== item.status ? `${beforeStatus} → ${item.status}` : +item.comments > +beforeComments ? 'New comment' : '';
+    if (!what) continue;
+    unread.add(item.id);
+    const task = linkedGids(item).map(taskById).find(Boolean);
+    if (isInterested(item) || task) changes.push({ item, what: task ? `${what} · ${task.name}` : what });
+  }
+  store.set('codeSeen', Object.fromEntries([...Object.keys(seen).filter((seenKey) => seenKey.startsWith('@') && hosts.includes(seenKey.slice(1))).map((seenKey) => [seenKey, 1]), ...hosts.map((host) => [`@${host}`, 1]), ...items.map((item) => [item.id, signature(item)])]));
+  const known = new Set(items.map((item) => item.id));
+  [...unread].filter((id) => !known.has(id)).forEach((id) => unread.delete(id));
+  store.set('codeUnread', [...unread]);
+  if (changes.length === 1) notify(`${HOST_NAME[changes[0].item.host]}: ${changes[0].what}`, changes[0].item.title, () => gotoCode(changes[0].item.id));
+  else if (changes.length > 1) notify(`${changes.length} updates in Code`, changes.slice(0, 3).map((change) => `${change.what}: ${change.item.title}`).join('\n'), showCode);
+}
+
+// ---------- navigation ----------
+export function showCode() {
+  state.view = 'code';
+  if (!state.code.loaded) loadCode().then(render);
+  render();
+}
+export function markAllRead(view) {
+  state.code.items.filter((item) => item.kind === view).forEach((item) => state.code.unread.delete(item.id));
+  store.set('codeUnread', [...state.code.unread]); render();
+}
+export function openCodeSettings() { state.backTo = 'code'; state.view = 'setup'; state.fromSettings = true; state.setupTab = 'code'; render(); }
+export function gotoCode(id) { state.view = 'code'; openCodeItem(id); }
+export const selectedCodeItem = () => state.code.items.find((item) => item.id === state.code.selection);
+
+// tasks, Jira issues and Azure work items this item names
+// links you made by hand sit beside email links, under their own key
+export const codeLinkKey = (item) => `code:${item.id}`;
+export const setCodeLinks = (item, gids) => setLinks(codeLinkKey(item), gids);
+const linkedGids = (item) => [...new Set([...item.links, ...(state.links[codeLinkKey(item)] || [])])];
+
+// a task that isn't loaded still links: it opens by its id, and a Jira key counts only if its project exists
+export const linkedOf = (item) => linkedGids(item).map((ref) => {
+  const task = taskById(ref);
+  if (task) return { id: ref, name: task.name, open: () => gotoTask(ref) };
+  const [source, id] = ref.includes(':') ? ref.split(':') : ['asana', ref];
+  switch (source) {
+    case 'azure': {
+      const workItem = state.code.items.find((candidate) => candidate.id === ref);
+      if (workItem) return { id: ref, name: `${workItem.type} ${workItem.number} ${workItem.title}`, open: () => gotoCode(ref) };
+      return state.config.azure?.connected && { id: ref, name: `Azure work item ${id}`, open: () => api.open(`https://dev.azure.com/${state.config.azure.org}/_workitems/edit/${id}`) };
+    }
+    case 'jira': return state.jiraProjectKeys?.has(id.split('-')[0]) && { id: ref, name: id, open: () => gotoTask(ref) };
+    default: return state.config.asana.connected && { id: ref, name: `Asana task ${id}`, open: () => gotoTask(ref) };
+  }
+}).filter(Boolean);
+export const codeForTask = (gid) => state.code.items.filter((item) => linkedGids(item).includes(gid));
+
+// notification emails from the code hosts, matched to an item by its title
+const CODE_SENDER = /(^|[@.])(github\.com|bitbucket\.org|dev\.azure\.com|visualstudio\.com)$|^azuredevops@microsoft\.com$/;
+const MIN_TITLE = 8; // shorter titles match too many unrelated subjects
+const isCodeMail = (email) => CODE_SENDER.test(email.fromAddress || '');
+const mentions = (email, item) => item.title.length >= MIN_TITLE && (email.subject || '').toLowerCase().includes(item.title.toLowerCase());
+export const mailForCode = (item) => state.emails.filter((email) => isCodeMail(email) && mentions(email, item));
+export const codeForMail = (email) => (isCodeMail(email) ? state.code.items.filter((item) => item.kind !== 'run' && mentions(email, item)) : []);
+
+// ---------- detail: description, comments and (for issues) the states it can move to ----------
+async function fetchComments(item) {
+  const { ref } = item;
+  switch (`${item.host}:${item.kind}`) {
+    case 'github:pr': case 'github:issue':
+      return (await githubAll(`/repos/${ref.repo}/issues/${ref.number}/comments`)).map((comment) => ({ id: comment.id, author: comment.user?.login, date: comment.created_at, text: comment.body || '' }));
+    case 'bitbucket:pr':
+      return (await bitbucketAll(`/repositories/${ref.repo}/pullrequests/${ref.id}/comments?pagelen=100`)).filter((comment) => !comment.deleted)
+        .map((comment) => ({ id: comment.id, author: comment.user?.display_name, date: comment.created_on, text: comment.content?.raw || '' }));
+    case 'azure:pr':
+      return (await azure(`${inProject(ref.project)}/git/repositories/${ref.repoId}/pullRequests/${ref.id}/threads?api-version=7.1`)).value
+        .flatMap((thread) => (thread.comments || []).filter((comment) => String(comment.commentType).toLowerCase() === 'text' && !comment.isDeleted)
+          .map((comment) => ({ id: `${thread.id}.${comment.id}`, author: comment.author?.displayName, date: comment.publishedDate, text: comment.content || '' })))
+        .sort((firstComment, secondComment) => new Date(firstComment.date) - new Date(secondComment.date));
+    case 'azure:issue':
+      return (await azure(`${inProject(ref.project)}/wit/workItems/${ref.id}/comments?api-version=7.1-preview.4`)).comments.reverse()
+        .map((comment) => ({ id: comment.id, author: comment.createdBy?.displayName, date: comment.createdDate, text: htmlLines(comment.text) }));
+    default: return [];
+  }
+}
+
+async function fetchIssueExtras(item) {
+  if (item.kind !== 'issue') return {};
+  if (item.host === 'github') return { states: ['Open', 'Closed'] };
+  const [workItem, states] = await Promise.all([
+    azure(`/_apis/wit/workitems/${item.ref.id}?fields=System.Description&api-version=7.1`),
+    azure(`${inProject(item.ref.project)}/wit/workitemtypes/${encodeURIComponent(item.ref.type)}/states?api-version=7.1`),
+  ]);
+  return { description: htmlLines(workItem.fields?.['System.Description'] || ''), states: states.value.map((workItemState) => workItemState.name) };
+}
+
+export async function openCodeItem(id) {
+  const code = state.code, item = code.items.find((candidate) => candidate.id === id);
+  if (!item) { render(); return; }
+  code.selection = id; code.view = item.kind;
+  if (code.unread.delete(id)) store.set('codeUnread', [...code.unread]);
+  code.detail = { id, loading: item.kind !== 'run' };
+  render();
+  if (item.kind === 'run') return;
+  try {
+    const [comments, extras] = await Promise.all([fetchComments(item), fetchIssueExtras(item)]);
+    if (code.selection === id) code.detail = { id, comments, ...extras };
+  } catch (error) { if (code.selection === id) code.detail = { id, error: errorText(error) }; }
+  render();
+}
+
+const escapeHtml = (text) => text.replace(/[&<>]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[character]));
+export async function postCodeComment(text) {
+  const item = selectedCodeItem(), { ref } = item;
+  text = text.trim();
+  if (!text) throw new Error('Write a comment first');
+  switch (`${item.host}:${item.kind}`) {
+    case 'github:pr': case 'github:issue': await api.code('github', `/repos/${ref.repo}/issues/${ref.number}/comments`, post({ body: text })); break;
+    case 'bitbucket:pr': await api.code('bitbucket', `/repositories/${ref.repo}/pullrequests/${ref.id}/comments`, post({ content: { raw: text } })); break;
+    case 'azure:pr': await azure(`${inProject(ref.project)}/git/repositories/${ref.repoId}/pullRequests/${ref.id}/threads?api-version=7.1`, post({ comments: [{ parentCommentId: 0, content: text, commentType: 1 }], status: 1 })); break;
+    case 'azure:issue': await azure(`${inProject(ref.project)}/wit/workItems/${ref.id}/comments?api-version=7.1-preview.4`, post({ text: escapeHtml(text).replace(/\n/g, '<br>') })); break;
+    default: throw new Error("This item can't take comments");
+  }
+  toast(`Comment posted to ${HOST_NAME[item.host]}`);
+  openCodeItem(item.id);
+}
+
+export async function setIssueStatus(status) {
+  const item = selectedCodeItem(), before = item.status;
+  item.status = status; render();
+  try {
+    if (item.host === 'github') await api.code('github', `/repos/${item.ref.repo}/issues/${item.ref.number}`, post({ state: status.toLowerCase() }, 'PATCH'));
+    else await azure(`/_apis/wit/workitems/${item.ref.id}?api-version=7.1`, { method: 'PATCH', headers: { 'Content-Type': 'application/json-patch+json' }, body: JSON.stringify([{ op: 'add', path: '/fields/System.State', value: status }]) });
+    toast(`${item.title}: ${status}`);
+  } catch (error) { item.status = before; render(); toast(`Couldn't change it: ${errorText(error)}`); }
+}

@@ -6,6 +6,7 @@ import {
   aiKey, linkedTasks, analyze, setLinks, setUrgency, createTaskFromMail, caseFromMail, rankedTasks, setMuted, markSelectedRead, matchesQuery,
 } from '../lib/data';
 import { FocusItem, Resizer, TaskRow, LevelChip, UrgencyPicker } from './shared';
+import { CodeForMail } from './Code';
 
 export default function Mail() {
   return <section className="mail">
@@ -134,6 +135,7 @@ function DetailHead() {
       <UrgencyPicker kind="senders" itemKey={email.fromAddress} label={`All mail from ${email.fromName}`} />
     </Fold>
     {aiCard}
+    <CodeForMail email={email} />
     {tasksOn() && <Fold name="link" className="links" head={<>{icons.link}<b>Linked tasks</b><span className="count-pill">{linked.length}</span></>} hint={linked.map((task) => task.name).join(' · ') || 'None yet'} openByDefault>
       {linked.length ? linked.map((task) => <TaskRow key={task.gid} task={task}><button className="btn tiny ghost" onClick={() => setLinks(email.key, (state.links[email.key] || []).filter((linkedGid) => linkedGid !== task.gid))}>Unlink</button></TaskRow>)
         : <p className="muted">None yet. Saved on this computer.</p>}

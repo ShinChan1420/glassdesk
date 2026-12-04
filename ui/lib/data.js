@@ -2,7 +2,9 @@
 // functions mutate state, then call render().
 import Urgency from './urgency';
 import Sources from './sources';
-import { state, api, render, toast, store, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from './core';
+import { codeOn, loadCode } from './code';
+import { loadMilestones } from './milestones';
+import { state, api, render, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from './core';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const GRAPH = 'https://graph.microsoft.com/v1.0/me';
@@ -390,13 +392,13 @@ export async function gotoMail(emailKey) {
 
 // ---------- Asana ----------
 const DEPENDENCY_FIELDS = ['name', 'completed', 'assignee.name', 'permalink_url'];
-const TASK_FIELDS = ['name,due_on,due_at,notes,permalink_url,modified_at,projects.name,assignee_section.name,assignee.name,assignee.gid,parent.name,parent.projects.name,custom_fields.name,custom_fields.enum_value.name,custom_fields.enum_value.color',
+const TASK_FIELDS = ['name,start_on,due_on,due_at,notes,permalink_url,modified_at,projects.name,assignee_section.name,assignee.name,assignee.gid,parent.name,parent.projects.name,custom_fields.name,custom_fields.enum_value.name,custom_fields.enum_value.color',
   ...DEPENDENCY_FIELDS.map((field) => `dependencies.${field}`), ...DEPENDENCY_FIELDS.map((field) => `dependents.${field}`)].join(',');
 export const openDependencies = (list) => (list || []).filter((dependency) => !dependency.completed);
 export const taskUrl = (task) => task.permalink_url || `https://app.asana.com/0/0/${task.gid}/f`;
 
 // ponytail: stops at maxPages*100 items; raise maxPages if someone has more
-async function asanaAll(path, maxPages = 20) {
+export async function asanaAll(path, maxPages = 20) {
   let items = [], offset = '';
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex++) {
     const response = await api.asana(`${path}${path.includes('?') ? '&' : '?'}limit=100${offset ? '&offset=' + offset : ''}`);
@@ -651,6 +653,20 @@ export function setSection(projectGid, sectionGid) {
     .catch((error) => { membership.section = before; render(); toast(`Couldn't move it: ${errorText(error)}`); });
 }
 
+// Asana puts the task in the project's first section; re-read memberships to learn which
+export async function addToProject(projectGid) {
+  const task = state.taskDetail.task, name = state.boards.find((board) => board.gid === projectGid)?.name || 'project';
+  try {
+    await api.asana(`/tasks/${task.gid}/addProject`, { method: 'POST', body: JSON.stringify({ data: { project: projectGid } }) });
+    const { data } = await api.asana(`/tasks/${task.gid}?opt_fields=memberships.section.name,memberships.project.name`);
+    task.memberships = data.memberships;
+    boardCopies(task.gid).forEach((taskCopy) => { taskCopy.projects = [...(taskCopy.projects || []), { gid: projectGid, name }]; });
+    loadSections(projectGid);
+    toast(`Added to ${name}`);
+  } catch (error) { toast(`Couldn't add it: ${errorText(error)}`); }
+  render();
+}
+
 export function setCustomField(fieldGid, optionGid) {
   const task = state.taskDetail.task;
   const field = task.custom_fields.find((customField) => customField.gid === fieldGid), before = field.enum_value;
@@ -879,6 +895,11 @@ export async function setCalendarMonth(month, day) {
   render();
 }
 
+const localDate = (dateText) => { const [year, month, day] = dateText.split('-').map(Number); return new Date(year, month - 1, day); };
+export const startOfDay = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+// tasks that run over several days: drawn as one bar from start to due
+export const rangeTasks = () => (state.showRanges ? allTasks() : []).filter((task) => task.start_on && Urgency.dueDate(task) && localDate(task.start_on) < startOfDay(Urgency.dueDate(task)))
+  .map((task) => ({ task, start: localDate(task.start_on), end: startOfDay(Urgency.dueDate(task)) }));
 export function itemsByDay() {
   const itemsByDayKey = new Map();
   const addItem = (dayKey, item) => { if (!itemsByDayKey.has(dayKey)) itemsByDayKey.set(dayKey, []); itemsByDayKey.get(dayKey).push(item); };
@@ -889,7 +910,14 @@ export function itemsByDay() {
     if (allDay) for (let day = eventStart(calendarEvent); day < eventEnd(calendarEvent); day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) addItem(key(day), { kind: 'event', id: calendarEvent.id, calendarEvent, allDay, sort: -1 });
     else addItem(key(eventStart(calendarEvent)), { kind: 'event', id: calendarEvent.id, calendarEvent, allDay, sort: +eventStart(calendarEvent) });
   }
-  for (const task of allTasks()) { const dueDate = Urgency.dueDate(task); if (dueDate) addItem(key(dueDate), { kind: 'task', id: task.gid, task, sort: task.due_at ? +dueDate : Infinity }); }
+  for (const task of allTasks()) {
+    const dueDate = Urgency.dueDate(task);
+    if (!dueDate) continue;
+    addItem(key(dueDate), { kind: 'task', id: task.gid, task, sort: task.due_at ? +dueDate : Infinity });
+    // a task with a start date also shows on every day from its start up to the day before it's due
+    if (state.showRanges && task.start_on) for (let day = localDate(task.start_on); day < startOfDay(dueDate); day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) addItem(key(day), { kind: 'task', id: task.gid, task, span: true, sort: Infinity });
+  }
+  if (state.milestones) for (const milestone of state.milestones.list) if (milestone.due) addItem(milestone.due, { kind: 'milestone', id: milestone.id, milestone, sort: -2 });
   itemsByDayKey.forEach((dayItems) => dayItems.sort((firstItem, secondItem) => firstItem.sort - secondItem.sort));
   return itemsByDayKey;
 }
@@ -928,7 +956,7 @@ export function rescore() {
   mailsByTask = byTask;
 }
 
-const signalGids = () => new Set([...Object.values(state.links).flat(), ...mailsByTask.keys()]);
+const signalGids = () => new Set([...Object.entries(state.links).filter(([linkKey]) => !linkKey.startsWith('code:')).flatMap(([, gids]) => gids), ...mailsByTask.keys()]);
 
 // tasks worth attention now (Focus pane, Priority tab, widget), most pressing first
 export function rankedTasks(maxRank = 9) {
@@ -985,7 +1013,7 @@ export function leaveSetup() {
 export async function setMuted(list) { state.muted = await api.setFilters(list); render(); }
 
 // ---------- notices (Windows notifications) ----------
-function notify(title, body, onClick) {
+export function notify(title, body, onClick) {
   if (store.get('notify') === false) return;
   const notification = new Notification(title, { body });
   notification.onclick = () => { api.showWindow(); onClick(); };
@@ -1016,10 +1044,11 @@ function checkNotices() {
 export async function loadAll() {
   if (state.loading) return;
   state.loading = true; state.lastLoad = Date.now(); render();
-  const jobs = [loadEmails(), loadEvents(), loadTasks(), loadJira(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null];
+  const jobs = [loadEmails(), loadEvents(), loadTasks(), loadJira(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null, codeOn() ? loadCode() : null];
   (await Promise.allSettled(jobs)).forEach((result) => result.status === 'rejected' && toast(errorText(result.reason)));
   state.loading = false;
   rescore(); render();
+  if (state.milestones) loadMilestones(); // after boards, Jira and Code: milestones come from their projects
   // Tasks opened before boards loaded fell back to My Tasks: move to the real home board unless you picked one
   if (state.view === 'tasks' && state.boardSource === 'my' && !state.pickedBoard && homeBoard() !== 'my') loadBoard(homeBoard());
   checkNotices();
@@ -1135,6 +1164,8 @@ export function applyTheme() {
   const theme = state.ui.theme || { bg: 'aurora', dim: 35 };
   document.documentElement.dataset.bg = theme.bg === 'picture' && !state.pic ? 'aurora' : theme.bg;
   document.documentElement.style.setProperty('--dim', String((theme.dim ?? 35) / 100));
+  document.documentElement.style.setProperty('--glass-alpha', String((theme.glass ?? 82) / 100));
+  if (theme.text) document.documentElement.style.setProperty('--text', theme.text); else document.documentElement.style.removeProperty('--text');
   const wallpaper = document.querySelector('.wallpaper');
   if (wallpaper) wallpaper.style.backgroundImage = theme.bg === 'picture' && state.pic ? `url("${state.pic}")` : '';
 }
@@ -1142,15 +1173,18 @@ export async function setTheme(patch) { state.ui = await api.setTheme(patch); ap
 
 // ---------- start-up ----------
 export async function boot() {
+  await loadStore();
   [state.config, state.links, state.urgencyOverrides, state.muted, state.pic] = await Promise.all([api.config(), api.links(), api.urgency(), api.filters(), api.wallpaper()]);
   state.ui = state.config.ui;
   state.mailDays = store.get('mailDays') ?? 14;
   state.mailMax = store.get('mailMax') ?? 100;
   state.teamView = store.get('teamView') === true;
   state.showRoutine = store.get('showRoutine') ?? true;
+  state.showRanges = store.get('showRanges') ?? true;
   state.hiddenEvents = store.get('hiddenEvents') || { ids: [], series: [] };
   state.defaultBoard = store.get('defaultBoard') || null;
   state.accountFilter = store.get('acctFilter') || '';
+  state.code.unread = new Set(store.get('codeUnread') || []);
   if (!accountOf(state.accountFilter)) state.accountFilter = '';
   // urgent-mail notices recorded before multi-account used bare Gmail thread ids
   const seen = store.get('seenUrgent'), account = primaryGoogle();

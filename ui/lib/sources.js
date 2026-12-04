@@ -61,6 +61,126 @@
   const soqlLike = (value) => soql(value).replace(/[%_]/g, (character) => '\\' + character);
   const isSalesforceId = (value) => /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(String(value || ''));
 
-  const api = { mailKey, gmailEmail, outlookEmail, outlookLabels, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId };
+  // ---------- code hosts: pull requests, pipeline runs and issues from GitHub, Bitbucket and Azure DevOps, in one shape ----------
+  const lower = (value) => String(value ?? '').toLowerCase();
+  const PR_STATUSES = ['Review requested', 'Changes requested', 'Checks failing', 'Approved', 'Open', 'Draft', 'Merged', 'Closed'];
+  const RUN_STATUSES = ['Running', 'Queued', 'Failed', 'Succeeded', 'Cancelled'];
+
+  // task references in a title, branch or description: Jira keys, Asana task links, Azure Boards AB#123
+  const JIRA_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
+  const ASANA_TASK = /app\.asana\.com\/(?:0\/\d+\/(\d+)|1\/\d+\/(?:[a-z]+\/\d+\/)*task\/(\d+))/g;
+  const AZURE_BOARDS = /\bAB#(\d+)\b/g;
+  function linkedRefs(text) {
+    const refs = new Set();
+    for (const [issueKey] of text.matchAll(JIRA_KEY)) refs.add(`jira:${issueKey}`);
+    for (const match of text.matchAll(ASANA_TASK)) refs.add(match[1] || match[2]);
+    for (const [, workItemId] of text.matchAll(AZURE_BOARDS)) refs.add(`azure:${workItemId}`);
+    return [...refs];
+  }
+  const codeItem = (fields) => ({ comments: null, author: '', branch: '', text: '', type: '', due: null, ...fields, links: linkedRefs(`${fields.title} ${fields.branch || ''} ${fields.text || ''}`) });
+
+  // what needs you comes first: a review asked of you outranks the pull request's own state
+  function pullRequestStatus({ merged, closed, reviewRequested, draft, changesRequested, checksFailing, approved }) {
+    if (merged) return 'Merged';
+    if (closed) return 'Closed';
+    if (reviewRequested) return 'Review requested';
+    if (draft) return 'Draft';
+    if (changesRequested) return 'Changes requested';
+    if (checksFailing) return 'Checks failing';
+    return approved ? 'Approved' : 'Open';
+  }
+
+  function githubPullRequest(node, reviewRequested) {
+    const repo = node.repository.nameWithOwner, checks = lower(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state), decision = lower(node.reviewDecision);
+    return codeItem({
+      id: `github:pr:${repo}#${node.number}`, host: 'github', kind: 'pr', number: node.number, title: node.title, repo, url: node.url, updated: node.updatedAt,
+      author: node.author?.login || '', branch: node.headRefName || '', text: node.body || '', comments: (node.comments?.totalCount || 0) + (node.reviews?.totalCount || 0),
+      status: pullRequestStatus({ merged: node.merged, closed: lower(node.state) === 'closed', reviewRequested, draft: node.isDraft, changesRequested: decision === 'changes_requested', checksFailing: checks === 'failure' || checks === 'error', approved: decision === 'approved' }),
+      ref: { repo, number: node.number },
+    });
+  }
+
+  function githubIssue(node) {
+    const repo = node.repository.nameWithOwner;
+    return codeItem({
+      id: `github:issue:${repo}#${node.number}`, host: 'github', kind: 'issue', number: node.number, title: node.title, repo, url: node.url, updated: node.updatedAt,
+      author: node.author?.login || '', text: node.body || '', comments: node.comments?.totalCount || 0, status: lower(node.state) === 'closed' ? 'Closed' : 'Open', ref: { repo, number: node.number },
+    });
+  }
+
+  const GITHUB_RUN = { in_progress: 'Running', queued: 'Queued', waiting: 'Queued', requested: 'Queued', pending: 'Queued' };
+  const GITHUB_CONCLUSION = { success: 'Succeeded', neutral: 'Succeeded', skipped: 'Succeeded', cancelled: 'Cancelled' }; // anything else is a failure
+  function githubRun(run) {
+    return codeItem({
+      id: `github:run:${run.id}`, host: 'github', kind: 'run', number: run.run_number, title: `${run.name || 'Workflow'} #${run.run_number}`, repo: run.repository?.full_name || '',
+      url: run.html_url, updated: run.updated_at, author: run.actor?.login || '', branch: run.head_branch || '', text: run.display_title || '',
+      status: lower(run.status) === 'completed' ? GITHUB_CONCLUSION[lower(run.conclusion)] || 'Failed' : GITHUB_RUN[lower(run.status)] || 'Running',
+    });
+  }
+
+  function bitbucketPullRequest(pullRequest, userUuid) {
+    const repo = pullRequest.destination?.repository?.full_name || '', participants = pullRequest.participants || [], state = lower(pullRequest.state);
+    const me = participants.find((participant) => participant.user?.uuid === userUuid);
+    return codeItem({
+      id: `bitbucket:pr:${repo}#${pullRequest.id}`, host: 'bitbucket', kind: 'pr', number: pullRequest.id, title: pullRequest.title, repo, url: pullRequest.links?.html?.href || '',
+      updated: pullRequest.updated_on, author: pullRequest.author?.display_name || '', branch: pullRequest.source?.branch?.name || '', text: pullRequest.description || '', comments: pullRequest.comment_count ?? null,
+      status: pullRequestStatus({
+        merged: state === 'merged', closed: state === 'declined' || state === 'superseded', reviewRequested: lower(me?.role) === 'reviewer' && !me.approved && !me.state, draft: pullRequest.draft,
+        changesRequested: participants.some((participant) => lower(participant.state) === 'changes_requested'), approved: participants.some((participant) => participant.approved),
+      }),
+      ref: { repo, id: pullRequest.id },
+    });
+  }
+
+  const BITBUCKET_RESULT = { successful: 'Succeeded', stopped: 'Cancelled' };
+  function bitbucketPipeline(pipeline, repo) {
+    const stateName = lower(pipeline.state?.name);
+    return codeItem({
+      id: `bitbucket:run:${repo}#${pipeline.build_number}`, host: 'bitbucket', kind: 'run', number: pipeline.build_number, title: `Pipeline #${pipeline.build_number}`, repo,
+      url: `https://bitbucket.org/${repo}/pipelines/results/${pipeline.build_number}`, updated: pipeline.completed_on || pipeline.created_on,
+      author: pipeline.creator?.display_name || '', branch: pipeline.target?.ref_name || '',
+      status: stateName === 'completed' ? BITBUCKET_RESULT[lower(pipeline.state.result?.name)] || 'Failed' : stateName === 'pending' ? 'Queued' : 'Running',
+    });
+  }
+
+  const withoutRefsHeads = (refName) => String(refName || '').replace(/^refs\/heads\//, '');
+  function azurePullRequest(pullRequest, org, userId) {
+    const project = pullRequest.repository?.project?.name || '', repoName = pullRequest.repository?.name || '', reviewers = pullRequest.reviewers || [], status = lower(pullRequest.status);
+    const me = reviewers.find((reviewer) => lower(reviewer.id) === lower(userId));
+    return codeItem({
+      id: `azure:pr:${pullRequest.pullRequestId}`, host: 'azure', kind: 'pr', number: pullRequest.pullRequestId, title: pullRequest.title, repo: `${project}/${repoName}`,
+      url: `https://dev.azure.com/${org}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repoName)}/pullrequest/${pullRequest.pullRequestId}`,
+      updated: pullRequest.closedDate || pullRequest.creationDate, author: pullRequest.createdBy?.displayName || '', branch: withoutRefsHeads(pullRequest.sourceRefName), text: pullRequest.description || '',
+      status: pullRequestStatus({
+        merged: status === 'completed', closed: status === 'abandoned', reviewRequested: !!me && !me.vote, draft: pullRequest.isDraft,
+        changesRequested: reviewers.some((reviewer) => reviewer.vote < 0), approved: reviewers.some((reviewer) => reviewer.vote > 0),
+      }),
+      ref: { project, repoId: pullRequest.repository?.id, id: pullRequest.pullRequestId },
+    });
+  }
+
+  const AZURE_RESULT = { succeeded: 'Succeeded', partiallysucceeded: 'Succeeded', canceled: 'Cancelled' };
+  const AZURE_BUILD = { notstarted: 'Queued', postponed: 'Queued', inprogress: 'Running', cancelling: 'Cancelled' };
+  function azureBuild(build) {
+    return codeItem({
+      id: `azure:run:${build.id}`, host: 'azure', kind: 'run', number: build.id, title: `${build.definition?.name || 'Pipeline'} ${build.buildNumber || ''}`.trim(), repo: build.project?.name || '',
+      url: build._links?.web?.href || '', updated: build.finishTime || build.startTime || build.queueTime, author: build.requestedFor?.displayName || '', branch: withoutRefsHeads(build.sourceBranch),
+      status: lower(build.status) === 'completed' ? AZURE_RESULT[lower(build.result)] || 'Failed' : AZURE_BUILD[lower(build.status)] || 'Running',
+    });
+  }
+
+  function azureWorkItem(workItem, org) {
+    const fields = workItem.fields || {}, project = fields['System.TeamProject'] || '';
+    return codeItem({
+      id: `azure:${workItem.id}`, host: 'azure', kind: 'issue', number: workItem.id, title: fields['System.Title'] || '', repo: project, type: fields['System.WorkItemType'] || '',
+      url: `https://dev.azure.com/${org}/${encodeURIComponent(project)}/_workitems/edit/${workItem.id}`, updated: fields['System.ChangedDate'], status: fields['System.State'] || '',
+      due: fields['Microsoft.VSTS.Scheduling.DueDate'] || fields['Microsoft.VSTS.Scheduling.TargetDate'] || null, ref: { project, id: workItem.id, type: fields['System.WorkItemType'] || '' },
+    });
+  }
+
+  const api = {
+    mailKey, gmailEmail, outlookEmail, outlookLabels, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
+    PR_STATUSES, RUN_STATUSES, linkedRefs, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
+  };
   if (typeof module !== 'undefined') module.exports = api; else root.Sources = api;
 })(this);

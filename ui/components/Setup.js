@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { state, api, render, store, toast, errorText, BusyButton, classNames, icons, providerName, openLink } from '../lib/core';
 import { leaveSetup, setTheme, applyTheme, setMuted, rescore } from '../lib/data';
+import { HOST_NAME, CODE_DAYS, RUN_COUNTS, codeDays, runsPerSource, watched, setWatched, codeSources } from '../lib/code';
+import { milestoneBoards, setMilestoneBoards, asanaProjects } from '../lib/milestones';
 
 const IS_WINDOWS = typeof api.platform !== 'string' || api.platform === 'win32'; // the sample app in a browser counts as Windows
 
@@ -33,8 +35,32 @@ function Appearance() {
     {theme.bg === 'picture' && state.pic && <div className="row"><label className="lbl inline">Dim the picture<input type="range" id="pic-dim" min="0" max="80" defaultValue={theme.dim}
       onInput={(inputEvent) => document.documentElement.style.setProperty('--dim', String(inputEvent.target.value / 100))} onChange={(changeEvent) => setTheme({ dim: +changeEvent.target.value })} /></label>
       <button className="btn ghost tiny" onClick={pickPicture}>Choose another picture</button></div>}
+    <div className="row"><label className="lbl inline">Panels<input type="range" min="40" max="100" defaultValue={theme.glass ?? 82} title="See-through to solid"
+      onInput={(inputEvent) => document.documentElement.style.setProperty('--glass-alpha', String(inputEvent.target.value / 100))} onChange={(changeEvent) => setTheme({ glass: +changeEvent.target.value })} /></label>
+      <span className="muted">See-through ← → Solid. Solid keeps text the same on any background.</span></div>
+    <TextColour theme={theme} />
     <div className="row"><span className="muted">Mode</span><div className="seg mini">{[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([mode, modeLabel]) => <button key={mode} className={theme.mode === mode ? 'on' : ''} onClick={() => setTheme({ mode })}>{modeLabel}</button>)}</div></div>
   </Card>;
+}
+
+// WCAG contrast between the chosen text colour and the panel colour of the current mode
+const luminance = (hex) => [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16) / 255).map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+  .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+const contrast = (firstHex, secondHex) => { const [lighter, darker] = [luminance(firstHex), luminance(secondHex)].sort((first, second) => second - first); return (lighter + 0.05) / (darker + 0.05); };
+const TEXT_PRESETS = [['#1d1d1f', 'Black'], ['#3a3a3c', 'Graphite'], ['#1c3d6e', 'Navy'], ['#f5f5f7', 'White'], ['#ffe9a8', 'Cream']];
+
+function TextColour({ theme }) {
+  const dark = theme.mode === 'dark' || (theme.mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const ratio = theme.text ? contrast(theme.text, dark ? '#22222a' : '#ffffff') : 21;
+  // panels switch to whichever of light or dark makes the chosen colour easier to read
+  const pick = (hex) => setTheme({ text: hex, mode: contrast(hex, '#ffffff') >= contrast(hex, '#22222a') ? 'light' : 'dark' });
+  return <div className="row"><span className="muted">Text</span>
+    <div className="text-swatches">
+      <button className={classNames('text-swatch auto', !theme.text && 'on')} onClick={() => setTheme({ text: '' })} title="Dark text in Light mode, light text in Dark mode">Auto</button>
+      {TEXT_PRESETS.map(([hex, name]) => <button key={hex} className={classNames('text-swatch', theme.text === hex && 'on')} style={{ background: hex }} title={name} aria-label={`${name} text`} onClick={() => pick(hex)} />)}
+      <input type="color" value={theme.text || (dark ? '#f5f5f7' : '#1d1d1f')} title="Any colour" aria-label="Pick any text colour" onChange={(changeEvent) => pick(changeEvent.target.value)} />
+      {ratio < 4.5 && <span className="contrast-warn">Hard to read on {dark ? 'dark' : 'light'} panels. Switch Mode below, or pick another colour.</span>}
+    </div></div>;
 }
 
 function Accounts() {
@@ -143,6 +169,99 @@ function Salesforce() {
       <label className="lbl">Login URL<input className="field" id="sf-login" defaultValue={salesforceConfig.loginUrl || 'https://login.salesforce.com'} spellCheck="false" /></label>
       <div className="row end"><BusyButton className="btn primary" busy="Waiting for browser…" onClick={connect(() => api.salesforceConnect(fieldValue('sf-id'), fieldValue('sf-login')))}>Sign in with Salesforce</BusyButton></div>
     </>}
+  </Card>;
+}
+
+// ---------- code hosts ----------
+const disconnectCode = (host) => async () => { state.config = await api.codeDisconnect(host); state.code.items = state.code.items.filter((item) => item.host !== host); render(); };
+const connectCode = (host, fieldIds) => connect(() => api.codeConnect(host, Object.fromEntries(Object.entries(fieldIds).map(([fieldName, id]) => [fieldName, fieldValue(id)]))));
+
+function CodeHostCard({ host, badge, title, subtitle, signedIn, steps, children, fieldIds }) {
+  const hostConfig = state.config[host] || {};
+  return <Card badge={badge} badgeClassName={badge.toLowerCase()} title={title} subtitle={subtitle} status={<Status on={hostConfig.connected} />}>
+    {hostConfig.connected ? <div className="row"><span>Signed in as <b>{signedIn(hostConfig)}</b></span><button className="btn ghost" onClick={disconnectCode(host)}>Disconnect</button></div> : <>
+      <details className="help" open={!state.fromSettings}><summary>Step by step: connect {title} (2 minutes)</summary><ol className="steps">{steps}</ol>
+        <p className="hint">The token acts as you: comments and status changes you make here appear in {title} under your name.</p></details>
+      {children}
+      <div className="row end"><BusyButton className="btn primary" busy="Checking…" onClick={connectCode(host, fieldIds)}>Connect {title}</BusyButton></div>
+    </>}
+  </Card>;
+}
+
+const GitHub = () => <CodeHostCard host="github" badge="GH" title="GitHub" subtitle="Your pull requests, reviews asked of you, Actions runs and assigned issues"
+  signedIn={(hostConfig) => hostConfig.user?.login} fieldIds={{ token: 'gh-token' }}
+  steps={<><li>Open <ExternalLink url="https://github.com/settings/tokens/new?scopes=repo,read:org&description=Workmate%20Desk">GitHub → New personal access token (classic)</ExternalLink>. The <b>repo</b> and <b>read:org</b> scopes are already ticked. Pick an expiry and click <b>Generate token</b>.</li>
+    <li>If your company signs in to GitHub through single sign-on, click <b>Configure SSO</b> next to the new token and <b>Authorize</b> it for your organisation.</li>
+    <li>Copy the token (it starts with <code>ghp_</code>), paste it below and click <b>Connect GitHub</b>.</li></>}>
+  <label className="lbl">Personal access token<input className="field" id="gh-token" type="password" placeholder="ghp_…" spellCheck="false" /></label>
+</CodeHostCard>;
+
+const Bitbucket = () => <CodeHostCard host="bitbucket" badge="BB" title="Bitbucket" subtitle="Pull requests you opened or review, and Pipelines runs, in your recently updated repositories"
+  signedIn={(hostConfig) => hostConfig.user?.name} fieldIds={{ email: 'bb-email', token: 'bb-token' }}
+  steps={<><li>Open <ExternalLink url="https://id.atlassian.com/manage-profile/security/api-tokens">Atlassian API tokens</ExternalLink> and click <b>Create API token with scopes</b>. Name it <i>Workmate Desk</i>, pick an expiry and choose <b>Bitbucket</b>.</li>
+    <li>Tick <code>read:user:bitbucket</code>, <code>read:workspace:bitbucket</code>, <code>read:repository:bitbucket</code>, <code>read:pullrequest:bitbucket</code>, <code>write:pullrequest:bitbucket</code> and <code>read:pipeline:bitbucket</code>, then create the token and copy it.</li>
+    <li>Enter your Atlassian account email and the token below, then click <b>Connect Bitbucket</b>.</li></>}>
+  <label className="lbl">Atlassian email<input className="field" id="bb-email" defaultValue={state.config.bitbucket?.email} spellCheck="false" /></label>
+  <label className="lbl">API token<input className="field" id="bb-token" type="password" spellCheck="false" /></label>
+</CodeHostCard>;
+
+const AzureDevOps = () => <CodeHostCard host="azure" badge="AZ" title="Azure DevOps" subtitle="Pull requests, pipeline runs and Boards work items assigned to you"
+  signedIn={(hostConfig) => `${hostConfig.user?.name} in ${hostConfig.org}`} fieldIds={{ org: 'az-org', token: 'az-token' }}
+  steps={<><li>In Azure DevOps, click <b>User settings</b> (top right) → <b>Personal access tokens</b> → <b>New Token</b>. Name it <i>Workmate Desk</i> and pick your organisation.</li>
+    <li>Under <b>Scopes</b> choose <b>Custom defined</b> and tick <b>Work Items: Read &amp; write</b>, <b>Code: Read &amp; write</b>, <b>Build: Read</b> and <b>Project and Team: Read</b>. Click <b>Create</b> and copy the token.</li>
+    <li>Enter your organisation (the name after <code>dev.azure.com/</code>) and the token below, then click <b>Connect Azure DevOps</b>.</li></>}>
+  <label className="lbl">Organization<input className="field" id="az-org" defaultValue={state.config.azure?.org} placeholder="contoso" spellCheck="false" /></label>
+  <label className="lbl">Personal access token<input className="field" id="az-token" type="password" spellCheck="false" /></label>
+</CodeHostCard>;
+
+// automatic, or tick any number from the full list; value is [{ id, name }] or null
+function PickList({ label, autoLabel, value, onChange, loadOptions, hint }) {
+  const [options, setOptions] = useState(null);
+  const [query, setQuery] = useState('');
+  const choosing = value !== null;
+  useEffect(() => { if (choosing && !options) loadOptions().then(setOptions).catch((error) => { toast(errorText(error)); setOptions([]); }); }, [choosing]);
+  const chosen = new Set((value || []).map((option) => option.id));
+  const shown = (options || []).filter((option) => option.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const toggle = (option) => onChange(chosen.has(option.id) ? value.filter((picked) => picked.id !== option.id) : [...value, option]);
+  return <div className="pick">
+    <label className="lbl inline">{label}<select className="field" value={choosing ? 'pick' : 'auto'} onChange={(changeEvent) => onChange(changeEvent.target.value === 'auto' ? null : [])}>
+      <option value="auto">{autoLabel}</option><option value="pick">Let me choose</option></select></label>
+    {choosing && (!options ? <p className="muted">Loading the full list…</p> : <>
+      <div className="row"><input className="field search" type="search" placeholder={`Search ${options.length}`} value={query} onChange={(changeEvent) => setQuery(changeEvent.target.value)} />
+        <span className="muted">{chosen.size} chosen</span>
+        <button className="link-btn" onClick={() => onChange([...value, ...shown.filter((option) => !chosen.has(option.id))])}>Tick all shown</button>
+        <button className="link-btn" onClick={() => onChange([])}>Clear</button></div>
+      <div className="pick-list">{shown.map((option) => <label key={option.id} className="check"><input type="checkbox" checked={chosen.has(option.id)} onChange={() => toggle(option)} />{option.name}</label>)}
+        {!shown.length && <p className="muted">Nothing matches</p>}</div></>)}
+    {hint && <p className="hint">{hint}</p>}
+  </div>;
+}
+
+const SOURCE_NOUN = { github: 'repositories', bitbucket: 'repositories', azure: 'projects' };
+const CALLS_PER_SOURCE = { github: 'one call', bitbucket: 'two calls', azure: 'four or more calls' };
+
+function CodeWatch() {
+  const hosts = Object.keys(HOST_NAME).filter((host) => state.config[host]?.connected);
+  if (!hosts.length) return null;
+  const setNumber = (storeKey) => (changeEvent) => { store.set(storeKey, +changeEvent.target.value); render(); };
+  return <Card badge={icons.eye} badgeClassName="look" title="What to watch" subtitle="How far back the Code tab looks, and which repositories and projects it reads. Pick as many as you like.">
+    <details className="help"><summary>Change what the Code tab reads ({codeDays()} days, {hosts.map((host) => `${HOST_NAME[host]}: ${watched(host) ? `${watched(host).length} chosen` : 'automatic'}`).join(', ')})</summary>
+    <div className="row">
+      <label className="lbl inline">Look back<select className="field" value={codeDays()} onChange={setNumber('codeDays')}>{CODE_DAYS.map((days) => <option key={days} value={days}>{days === 365 ? 'a year' : `${days} days`}</option>)}</select></label>
+      <label className="lbl inline">Runs per repository<select className="field" value={runsPerSource()} onChange={setNumber('codeRuns')}>{RUN_COUNTS.map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
+    </div>
+    {hosts.map((host) => <PickList key={host} label={`${HOST_NAME[host]} ${SOURCE_NOUN[host]}`} autoLabel={`The 10 most recently active ${SOURCE_NOUN[host]}`}
+      value={watched(host)} onChange={(list) => setWatched(host, list)} loadOptions={() => codeSources(host)}
+      hint={`Each one costs ${CALLS_PER_SOURCE[host]} on every refresh (every 3 minutes). There's no cap: if ${HOST_NAME[host]} says you're over its rate limit, the Code tab shows that message and keeps what it had.${host === 'github' ? ' Pull requests and issues come from every repository; this choice is for Actions runs and milestones.' : ''}`} />)}
+    </details>
+  </Card>;
+}
+
+function CalendarMilestones() {
+  if (!state.config.asana.connected) return null;
+  return <Card badge="⬥" badgeClassName="look" title="Calendar milestones" subtitle="Which Asana projects the calendar checks for milestones. Jira versions and GitHub milestones come from your issues and repositories.">
+    <PickList label="Asana projects" autoLabel="My 10 busiest boards" value={milestoneBoards()} onChange={setMilestoneBoards} loadOptions={asanaProjects}
+      hint="Each project costs one call per 100 tasks when the calendar loads or refreshes. Pick as many as you like." />
   </Card>;
 }
 
@@ -275,13 +394,14 @@ function General() {
       <label className="lbl inline" style={{ marginBottom: 14 }}>When I close the window<select className="field" value={state.ui.closeAction || 'ask'} onChange={async (changeEvent) => { state.ui = await api.setCloseAction(changeEvent.target.value); render(); }}>
         {[['ask', 'Ask me'], ['widget', 'Turn into widget'], ['quit', 'Quit Workmate Desk']].map(([closeAction, closeActionLabel]) => <option key={closeAction} value={closeAction}>{closeActionLabel}</option>)}</select></label>
       <label className="toggle"><input type="checkbox" checked={!!state.ui.openAtLogin} onChange={async (changeEvent) => { state.ui = await api.openAtLogin(changeEvent.target.checked); render(); }} /><span />Open when I sign in to this computer</label>
-      <label className="toggle" style={{ marginTop: 12 }}><input type="checkbox" defaultChecked={store.get('notify') !== false} onChange={(changeEvent) => store.set('notify', changeEvent.target.checked)} /><span />Notify me about new tasks, Jira issues and urgent email</label>
+      <label className="toggle" style={{ marginTop: 12 }}><input type="checkbox" defaultChecked={store.get('notify') !== false} onChange={(changeEvent) => store.set('notify', changeEvent.target.checked)} /><span />Notify me about new tasks, Jira issues, urgent email and Code updates</label>
     </Card></>;
 }
 
 const SECTIONS = [
   ['email', 'Email', () => <><Accounts /><MailSettings /></>],
-  ['tasks', 'Tasks', () => <><Asana /><Jira /><Salesforce /></>],
+  ['tasks', 'Tasks', () => <><Asana /><Jira /><Salesforce /><CalendarMilestones /></>],
+  ['code', 'Code', () => <><GitHub /><Bitbucket /><AzureDevOps /><CodeWatch /></>],
   ['ai', 'AI assistants', () => <><AiAssistants /><McpConnection /></>],
   ['time', 'Time tracking', () => <Everhour />],
   ['general', 'App general', General],
@@ -308,9 +428,9 @@ export default function Setup() {
     <div className="hero">
       <div className="app-icon">{icons.spark}</div>
       <h1>Welcome to Workmate Desk</h1>
-      <p>Setup takes about 10 minutes and you only do it once. You need one Gmail or Outlook account; Asana, Jira, Salesforce, Everhour and the AI assistant are optional. Every key stays on this computer, encrypted by your operating system.</p>
+      <p>Setup takes about 10 minutes and you only do it once. You need one Gmail or Outlook account; Asana, Jira, Salesforce, GitHub, Bitbucket, Azure DevOps, Everhour and the AI assistant are optional. Every key stays on this computer, encrypted by your operating system.</p>
     </div>
-    <Accounts /><Asana /><Jira /><Salesforce /><AiAssistants /><McpConnection /><Everhour />
+    <Accounts /><Asana /><Jira /><Salesforce /><GitHub /><Bitbucket /><AzureDevOps /><AiAssistants /><McpConnection /><Everhour />
     <div className="row center"><button className="btn primary big" onClick={leaveSetup} disabled={!state.config.accounts.length}>Continue</button></div>
   </section>;
   const currentSection = SECTIONS.find(([sectionKey]) => sectionKey === state.setupTab) || SECTIONS[0];

@@ -16,6 +16,7 @@ if (!IS_WINDOWS) {
 }
 const ai = require('./ai');
 const services = require('./services');
+const Storage = require('./storage');
 // The app was called GlassDesk: keep its data folder (sign-ins, links, settings) under the new name.
 // WORKMATE_DATA_DIR lets tests run beside a real copy without touching (or locking) its data.
 app.setPath('userData', process.env.WORKMATE_DATA_DIR || path.join(app.getPath('appData'), 'glassdesk'));
@@ -32,15 +33,16 @@ const WIDGET_SIZE = { width: 440, height: 720 };
 const MINIMUM_SIZE = { widget: [440, 520], full: [900, 560] };
 const fitToMinimumSize = (bounds, [minimumWidth, minimumHeight]) => ({ ...bounds, width: Math.max(bounds.width || minimumWidth, minimumWidth), height: Math.max(bounds.height || minimumHeight, minimumHeight) });
 
-// ---------- config (secrets encrypted by safeStorage: DPAPI on Windows, Keychain on macOS, the keyring on Linux) ----------
-const configPath = () => path.join(app.getPath('userData'), 'config.json');
+// ---------- config: kept in the encrypted SQLite database (storage.js); tokens inside it are encrypted again on their own ----------
+const configPath = () => path.join(app.getPath('userData'), 'config.json'); // before SQLite; imported once, then deleted
+let storage = null;
 let config = { google: {}, microsoft: {}, jira: {}, salesforce: {}, asana: {}, ai: {}, ui: {}, links: {}, urgency: { threads: {}, senders: {} }, muted: ['asana.com', 'everhour.com'] };
 const AI_ORDER = ['claude', 'codex', 'copilot']; // auto-route order for email reads
 const loadConfig = () => {
-  try { config = { ...config, ...JSON.parse(fileSystem.readFileSync(configPath(), 'utf8')) }; } catch {}
+  config = { ...config, ...storage.readSettings() };
   if (config.ai.mode || config.ai.key) config.ai = { claude: { mode: config.ai.mode || 'key', key: config.ai.key, version: config.ai.version } }; // before Codex and Copilot, ai was Claude only
 };
-const saveConfig = () => fileSystem.writeFileSync(configPath(), JSON.stringify(config, null, 2));
+const saveConfig = () => storage.writeSettings(config);
 const encrypt = (plainText) => safeStorage.encryptString(plainText).toString('base64');
 const decrypt = (encryptedText) => (encryptedText ? safeStorage.decryptString(Buffer.from(encryptedText, 'base64')) : '');
 
@@ -58,6 +60,9 @@ const publicConfig = () => ({
   },
   asana: { connected: !!config.asana.pat, user: config.asana.user || null, workspaces: config.asana.workspaces || [], workspaceGid: config.asana.workspaceGid || '' },
   everhour: { connected: !!config.everhour?.key, user: config.everhour?.user || null },
+  github: { connected: !!config.github?.token, user: config.github?.user || null },
+  bitbucket: { connected: !!config.bitbucket?.token, email: config.bitbucket?.email || '', user: config.bitbucket?.user || null },
+  azure: { connected: !!config.azure?.token, org: config.azure?.org || '', user: config.azure?.user || null },
   mcp: { enabled: !!config.mcp?.enabled, running: bridge.running(), port: config.mcp?.port || null },
   ai: {
     connected: AI_ORDER.some((assistant) => config.ai[assistant]), order: AI_ORDER.filter((assistant) => config.ai[assistant]),
@@ -107,7 +112,7 @@ async function everhourFetch(apiPath, requestOptions = {}, key = decrypt(config.
 const BACKGROUNDS = ['aurora', 'morandi', 'mist', 'graphite', 'picture'];
 const windowBackgroundColor = () => (nativeTheme.shouldUseDarkColors ? '#060a1a' : '#dde8ff');
 const theme = () => {
-  const currentTheme = { bg: 'aurora', mode: 'system', dim: 35, ...(config.ui.theme || {}) };
+  const currentTheme = { bg: 'aurora', mode: 'system', dim: 35, glass: 82, text: '', ...(config.ui.theme || {}) };
   return BACKGROUNDS.includes(currentTheme.bg) ? currentTheme : { ...currentTheme, bg: 'aurora' }; // the old 'transparent' (Windows acrylic) was dropped: too heavy on the GPU
 };
 const picPath = () => config.ui.theme?.pic && path.join(app.getPath('userData'), config.ui.theme.pic);
@@ -373,6 +378,9 @@ function createWindow() {
 const handle = (channel, handler) => ipcMain.handle(channel, (_ipcEvent, ...callArguments) => handler(...callArguments));
 
 handle('config:get', () => publicConfig());
+// the window's remembered choices (filters, sizes, what you've seen), as text per key
+handle('ui-state:get', () => storage.readUiState());
+handle('ui-state:set', (entries) => storage.setUiState(entries));
 
 const withPublicConfig = (action) => async (...callArguments) => { await action(...callArguments); return publicConfig(); };
 handle('google:connect', withPublicConfig((id, secret) => serviceClients.connectGoogle(id, secret)));
@@ -386,6 +394,9 @@ handle('jira:fetch', (apiPath, requestOptions) => serviceClients.jiraFetch(apiPa
 handle('sf:connect', withPublicConfig((id, loginUrl) => serviceClients.connectSalesforce(id, loginUrl)));
 handle('sf:disconnect', withPublicConfig(() => serviceClients.disconnectSalesforce()));
 handle('sf:fetch', (apiPath, requestOptions) => serviceClients.salesforceFetch(apiPath, requestOptions));
+handle('code:connect', withPublicConfig((host, fields) => serviceClients.connectCode(host, fields)));
+handle('code:disconnect', withPublicConfig((host) => serviceClients.disconnectCode(host)));
+handle('code:fetch', (host, apiPath, requestOptions) => serviceClients.codeFetch(host, apiPath, requestOptions));
 
 handle('asana:connect', async (accessToken) => {
   accessToken = (accessToken || '').trim();
@@ -480,13 +491,13 @@ async function routeAnalysis(input) {
 
 // Saved AI reads, keyed by thread + newest message: an email is only read again when a new message
 // arrives in its thread, or when you ask ("Analyse again"). Entries older than 90 days are dropped.
-const aiCachePath = () => path.join(app.getPath('userData'), 'ai-cache.json');
+const aiCachePath = () => path.join(app.getPath('userData'), 'ai-cache.json'); // before SQLite; imported once, then deleted
 let aiCache = null;
-const aiStore = () => { if (!aiCache) { try { aiCache = JSON.parse(fileSystem.readFileSync(aiCachePath(), 'utf8')); } catch { aiCache = {}; } } return aiCache; };
+const aiStore = () => (aiCache ||= storage.readAiReads());
 function saveAiStore() {
   const cutoff = Date.now() - 90 * 86400000;
   for (const [cacheKey, entry] of Object.entries(aiCache)) if (!entry?.at || entry.at < cutoff) delete aiCache[cacheKey];
-  fileSystem.writeFileSync(aiCachePath(), JSON.stringify(aiCache));
+  storage.writeAiReads(aiCache);
 }
 handle('ai:save', (key, result) => { if (key && result) { aiStore()[key] = { at: Date.now(), result }; saveAiStore(); } });
 handle('ai:cached', (keys) => {
@@ -529,7 +540,7 @@ handle('links:set', (threadId, gids) => {
 // manual urgency: kind 'threads' (one email), 'senders' (rule by address) or 'tasks' (Asana gid / jira:KEY); level '' = back to auto
 handle('urgency:get', () => config.urgency);
 handle('urgency:set', (kind, key, level) => {
-  if (!['threads', 'senders', 'tasks'].includes(kind) || !['', 'urgent', 'high', 'normal'].includes(level)) throw new Error('Bad urgency value');
+  if (!['threads', 'senders', 'tasks'].includes(kind) || !['', 'urgent', 'high', 'medium', 'normal'].includes(level)) throw new Error('Bad urgency value');
   const urgencyLevels = (config.urgency[kind] ||= {}); // saved settings from before 'tasks' existed don't have it
   if (level) urgencyLevels[key] = level; else delete urgencyLevels[key];
   saveConfig();
@@ -577,6 +588,8 @@ handle('ui:theme', (patch) => {
   const nextTheme = { ...theme(), ...patch };
   if (!BACKGROUNDS.includes(nextTheme.bg) || !['system', 'light', 'dark'].includes(nextTheme.mode)) throw new Error('Bad theme');
   nextTheme.dim = Math.max(0, Math.min(80, +nextTheme.dim || 0));
+  nextTheme.glass = Math.max(40, Math.min(100, +nextTheme.glass || 82));
+  if (nextTheme.text && !/^#[0-9a-f]{6}$/i.test(nextTheme.text)) throw new Error('Bad text colour');
   config.ui.theme = nextTheme; saveConfig(); applyTheme();
   return publicConfig().ui;
 });
@@ -622,6 +635,16 @@ function ensureStartMenuShortcut() {
 }
 
 app.whenReady().then(async () => {
+  const databaseFile = path.join(app.getPath('userData'), 'workmate-desk.db');
+  try {
+    storage = await Storage.open({
+      file: databaseFile, legacy: { config: configPath(), aiCache: aiCachePath() },
+      encryptBytes: (bytes) => safeStorage.encryptString(bytes.toString('base64')), decryptBytes: (encrypted) => Buffer.from(safeStorage.decryptString(encrypted), 'base64'),
+    });
+  } catch (error) {
+    dialog.showErrorBox('Workmate Desk can\'t open its data', `${databaseFile} could not be decrypted (${error.message}). It only opens for the Windows user who created it. Move the file away to start fresh.`);
+    app.quit(); return;
+  }
   loadConfig();
   if (services.migrate(config, aiStore())) { saveConfig(); saveAiStore(); }
   if (app.isPackaged && IS_WINDOWS) ensureStartMenuShortcut();
@@ -642,6 +665,7 @@ app.whenReady().then(async () => {
   helper?.destroy();
 });
 app.on('before-quit', () => { quitting = true; });
+app.on('will-quit', () => storage?.flush());
 app.on('window-all-closed', () => app.quit());
 // macOS: clicking the Dock icon after the window was hidden brings it back
 app.on('activate', () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } });

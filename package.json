@@ -8,7 +8,7 @@
     "dev": "electron . --dev",
     "dev:ui": "next dev ui",
     "build:ui": "next build ui",
-    "test": "node ui/lib/urgency.test.js && node ui/lib/sources.test.js && node services.test.js",
+    "test": "node ui/lib/urgency.test.js && node ui/lib/sources.test.js && node services.test.js && node storage.test.js",
     "dist": "npm run build:ui && electron-builder --win nsis --publish never",
     "dist:mac": "npm run build:ui && electron-builder --mac dmg --publish never",
     "dist:linux": "npm run build:ui && electron-builder --linux AppImage --publish never",
@@ -24,6 +24,7 @@
       "ai.js",
       "bridge.js",
       "services.js",
+      "storage.js",
       "ui/out/**"
     ],
     "win": {
@@ -65,6 +66,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.7.0",
+    "sql.js": "^1.12.0",
     "zod": "^4.6.7"
   }
 }

@@ -5,6 +5,8 @@ const call = (channel) => (...callArguments) => ipcRenderer.invoke(channel, ...c
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform, // win32 | darwin | linux: the title bar puts the window buttons on the matching side
   config: call('config:get'),
+  uiState: call('ui-state:get'),
+  setUiState: call('ui-state:set'),
   googleConnect: call('google:connect'),
   microsoftConnect: call('ms:connect'),
   accountReconnect: call('account:reconnect'),
@@ -16,6 +18,9 @@ contextBridge.exposeInMainWorld('api', {
   salesforceConnect: call('sf:connect'),
   salesforceDisconnect: call('sf:disconnect'),
   salesforce: call('sf:fetch'),
+  codeConnect: call('code:connect'),
+  codeDisconnect: call('code:disconnect'),
+  code: call('code:fetch'),
   asanaConnect: call('asana:connect'),
   asanaWorkspace: call('asana:workspace'),
   asanaDisconnect: call('asana:disconnect'),

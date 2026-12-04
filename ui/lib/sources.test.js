@@ -60,4 +60,36 @@ assert.strictEqual(Sources.soqlLike('50%_off'), '50\\%\\_off');
 assert.ok(Sources.isSalesforceId('500Hs00001XyZab') && Sources.isSalesforceId('500Hs00001XyZabAAA'));
 assert.ok(!Sources.isSalesforceId("500' OR Id != '") && !Sources.isSalesforceId('500Hs00001XyZa') && !Sources.isSalesforceId(''));
 
+// task references: Jira keys, both Asana link styles and Azure Boards mentions, each once
+assert.deepStrictEqual(Sources.linkedRefs('ABC-12 fix feature/ABC-12-login https://app.asana.com/0/111/222 https://app.asana.com/1/9/project/8/task/333 AB#45').sort(),
+  ['222', '333', 'azure:45', 'jira:ABC-12'].sort());
+
+// a review asked of you outranks draft and approval; merged and closed outrank everything
+assert.strictEqual(Sources.pullRequestStatus({ reviewRequested: true, draft: true, approved: true }), 'Review requested');
+assert.strictEqual(Sources.pullRequestStatus({ merged: true, reviewRequested: true }), 'Merged');
+assert.strictEqual(Sources.pullRequestStatus({ changesRequested: true, checksFailing: true }), 'Changes requested');
+assert.strictEqual(Sources.pullRequestStatus({}), 'Open');
+
+const githubPr = Sources.githubPullRequest({ number: 7, title: 'PROJ-3 Add login', url: 'u', state: 'OPEN', isDraft: false, merged: false, updatedAt: '2026-12-01T00:00:00Z', headRefName: 'b',
+  reviewDecision: 'APPROVED', repository: { nameWithOwner: 'acme/web' }, comments: { totalCount: 2 }, reviews: { totalCount: 1 }, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] } }, false);
+assert.strictEqual(githubPr.status, 'Checks failing');
+assert.strictEqual(githubPr.comments, 3);
+assert.deepStrictEqual(githubPr.links, ['jira:PROJ-3']);
+
+assert.strictEqual(Sources.githubRun({ id: 1, run_number: 4, name: 'CI', status: 'completed', conclusion: 'timed_out' }).status, 'Failed');
+assert.strictEqual(Sources.githubRun({ id: 1, run_number: 4, name: 'CI', status: 'in_progress' }).status, 'Running');
+
+const bitbucketPr = Sources.bitbucketPullRequest({ id: 3, title: 't', state: 'OPEN', destination: { repository: { full_name: 'ws/repo' } },
+  participants: [{ role: 'REVIEWER', approved: false, state: null, user: { uuid: '{me}' } }] }, '{me}');
+assert.strictEqual(bitbucketPr.status, 'Review requested');
+assert.strictEqual(Sources.bitbucketPipeline({ build_number: 9, state: { name: 'COMPLETED', result: { name: 'ERROR' } } }, 'ws/repo').status, 'Failed');
+
+// Azure votes: 0 is "not voted yet", negative is waiting on the author or rejected
+const azurePr = Sources.azurePullRequest({ pullRequestId: 5, title: 't', status: 'active', repository: { name: 'r', id: 'rid', project: { name: 'P' } },
+  reviewers: [{ id: 'ME', vote: 0 }, { id: 'x', vote: -5 }] }, 'org', 'me');
+assert.strictEqual(azurePr.status, 'Review requested');
+assert.ok(azurePr.url.endsWith('/org/P/_git/r/pullrequest/5'));
+assert.strictEqual(Sources.azureBuild({ id: 1, status: 'completed', result: 'partiallySucceeded' }).status, 'Succeeded');
+assert.strictEqual(Sources.azureWorkItem({ id: 45, fields: { 'System.Title': 'x', 'System.State': 'Active', 'System.TeamProject': 'P' } }, 'org').id, 'azure:45');
+
 console.log('sources tests passed');

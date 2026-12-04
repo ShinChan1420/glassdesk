@@ -8,7 +8,7 @@ const config = {
   jira: { connected: false, site: '', email: '', user: null },
   salesforce: { connected: false, clientId: '', loginUrl: '', instanceUrl: '', user: null, port: 47890 },
   asana: { connected: true, user: currentUser, workspaces: [{ gid: 'w1', name: 'Example Co' }], workspaceGid: 'w1' },
-  everhour: { connected: false, user: null }, mcp: { enabled: false }, ai: { connected: false, order: [] },
+  everhour: { connected: false, user: null }, github: { connected: true, user: { login: 'samlee', name: 'Sam Lee' } }, mcp: { enabled: false }, ai: { connected: false, order: [] },
   ui: { theme: { bg: 'aurora', mode: 'system', dim: 35 }, closeAction: 'ask', pinned: false, widget: false, openAtLogin: false },
 };
 const proj = { gid: 'p1', name: 'Website relaunch' };
@@ -20,7 +20,7 @@ const task = (gid, name, dueOn, assignee, section) => ({
 const tasks = [
   task('t1', 'Send budget sign-off to finance', daysFromToday(-1), currentUser, makeSection('s1', 'Doing')),
   task('t2', 'Review homepage copy', daysFromToday(0), currentUser, makeSection('s1', 'Doing')),
-  task('t3', 'Book venue for launch event', daysFromToday(4), currentUser, makeSection('s2', 'To do')),
+  { ...task('t3', 'Book venue for launch event', daysFromToday(4), currentUser, makeSection('s2', 'To do')), start_on: daysFromToday(0) },
   task('t4', 'Write release notes', null, currentUser, makeSection('s2', 'To do')),
 ];
 const teamTasks = [task('t5', 'Design new pricing page', daysFromToday(2), { gid: 'u2', name: 'Priya Shah' }, makeSection('s1', 'Doing')), task('t6', 'Fix contact form', daysFromToday(6), { gid: 'u3', name: 'Ben Ortiz' }, makeSection('s2', 'To do'))];
@@ -55,6 +55,7 @@ function asana(path, requestOptions) {
   if (path.startsWith('/users/me/user_task_list')) return ok({ data: { gid: 'utl' } });
   if (path.startsWith('/user_task_lists/')) return ok({ data: tasks });
   if (path.startsWith('/projects/utl/sections') || path.startsWith('/projects/p1/sections')) return ok({ data: [makeSection('s1', 'Doing'), makeSection('s2', 'To do')] });
+  if (path.startsWith('/projects/p1/tasks') && path.includes('resource_subtype')) return ok({ data: [{ gid: 'ms1', name: 'Website launch', due_on: daysFromToday(5), completed: false, resource_subtype: 'milestone' }] });
   if (path.startsWith('/projects/p1/tasks')) return ok({ data: [...tasks, ...teamTasks,
     ...(path.includes('completed_since=20') ? [{ gid: 'd1', name: 'Draft launch announcement', completed: true, completed_at: daysFromToday(-2), assignee: currentUser, projects: [{ gid: 'p1', name: 'Website relaunch' }] }] : [])] });
   if (/^\/tasks\/\w+\/stories/.test(path)) return ok({ data: [{ gid: 'c1', type: 'comment', text: 'Looks good so far.', created_at: daysFromToday(-1), created_by: { gid: 'u2', name: 'Priya Shah' } }] });
@@ -63,10 +64,32 @@ function asana(path, requestOptions) {
   return ok({ data: [] });
 }
 
+// GitHub sample for the Code tab: one PR naming an Asana task, one review asked of you, a failed and a running Actions run, an issue
+const pullRequest = (number, title, extra) => ({ number, title, url: `https://github.com/acme/web/pull/${number}`, state: 'OPEN', isDraft: false, merged: false, updatedAt: daysFromToday(0), body: '',
+  headRefName: `feature/${number}`, reviewDecision: null, repository: { nameWithOwner: 'acme/web' }, author: { login: 'samlee' }, comments: { totalCount: 1 }, reviews: { totalCount: 0 }, commits: { nodes: [] }, ...extra });
+function code(host, path, requestOptions) {
+  if (path === '/graphql') {
+    const search = JSON.parse(requestOptions.body).variables.search;
+    const nodes = search.includes('review-requested') ? [pullRequest(14, 'Fix contact form validation', { author: { login: 'benortiz' } })]
+      : search.includes('is:issue') ? [{ number: 31, title: 'Footer links broken on mobile', url: 'https://github.com/acme/web/issues/31', state: 'OPEN', updatedAt: daysFromToday(-1), body: 'Tap targets overlap.', repository: { nameWithOwner: 'acme/web' }, author: { login: 'priya' }, comments: { totalCount: 0 } }]
+      : [pullRequest(12, 'Homepage copy updates', { body: 'For https://app.asana.com/0/p1/t2', reviewDecision: 'APPROVED' }), pullRequest(9, 'Old pricing table', { state: 'MERGED', merged: true })];
+    return ok({ data: { search: { pageInfo: { hasNextPage: false }, nodes } } });
+  }
+  if (path.startsWith('/user/repos')) return ok(['acme/web', 'acme/api', 'acme/mobile', 'acme/infra'].map((full_name) => ({ full_name })));
+  if (path.includes('/actions/runs')) return ok({ workflow_runs: [
+    { id: 501, run_number: 88, name: 'CI', status: 'completed', conclusion: 'failure', html_url: 'https://github.com', updated_at: daysFromToday(0), head_branch: 'feature/12', repository: { full_name: 'acme/web' } },
+    { id: 502, run_number: 89, name: 'CI', status: 'in_progress', html_url: 'https://github.com', updated_at: daysFromToday(0), head_branch: 'feature/14', repository: { full_name: 'acme/web' } },
+  ] });
+  if (path.includes('/comments')) return ok([{ id: 1, user: { login: 'benortiz' }, created_at: daysFromToday(-1), body: 'Can you check the mobile layout?' }]);
+  return ok({});
+}
+
 const noop = () => {};
 const known = {
-  config: () => ok(config), links: () => ok({}), urgency: () => ok({ threads: {}, senders: {} }), filters: () => ok(['asana.com', 'everhour.com']),
-  wallpaper: () => ok(null), aiCached: () => ok({}), attachments: () => ok([]), mail, asana,
+  config: () => ok(config), uiState: () => ok({ ...localStorage }),
+  setUiState: (entries) => { Object.entries(entries).forEach(([entryKey, value]) => (value === null ? localStorage.removeItem(entryKey) : localStorage.setItem(entryKey, value))); return ok(); },
+  links: () => ok({}), urgency: () => ok({ threads: {}, senders: {} }), filters: () => ok(['asana.com', 'everhour.com']),
+  wallpaper: () => ok(null), aiCached: () => ok({}), attachments: () => ok([]), mail, asana, code,
   setLinks: (linkKey, gids) => ok({ [linkKey]: gids }), setFilters: (filters) => ok(filters), setUrgency: (kind, targetKey, level) => ok({ threads: {}, senders: {}, [kind]: { [targetKey]: level } }),
   pin: (pinned) => ok({ ...config.ui, pinned: pinned }), widget: (widgetEnabled) => ok({ ...(config.ui = { ...config.ui, widget: widgetEnabled }) }), setTheme: (themePatch) => ok({ ...(config.ui = { ...config.ui, theme: { ...config.ui.theme, ...themePatch } }) }),
   open: (url) => { window.open(url, '_blank', 'noopener'); return ok(); },

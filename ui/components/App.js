@@ -8,6 +8,8 @@ import Mail from './Mail';
 import Tasks from './Tasks';
 import Calendar from './Calendar';
 import Cases from './Cases';
+import Code from './Code';
+import { codeOn, showCode } from '../lib/code';
 import Setup from './Setup';
 import { Clock, Check, FocusItem, LevelChip, LevelSelect } from './shared';
 
@@ -45,7 +47,7 @@ export default function App() {
 
   if (!state.config) return null;
   const widget = state.ui.widget && state.view !== 'setup';
-  const View = { priority: Priority, mail: Mail, calendar: Calendar, tasks: Tasks, cases: Cases, setup: Setup }[state.view] || Mail;
+  const View = { priority: Priority, mail: Mail, calendar: Calendar, tasks: Tasks, cases: Cases, code: Code, setup: Setup }[state.view] || Mail;
   return <>
     <header className="titlebar"><Titlebar /></header>
     <main id="app"><Guard key={widget ? 'widget' : state.view}>{widget ? <Widget /> : <View />}</Guard></main>
@@ -67,13 +69,14 @@ const TABS = [['priority', 'Priority'], ['mail', 'Mail'], ['calendar', 'Calendar
 function goTab(tab) {
   if (tab === 'tasks') return showTasks();
   if (tab === 'cases') return showCases();
+  if (tab === 'code') return showCode();
   state.view = tab; render();
 }
 
 function Titlebar() {
   const setup = state.view === 'setup';
   const isWidget = state.ui.widget && !setup;
-  const tabs = [...TABS, ...(state.config.salesforce.connected ? [['cases', 'Cases']] : [])];
+  const tabs = [...TABS, ...(state.config.salesforce.connected ? [['cases', 'Cases']] : []), ...(codeOn() ? [['code', 'Code']] : [])];
   return <>
     <div className="tb-app" title="Workmate Desk"><span className="tb-icon">{icons.spark}</span>{isWidget ? '' : 'Workmate Desk'}</div>
     {isWidget || setup ? <div /> : <div className="seg" role="tablist">

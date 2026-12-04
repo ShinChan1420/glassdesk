@@ -47,6 +47,8 @@ assert.strictEqual(Urgency.taskSignal(task('o', 'old', '2026-11-01'), linked, no
 // manual override: email beats sender rule beats auto; no override keeps auto
 const auto = { level: 'urgent', score: 7, reasons: ['Starred'] };
 assert.strictEqual(Urgency.applyOverride(auto, 'normal', 'urgent').level, 'normal');
+assert.strictEqual(Urgency.applyOverride(auto, '', 'medium').score, 20);
+assert.deepStrictEqual(Urgency.taskSignal(task('o', 'old', '2026-11-01'), linked, now, 'medium'), { signal: true, why: 'Medium, set by you', rank: 2 });
 assert.strictEqual(Urgency.applyOverride(auto, '', 'high').manual, 'sender');
 assert.strictEqual(Urgency.applyOverride(auto, '', '').level, 'urgent');
 

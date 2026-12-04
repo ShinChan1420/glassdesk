@@ -3,9 +3,10 @@ import Urgency from '../lib/urgency';
 import { state, api, render, store, toast, BusyButton, classNames, icons, Avatar, formatShortDate, isJira, tasksOn, allTasks, dueLabel, dueTone, formatFileSize, openLink } from '../lib/core';
 import {
   loadBoard, myColumns, jiraColumns, homeBoard, allBoards, boardName, openTask, closeTask, moveTask, setDoneView, threadsForTask, openDependencies, taskUrl, timerGid, formatDuration, matchesQuery,
-  startTimer, stopTimer, toggleComplete, loadSections, setSection, setCustomField, postComment, saveCommentEdit, htmlLines, pickJiraTransition,
+  startTimer, stopTimer, toggleComplete, loadSections, setSection, addToProject, setCustomField, postComment, saveCommentEdit, htmlLines, pickJiraTransition,
 } from '../lib/data';
 import { Check, Clock, Resizer, RelatedMail, CommentRow, Composer, UrgencyPicker } from './shared';
+import { CodeForTask } from './Code';
 
 const isProject = (boardSource) => boardSource !== 'my' && boardSource !== 'jira';
 
@@ -133,11 +134,12 @@ function TaskDetail() {
       onClick={async () => { const notesFolder = await api.handoff(task.gid); toast(`Claude Code opened with this task. Its notes go in ${notesFolder.split('\\').slice(-2).join('\\')}`); }}>{icons.spark}Work on this in Claude Code</BusyButton></div>
     <StatusControls task={task} />
     <UrgencyPicker kind="tasks" itemKey={task.gid} label="Priority in Workmate Desk" />
-    {task.notes && <><div className="sub">Description</div><p className="t-notes">{task.notes}</p></>}
-    <Attachments gid={task.gid} />
+    <RelatedMail gid={task.gid} />
+    <CodeForTask gid={task.gid} />
     <DependencyList title="Blocked by" dependencies={task.dependencies} />
     <DependencyList title="Blocking" dependencies={task.dependents} />
-    <RelatedMail gid={task.gid} />
+    {task.notes && <><div className="sub">Description</div><p className="t-notes">{task.notes}</p></>}
+    <Attachments gid={task.gid} />
     <div className="sub">Comments {taskDetail.comments.length || ''}</div>
     {taskDetail.comments.length ? taskDetail.comments.map((comment) => <Comment key={comment.gid} comment={comment} />) : <p className="muted">No comments yet.</p>}
     <Composer id={task.gid} files onPost={postComment} placeholder={`Comment as ${state.config.asana.user?.name || 'you'}… paste or drop pictures and files here (Ctrl+Enter to post)`} />
@@ -158,10 +160,14 @@ function StatusControls({ task }) {
   const fields = (task.custom_fields || []).filter((field) => field.resource_subtype === 'enum' && field.enum_options?.length);
   useEffect(() => { boards.forEach((membership) => loadSections(membership.project.gid)); }, [task.gid]);
   const sectionsOf = (membership) => (Array.isArray(state.sections[membership.project.gid]) ? state.sections[membership.project.gid] : [membership.section]);
+  const otherBoards = state.boards.filter((board) => !(task.memberships || []).some((membership) => membership.project?.gid === board.gid));
   return <div className="status-grid">
     <BusyButton className={classNames('btn tiny', task.completed ? 'success' : 'ghost')} busy="Saving…" onClick={toggleComplete}>{icons.check}{task.completed ? 'Completed' : 'Mark complete'}</BusyButton>
     {boards.map((membership) => <label key={membership.project.gid} className="lbl inline"><span className="st-label">{membership.project.name}</span>
       <select className="field" value={membership.section.gid} onChange={(changeEvent) => setSection(membership.project.gid, changeEvent.target.value)}>{sectionsOf(membership).map((section) => <option key={section.gid} value={section.gid}>{section.name}</option>)}</select></label>)}
+    {!!otherBoards.length && <label className="lbl inline"><span className="st-label">Add to project</span>
+      <select className="field" value="" onChange={(changeEvent) => addToProject(changeEvent.target.value)}><option value="">Choose a project…</option>
+        {otherBoards.map((board) => <option key={board.gid} value={board.gid}>{board.name}</option>)}</select></label>}
     {fields.map((field) => <label key={field.gid} className="lbl inline"><span className="st-label">{field.name}</span>
       <select className="field" value={field.enum_value?.gid || ''} onChange={(changeEvent) => setCustomField(field.gid, changeEvent.target.value || null)}><option value="">None</option>
         {field.enum_options.filter((enumOption) => enumOption.enabled !== false || enumOption.gid === field.enum_value?.gid).map((enumOption) => <option key={enumOption.gid} value={enumOption.gid}>{enumOption.name}</option>)}</select></label>)}
@@ -222,8 +228,9 @@ function JiraDetail({ taskDetail }) {
       {issueFields.reporter && <label className="lbl inline"><span className="st-label">Reporter</span><span>{issueFields.reporter.displayName}</span></label>}
     </div>
     <UrgencyPicker kind="tasks" itemKey={task.gid} label="Priority in Workmate Desk" />
-    {taskDetail.issue.renderedFields?.description && <><div className="sub">Description</div><p className="t-notes">{htmlLines(taskDetail.issue.renderedFields.description)}</p></>}
     <RelatedMail gid={task.gid} />
+    <CodeForTask gid={task.gid} />
+    {taskDetail.issue.renderedFields?.description && <><div className="sub">Description</div><p className="t-notes">{htmlLines(taskDetail.issue.renderedFields.description)}</p></>}
     <div className="sub">Comments {taskDetail.comments.length || ''}</div>
     {taskDetail.comments.length ? taskDetail.comments.map((comment) => <CommentRow key={comment.id} name={comment.author?.displayName || 'Jira'} meta={formatShortDate(new Date(comment.created))}><p>{comment.renderedBody ? htmlLines(comment.renderedBody) : comment.plain || ''}</p></CommentRow>)
       : <p className="muted">No comments yet.</p>}
