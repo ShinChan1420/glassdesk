@@ -407,12 +407,14 @@ ${emails.some(Boolean) ? `\nUse the workmate-desk get_email tool with a thread i
           request.on('end', async () => {
             try {
               const body = raw ? JSON.parse(raw) : {};
-              if (pathname === '/dock/status' && request.method === 'GET') return send(200, await dockStatus());
-              if (pathname === '/dock/stop' && request.method === 'POST') return send(200, await dockStop());
-              if (pathname === '/dock/week' && request.method === 'GET') return send(200, await dockWeek());
-              if (pathname === '/dock/start' && request.method === 'POST') return send(200, await dockStart(body));
-              if (pathname === '/dock/open' && request.method === 'POST') return send(200, await dockOpen(body));
-              send(404, { error: 'not found' });
+              switch (`${request.method} ${pathname}`) {
+                case 'GET /dock/status': return send(200, await dockStatus());
+                case 'POST /dock/stop': return send(200, await dockStop());
+                case 'GET /dock/week': return send(200, await dockWeek());
+                case 'POST /dock/start': return send(200, await dockStart(body));
+                case 'POST /dock/open': return send(200, await dockOpen(body));
+                default: return send(404, { error: 'not found' });
+              }
             } catch (error) { send(500, { error: error.message }); }
           });
           return;

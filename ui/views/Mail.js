@@ -78,6 +78,14 @@ function Fold({ name, className, head, hint, children, openByDefault }) {
 const inSummary = (action) => (clickEvent) => { clickEvent.preventDefault(); clickEvent.stopPropagation(); action(); };
 
 
+// which AI card an email shows: keyword matches (no assistant), reading, failed, its read, or a button to read it
+function aiCardState(analysisKey, aiAnalysis) {
+  if (!state.config.ai.connected) return 'keywords';
+  if (state.aiPending.has(analysisKey)) return 'reading';
+  if (state.aiErrors[analysisKey]) return 'failed';
+  return aiAnalysis ? 'read' : 'unread';
+}
+
 function DetailHead() {
   const [linkQuery, setLinkQuery] = useState(''); // the pane remounts per email, so this resets
   const email = selectedEmail();
@@ -89,29 +97,39 @@ function DetailHead() {
   const linkButton = (task) => <button className="btn tiny" onClick={() => link(task.gid)}>Link</button>;
 
   let aiCard;
-  if (!state.config.ai.connected) {
-    const local = Urgency.matchTasks(email, allTasks()).filter((task) => !linkedSet.has(task.gid));
-    aiCard = <Fold name="ai" head={<>{icons.spark}<b>Suggestions</b></>} hint={local.length ? `${local.length} possible task${local.length > 1 ? 's' : ''}` : 'No obvious matching task'} openByDefault>
-      <p className="muted">Keyword match. Add an AI assistant in Settings for better advice.</p>{local.map((task) => <TaskRow key={task.gid} task={task}>{linkButton(task)}</TaskRow>)}</Fold>;
-  } else if (state.aiPending.has(analysisKey)) {
-    aiCard = <Fold name="ai" className="ai" head={<>{icons.spark}<b>AI context</b><button className="btn tiny ghost" onClick={inSummary(() => cancelAnalysis(email))}>Stop</button></>} hint="Reading…" openByDefault><div className="shimmer-lines"><i /><i /><i /></div></Fold>;
-  } else if (state.aiErrors[analysisKey]) {
-    aiCard = <Fold name="ai" className="ai" head={<>{icons.spark}<b>AI context</b><button className="btn tiny" onClick={inSummary(() => analyze(email, true))}>Retry</button></>} hint={state.aiErrors[analysisKey]} openByDefault><p className="muted">{state.aiErrors[analysisKey]}</p></Fold>;
-  } else if (aiAnalysis) {
-    const suggestions = aiAnalysis.suggestions.filter((suggestion) => !linkedSet.has(suggestion.task_gid));
-    aiCard = <Fold name="ai" className="ai" hint={aiAnalysis.summary} openByDefault
-      head={<>{icons.spark}<b>AI context</b><span className={classNames('chip', URGENCY_TONE[aiAnalysis.urgency])}>{capitalize(aiAnalysis.urgency)}</span><button className="btn tiny ghost" onClick={inSummary(() => analyze(email, true))} title="Analyse again">{icons.refresh}</button></>}>
-      <p className="summary">{aiAnalysis.summary}</p>
-      <p className="muted">{aiAnalysis.urgency_reason}{aiAnalysis.action_needed && aiAnalysis.action_needed !== 'None' && <> · <b>Next:</b> {aiAnalysis.action_needed}</>}</p>
-      {aiAnalysis.by && <p className="muted small" title={aiAnalysis.reason || ''}>Read by {aiAnalysis.by}{aiAnalysis.model && aiAnalysis.model !== 'default' ? ` (${aiAnalysis.model})` : ''}{aiAnalysis.reason ? ` · ${aiAnalysis.reason}` : ''}{aiAnalysis.readOn ? ` · ${aiAnalysis.readOn}` : ''}</p>}
-      {aiStale(email, aiAnalysis) && <p className="muted small">Read before today or before its tasks' due dates changed. Click ↻ to read it again.</p>}
-      {suggestions.length ? <><div className="sub">Might belong to</div>{suggestions.map((suggestion) => { const task = taskById(suggestion.task_gid); return task && <div key={task.gid}>
-        <TaskRow task={task}><span className={classNames('conf', suggestion.confidence)} title={suggestion.reason}>{suggestion.confidence}</span>{linkButton(task)}</TaskRow><p className="reason">{suggestion.reason}</p></div>; })}</>
-        : <p className="muted">No existing task looks related.</p>}
-      {aiAnalysis.new_task?.suggested && state.config.asana.connected && <div className="row"><span className="muted">No task yet: “{aiAnalysis.new_task.name}”</span><BusyButton className="btn tiny" busy="Creating…" onClick={() => createTaskFromMail(email, aiAnalysis.new_task.name)}>Create task</BusyButton></div>}
-    </Fold>;
-  } else {
-    aiCard = <Fold name="ai" className="ai" head={<>{icons.spark}<b>AI context</b><button className="btn tiny" onClick={inSummary(() => analyze(email, true))}>Analyse</button></>} hint="Not read yet" openByDefault />;
+  switch (aiCardState(analysisKey, aiAnalysis)) {
+    case 'keywords': {
+      const local = Urgency.matchTasks(email, allTasks()).filter((task) => !linkedSet.has(task.gid));
+      aiCard = <Fold name="ai" head={<>{icons.spark}<b>Suggestions</b></>} hint={local.length ? `${local.length} possible task${local.length > 1 ? 's' : ''}` : 'No obvious matching task'} openByDefault>
+        <p className="muted">Keyword match. Add an AI assistant in Settings for better advice.</p>{local.map((task) => <TaskRow key={task.gid} task={task}>{linkButton(task)}</TaskRow>)}</Fold>;
+      break;
+    }
+    case 'reading': {
+      aiCard = <Fold name="ai" className="ai" head={<>{icons.spark}<b>AI context</b><button className="btn tiny ghost" onClick={inSummary(() => cancelAnalysis(email))}>Stop</button></>} hint="Reading…" openByDefault><div className="shimmer-lines"><i /><i /><i /></div></Fold>;
+      break;
+    }
+    case 'failed': {
+      aiCard = <Fold name="ai" className="ai" head={<>{icons.spark}<b>AI context</b><button className="btn tiny" onClick={inSummary(() => analyze(email, true))}>Retry</button></>} hint={state.aiErrors[analysisKey]} openByDefault><p className="muted">{state.aiErrors[analysisKey]}</p></Fold>;
+      break;
+    }
+    case 'read': {
+      const suggestions = aiAnalysis.suggestions.filter((suggestion) => !linkedSet.has(suggestion.task_gid));
+      aiCard = <Fold name="ai" className="ai" hint={aiAnalysis.summary} openByDefault
+        head={<>{icons.spark}<b>AI context</b><span className={classNames('chip', URGENCY_TONE[aiAnalysis.urgency])}>{capitalize(aiAnalysis.urgency)}</span><button className="btn tiny ghost" onClick={inSummary(() => analyze(email, true))} title="Analyse again">{icons.refresh}</button></>}>
+        <p className="summary">{aiAnalysis.summary}</p>
+        <p className="muted">{aiAnalysis.urgency_reason}{aiAnalysis.action_needed && aiAnalysis.action_needed !== 'None' && <> · <b>Next:</b> {aiAnalysis.action_needed}</>}</p>
+        {aiAnalysis.by && <p className="muted small" title={aiAnalysis.reason || ''}>Read by {aiAnalysis.by}{aiAnalysis.model && aiAnalysis.model !== 'default' ? ` (${aiAnalysis.model})` : ''}{aiAnalysis.reason ? ` · ${aiAnalysis.reason}` : ''}{aiAnalysis.readOn ? ` · ${aiAnalysis.readOn}` : ''}</p>}
+        {aiStale(email, aiAnalysis) && <p className="muted small">Read before today or before its tasks' due dates changed. Click ↻ to read it again.</p>}
+        {suggestions.length ? <><div className="sub">Might belong to</div>{suggestions.map((suggestion) => { const task = taskById(suggestion.task_gid); return task && <div key={task.gid}>
+          <TaskRow task={task}><span className={classNames('conf', suggestion.confidence)} title={suggestion.reason}>{suggestion.confidence}</span>{linkButton(task)}</TaskRow><p className="reason">{suggestion.reason}</p></div>; })}</>
+          : <p className="muted">No existing task looks related.</p>}
+        {aiAnalysis.new_task?.suggested && state.config.asana.connected && <div className="row"><span className="muted">No task yet: “{aiAnalysis.new_task.name}”</span><BusyButton className="btn tiny" busy="Creating…" onClick={() => createTaskFromMail(email, aiAnalysis.new_task.name)}>Create task</BusyButton></div>}
+      </Fold>;
+      break;
+    }
+    default: {
+      aiCard = <Fold name="ai" className="ai" head={<>{icons.spark}<b>AI context</b><button className="btn tiny" onClick={inSummary(() => analyze(email, true))}>Analyse</button></>} hint="Not read yet" openByDefault />;
+    }
   }
 
   const unlinked = allTasks().length - linked.length;

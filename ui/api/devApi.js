@@ -179,10 +179,13 @@ const known = {
     if (base !== entry.revision) return Promise.reject(new Error('This context changed since you opened it. Reload it and make your change again'));
     for (const operation of ops) {
       const item = entry.record.items.find((candidate) => candidate.id === operation.id);
-      if (operation.op === 'add') entry.record.items.push({ id: `h:${Math.random().toString(16).slice(2)}`, section: operation.section, origin: 'human', text: operation.text, at: contextNow(), ...(['acceptanceCriteria', 'blockers', 'nextActions', 'verification'].includes(operation.section) ? { status: 'open' } : {}) });
-      if (operation.op === 'edit') Object.assign(item, operation.text !== undefined ? { text: operation.text } : {}, operation.status ? { status: operation.status } : {});
-      if (operation.op === 'remove') { if (item.origin === 'source') return Promise.reject(new Error("Facts from a source can't be removed; unlink the email or code item instead")); entry.record.items = entry.record.items.filter((candidate) => candidate !== item); if (item.origin === 'ai') entry.record.dismissed.push(item.id); }
-      if (operation.op === 'confirm') { entry.record.items = entry.record.items.filter((candidate) => candidate !== item); entry.record.dismissed.push(item.id); entry.record.items.push({ ...item, id: `h:${Math.random().toString(16).slice(2)}`, origin: 'human', status: 'open', confirmedFrom: { id: item.id, provider: item.provider } }); }
+      switch (operation.op) {
+        case 'add': { entry.record.items.push({ id: `h:${Math.random().toString(16).slice(2)}`, section: operation.section, origin: 'human', text: operation.text, at: contextNow(), ...(['acceptanceCriteria', 'blockers', 'nextActions', 'verification'].includes(operation.section) ? { status: 'open' } : {}) }); break; }
+        case 'edit': { Object.assign(item, operation.text !== undefined ? { text: operation.text } : {}, operation.status ? { status: operation.status } : {}); break; }
+        case 'remove': { if (item.origin === 'source') return Promise.reject(new Error("Facts from a source can't be removed; unlink the email or code item instead")); entry.record.items = entry.record.items.filter((candidate) => candidate !== item); if (item.origin === 'ai') entry.record.dismissed.push(item.id); break; }
+        case 'confirm': { entry.record.items = entry.record.items.filter((candidate) => candidate !== item); entry.record.dismissed.push(item.id); entry.record.items.push({ ...item, id: `h:${Math.random().toString(16).slice(2)}`, origin: 'human', status: 'open', confirmedFrom: { id: item.id, provider: item.provider } }); break; }
+        default: break;
+      }
     }
     entry.revision++;
     return ok(sampleStamp(gid, 'you', 'Edited'));

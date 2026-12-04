@@ -29,6 +29,14 @@ const ago = (date) => {
 };
 
 // pull requests: what waits on you, what you made, everything else; runs and issues: one group per repository, starred first
+// "reads 3 repositories: a, b, c" for one code host
+function readsLabel(host, names) {
+  if (!names.length) return 'found no repositories for this token';
+  const noun = host === 'azure' ? 'project' : 'repository';
+  const plural = names.length === 1 ? noun : noun.replace(/y$/, 'ie') + 's';
+  return `reads ${names.length} ${plural}: ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}`;
+}
+
 function groupsFor(view, items) {
   if (view === 'pr') return [
     { id: 'pr:review', title: 'Waiting for your review', items: items.filter((item) => item.status === 'Review requested' && !item.mine) },
@@ -133,7 +141,7 @@ function FilterPanel({ view, ofView }) {
 function Watching() {
   const sources = state.code.sources;
   return <div className="watching">{Object.entries(sources).map(([host, names]) => <p key={host} className="muted">
-    <b>{HOST_NAME[host]}</b> {names.length ? `reads ${names.length} ${host === 'azure' ? (names.length === 1 ? 'project' : 'projects') : names.length === 1 ? 'repository' : 'repositories'}: ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}` : 'found no repositories for this token'}</p>)}
+    <b>{HOST_NAME[host]}</b> {readsLabel(host, names)}</p>)}
     <button className="link-btn" onClick={openCodeSettings}>Change what's watched</button></div>;
 }
 

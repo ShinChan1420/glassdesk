@@ -257,6 +257,16 @@ async function loadCodeNow() {
 
 // ---------- what changed since the last refresh: unread dots, and notices for statuses you're interested in ----------
 const signature = (item) => `${item.status}|${item.comments ?? ''}|${item.reviewers.length}`;
+// in words, what changed about an item since it was last seen ('' when nothing worth saying)
+function changeLabel(item, before, beforeStatus, beforeComments, beforeReviewers) {
+  switch (true) {
+    case !before: return `New ${KIND_NAME[item.kind]}`;
+    case beforeStatus !== item.status: return `${beforeStatus} → ${item.status}`;
+    case beforeComments !== '' && +item.comments > +beforeComments: return 'New comment';
+    case beforeReviewers !== undefined && item.reviewers.length > +beforeReviewers: return 'Reviewers added'; // signatures saved before reviewers were tracked have no third part
+    default: return '';
+  }
+}
 // hosts: the ones that loaded this time; a host that failed is never marked as seen, so its first real load stays quiet
 function noticeChanges(hosts, items) {
   const seen = store.get('codeSeen') || {}, unread = state.code.unread, changes = [], allChanges = [];
@@ -264,8 +274,7 @@ function noticeChanges(hosts, items) {
     const before = seen[item.id];
     if (!seen[`@${item.host}`] || before === signature(item)) continue; // a host's first load only records what exists
     const [beforeStatus, beforeComments, beforeReviewers] = (before || '').split('|');
-    const what = !before ? `New ${KIND_NAME[item.kind]}` : beforeStatus !== item.status ? `${beforeStatus} → ${item.status}` : beforeComments !== '' && +item.comments > +beforeComments ? 'New comment'
-      : beforeReviewers !== undefined && item.reviewers.length > +beforeReviewers ? 'Reviewers added' : ''; // signatures saved before reviewers were tracked have no third part
+    const what = changeLabel(item, before, beforeStatus, beforeComments, beforeReviewers);
     if (!what) continue;
     unread.add(item.id);
     allChanges.push({ item, isNew: !before, beforeStatus, beforeReviewers });

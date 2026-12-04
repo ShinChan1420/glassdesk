@@ -14,6 +14,17 @@
   const dueDate = (task) => (task.due_at ? new Date(task.due_at) : task.due_on ? new Date(task.due_on + 'T23:59:59') : null);
   const daysUntil = (task, now) => { const due = dueDate(task); return due ? Math.floor((due - now) / DAY) : null; };
 
+  // points for the nearest due date among an email's linked tasks (days from today; negative = overdue)
+  function duePoints(days) {
+    switch (true) {
+      case days < 0: return [4, 'Related task overdue'];
+      case days === 0: return [4, 'Related task due today'];
+      case days === 1: return [3, 'Related task due tomorrow'];
+      case days <= 3: return [2, `Related task due in ${days} days`];
+      default: return [0, null];
+    }
+  }
+
   // Cheap local guess at related tasks, used before / without the AI agent.
   function matchTasks(email, tasks) {
     const subj = (email.subject || '').toLowerCase();
@@ -49,12 +60,7 @@
       const daysUntilDue = daysUntil(task, now);
       if (daysUntilDue !== null && (soonest === null || daysUntilDue < soonest)) soonest = daysUntilDue;
     }
-    if (soonest !== null) {
-      if (soonest < 0) addPoints(4, 'Related task overdue');
-      else if (soonest === 0) addPoints(4, 'Related task due today');
-      else if (soonest <= 1) addPoints(3, 'Related task due tomorrow');
-      else if (soonest <= 3) addPoints(2, `Related task due in ${soonest} days`);
-    }
+    if (soonest !== null) { const [points, reason] = duePoints(soonest); if (points) addPoints(points, reason); }
 
     const senderAddress = ((email.from || '').match(/<([^>]+)>/) || [, email.from])[1]?.toLowerCase();
     if (senderAddress && context.meetingSoonWith?.has(senderAddress)) addPoints(1, 'Meeting with sender soon');
@@ -73,10 +79,13 @@
 
   // Noise filter: keep tasks that need attention now, hide the rest. A manual level always wins.
   function taskSignal(task, linkedGids, now = new Date(), manual = '') {
-    if (manual === 'urgent') return { signal: true, why: 'Urgent, set by you', rank: -2 };
-    if (manual === 'high') return { signal: true, why: 'High, set by you', rank: -1 };
-    if (manual === 'medium') return { signal: true, why: 'Medium, set by you', rank: 2 };
-    if (manual === 'normal') return { signal: false, why: 'Normal, set by you', rank: 9 };
+    switch (manual) {
+      case 'urgent': return { signal: true, why: 'Urgent, set by you', rank: -2 };
+      case 'high': return { signal: true, why: 'High, set by you', rank: -1 };
+      case 'medium': return { signal: true, why: 'Medium, set by you', rank: 2 };
+      case 'normal': return { signal: false, why: 'Normal, set by you', rank: 9 };
+      default: break; // automatic: decided below
+    }
     const daysUntilDue = daysUntil(task, now);
     if (daysUntilDue !== null && daysUntilDue < 0) return { signal: true, why: 'Overdue', rank: 0 };
     if (daysUntilDue !== null && daysUntilDue <= 1) return { signal: true, why: daysUntilDue === 0 ? 'Due today' : 'Due tomorrow', rank: 1 };
