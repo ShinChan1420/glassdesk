@@ -6,6 +6,7 @@ import { milestoneBoards, setMilestoneBoards, asanaProjects } from '../lib/miles
 import { Card, Status } from './shared';
 import { AiAssistants, AiRouting, AiPermissions, HandoffRules } from './AiSettings';
 import { AutomationsSettings } from './Automations';
+import SetupWizard from './SetupWizard';
 
 const IS_WINDOWS = typeof api.platform !== 'string' || api.platform === 'win32'; // the sample app in a browser counts as Windows
 
@@ -392,17 +393,7 @@ function MoreBelow({ box: scrollBoxRef }) {
 
 export default function Setup() {
   const scrollBoxRef = useRef(null);
-  if (!state.fromSettings) return <section className="setup" ref={scrollBoxRef}> {/* first run: one page, top to bottom */}
-    <MoreBelow box={scrollBoxRef} />
-    <div className="hero">
-      <div className="app-icon">{icons.spark}</div>
-      <h1>Welcome to Workmate Desk</h1>
-      <p>Setup takes about 10 minutes and you only do it once. You need one Gmail or Outlook account; Asana, Jira, Salesforce, GitHub, Bitbucket, Azure DevOps, Everhour and the AI assistant are optional. Every key stays on this computer, encrypted by your operating system.</p>
-    </div>
-    <TeamImport />
-    <div key={state.teamImports || 0} style={{ display: 'contents' }}><Accounts /><Asana /><Jira /><Salesforce /><GitHub /><Bitbucket /><AzureDevOps /><AiAssistants /><McpConnection /><Everhour /></div>
-    <div className="row center"><button className="btn primary big" onClick={leaveSetup} disabled={!state.config.accounts.length}>Continue</button></div>
-  </section>;
+  if (!state.fromSettings) return <SetupWizard />; // first run: a step-by-step wizard
   const currentSection = SECTIONS.find(([sectionKey]) => sectionKey === state.setupTab) || SECTIONS[0];
   const Body = currentSection[2];
   return <section className="setup" key={currentSection[0]} ref={scrollBoxRef}>
@@ -413,3 +404,6 @@ export default function Setup() {
     <Body />
   </section>;
 }
+
+// the setup cards, shared with the first-run wizard (SetupWizard.js)
+export { Accounts, Asana, Jira, Salesforce, GitHub, Bitbucket, AzureDevOps, Everhour, McpConnection, TeamImport };
