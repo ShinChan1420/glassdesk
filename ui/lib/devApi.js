@@ -2,13 +2,73 @@
 // so screens can be checked without signing in. Electron always has the real window.api from preload.js.
 const daysFromToday = (dayOffset) => new Date(Date.now() + dayOffset * 864e5).toISOString().slice(0, 10);
 const currentUser = { gid: 'u1', name: 'Sam Lee' };
+// sample AI state in the shape main.js's publicState() returns (lib/ai-service.js)
+const AI_ACTIVITIES = {
+  triage: { label: 'Email triage', data: ['email', 'tasks'], needs: 'answer', modes: ['auto', 'on-demand'] },
+  planning: { label: 'Planning', data: ['tasks', 'email'], needs: 'answer', modes: ['on-demand'] },
+  implementation: { label: 'Implementation', data: ['tasks', 'email'], needs: 'terminal', modes: ['on-demand'] },
+  review: { label: 'Code review', data: ['code'], needs: 'terminal', modes: ['on-demand'] },
+};
+const aiProviders = {};
+let aiRouting = { version: 1, activities: { triage: { provider: 'claude', model: '', mode: 'auto', fallbacks: [{ provider: 'codex', model: '' }] }, planning: { provider: 'claude', model: '', mode: 'on-demand', fallbacks: [] }, implementation: { provider: 'claude', model: '', mode: 'on-demand', fallbacks: [] }, review: { provider: 'claude', model: '', mode: 'on-demand', fallbacks: [] } }, overrides: {} };
+const aiPermissions = {};
+let sampleRules = [
+  { id: 'plan-to-implement', enabled: true, name: 'Implement once the plan is done (asks you first)', when: { stage: 'plan', outcome: 'done', checks: 'any', project: '' }, then: { action: 'handoff', stage: 'implement', checkpoint: true } },
+  { id: 'implement-to-review', enabled: true, name: 'Review work that is done with every check passed', when: { stage: 'implement', outcome: 'done', checks: 'all-passed', project: '' }, then: { action: 'handoff', stage: 'review', checkpoint: false } },
+  { id: 'stop', enabled: true, name: 'Otherwise stop for you', when: { stage: 'any', outcome: 'any', checks: 'any', project: '' }, then: { action: 'stop' } },
+];
+const sampleHandoffs = [];
+function sampleHandoff(gid, stage) {
+  const plan = stage === 'plan';
+  return { id: `ho_${Math.random().toString(16).slice(2, 18)}`, taskGid: gid, stage, status: plan ? 'returned' : stage === 'implement' ? 'waiting' : 'returned', createdAt: Date.now(), createdBy: 'you',
+    explanation: `${plan || stage === 'review' ? 'Codex' : 'Claude'} because: Default for ${plan ? 'planning' : stage}`, recipient: { by: plan || stage === 'review' ? 'Codex' : 'Claude', model: 'default' }, context: { revision: 3 },
+    ...(plan ? { result: { status: 'done', summary: 'Two steps: export the PDF, then send it to Finance' }, next: { decision: 'handoff', stage: 'implement', status: 'waiting-approval', recipient: 'Claude', explanation: 'Rule 1 "Implement once the plan is done (asks you first)" matched (after plan, outcome done): hand off to implement after you approve' } } : {}),
+    ...(stage === 'review' ? { result: { status: 'done', summary: 'Looks right; one minor naming note' }, next: { decision: 'stop', explanation: 'Rule 3 "Otherwise stop for you" matched (any stage, any outcome): stop and wait for you' } } : {}) };
+}
+
+// sample shared context in the shape lib/context-service.js returns (the real rules live there; this only shows the panel)
+const sampleContexts = {};
+const contextNow = () => Date.now();
+function sampleContext(gid) {
+  const at = contextNow();
+  const sources = [{ id: 'task', kind: 'task', label: 'Asana task "Send budget sign-off to finance"', ref: 'https://app.asana.com/0/1/1', status: 'ok', readAt: at },
+    { id: 'email:demo|t1', kind: 'email', label: 'Email "URGENT: budget sign-off needed today"', ref: '', status: 'failed', error: 'Sign-in expired', readAt: at - 30 * 3600000 }];
+  const items = [
+    { id: 's:task:status', section: 'evidence', origin: 'source', sourceId: 'task', text: 'Status: open · due 2026-12-03 · assigned to Sam Lee · Website relaunch → Doing', at },
+    { id: 's:task:description', section: 'evidence', origin: 'source', sourceId: 'task', text: 'Description: Finance needs the signed Q1 budget before the books close.', at },
+    { id: 's:task:dep:77', section: 'blockers', origin: 'source', sourceId: 'task', text: 'Blocked by "Collect vendor quotes" (still open)', at },
+    { id: 's:email:demo|t1', section: 'evidence', origin: 'source', sourceId: 'email:demo|t1', text: 'Email from Priya Shah on 4 Dec 2026, "URGENT: budget sign-off needed today" (2 messages): Can you send it today?', at },
+    { id: 'a:demo|t1:m1:next', section: 'nextActions', origin: 'ai', sourceId: 'email:demo|t1', provider: 'Claude', model: 'haiku', text: 'Send Priya the signed budget', at },
+  ];
+  return { record: { schema: 1, taskId: `asana:${gid}`, title: 'Send budget sign-off to finance', sources, items, gaps: [{ sourceId: 'task', text: 'Only the newest 20 of 26 comments are included' }], dismissed: [] } };
+}
+function sampleAssess(record) {
+  const notes = record.sources.filter((source) => source.status === 'failed').map((source) => ({ level: 'warn', text: `${source.label}: couldn't be read (${source.error}); showing what was read 30 hours ago` }));
+  notes.push(...record.gaps.map((gap) => ({ level: 'gap', text: gap.text })));
+  if (!record.items.some((item) => item.section === 'acceptanceCriteria' && item.origin === 'human')) notes.push({ level: 'gap', text: 'No acceptance criterion written yet' });
+  return { stale: notes.some((note) => note.level === 'warn'), incomplete: true, notes };
+}
+const sampleStamp = (gid, author, summary) => {
+  const entry = sampleContexts[gid];
+  entry.history = [{ revision: entry.revision, savedAt: contextNow(), author, summary }, ...(entry.history || [])];
+  return { revision: entry.revision, savedAt: contextNow(), author, record: entry.record, assessment: sampleAssess(entry.record) };
+};
+
+function sampleAi() {
+  const providers = Object.fromEntries(['claude', 'codex', 'copilot'].map((provider) => [provider, aiProviders[provider] ? { connected: true, mode: provider === 'claude' ? 'claude-code' : 'cli', version: 'v1.0.0', ready: true, detail: '', capabilities: { answer: true, terminal: true } } : { connected: false }]));
+  for (const provider of Object.keys(aiProviders)) aiPermissions[provider] ||= { share: { email: true, tasks: true, code: true }, terminal: { launch: provider === 'claude', modify: provider === 'claude', publish: false } };
+  return { connected: Object.keys(aiProviders).length > 0, providers, routing: aiRouting, permissions: aiPermissions, restingUntil: {}, problems: [], activities: AI_ACTIVITIES,
+    providerInfo: { claude: { label: 'Claude', modelSuggestions: ['opus', 'sonnet', 'haiku'] }, codex: { label: 'Codex', modelSuggestions: [] }, copilot: { label: 'Copilot', modelSuggestions: ['auto'] } },
+    autoTriage: aiRouting.activities.triage.mode === 'auto', cli: true };
+}
+
 const config = {
   accounts: [{ id: 'g1', provider: 'google', email: 'sam@example.com', needsReconnect: false, canModify: true }],
   google: { clientId: 'demo.apps.googleusercontent.com', hasSecret: true }, microsoft: { clientId: '', tenant: '' },
   jira: { connected: false, site: '', email: '', user: null },
   salesforce: { connected: false, clientId: '', loginUrl: '', instanceUrl: '', user: null, port: 47890 },
   asana: { connected: true, user: currentUser, workspaces: [{ gid: 'w1', name: 'Example Co' }], workspaceGid: 'w1' },
-  everhour: { connected: false, user: null }, github: { connected: true, user: { login: 'samlee', name: 'Sam Lee' } }, mcp: { enabled: false }, ai: { connected: false, order: [] },
+  everhour: { connected: false, user: null }, github: { connected: true, user: { login: 'samlee', name: 'Sam Lee' } }, mcp: { enabled: false }, ai: sampleAi(),
   ui: { theme: { bg: 'aurora', mode: 'system', dim: 35 }, closeAction: 'ask', pinned: false, widget: false, openAtLogin: false },
 };
 const proj = { gid: 'p1', name: 'Website relaunch' };
@@ -87,7 +147,8 @@ function code(host, path, requestOptions) {
 const noop = () => {};
 const known = {
   reviewOptions: () => ok([{ kind: 'skill', name: 'code-review', invoke: 'code-review', description: 'Review code against the team standards.' }, { kind: 'agent', name: 'innomate-review-tooling:independent-reviewer', invoke: 'innomate-review-tooling:independent-reviewer', description: 'Fresh, independent reviewer for a PR.' }]),
-  reviewStart: () => ok('C:\Users\you\Documents\Workmate Desk\Reviews\web #14'), reviewPickFolder: () => ok('C:\code\web'),
+  handoff: () => ok({ folder: 'C:/Users/you/Documents/Workmate Desk/Budget review', provider: 'claude', by: 'Claude', model: 'default', reason: 'Default for implementation' }),
+  reviewStart: () => ok({ folder: 'C:/Users/you/Documents/Workmate Desk/Reviews/web #14', provider: 'claude', by: 'Claude', model: 'default', reason: 'Default for code review' }), reviewPickFolder: () => ok('C:\code\web'),
   codeLinks: () => ok({}), setCodeLinks: (itemId, gids) => ok(gids.length ? { [itemId]: gids } : {}),
   config: () => ok(config), uiState: () => ok({ ...localStorage }),
   setUiState: (entries) => { Object.entries(entries).forEach(([entryKey, value]) => (value === null ? localStorage.removeItem(entryKey) : localStorage.setItem(entryKey, value))); return ok(); },
@@ -96,9 +157,49 @@ const known = {
   setLinks: (linkKey, gids) => ok({ [linkKey]: gids }), setFilters: (filters) => ok(filters), setUrgency: (kind, targetKey, level) => ok({ threads: {}, senders: {}, [kind]: { [targetKey]: level } }),
   pin: (pinned) => ok({ ...config.ui, pinned: pinned }), widget: (widgetEnabled) => ok({ ...(config.ui = { ...config.ui, widget: widgetEnabled }) }), setTheme: (themePatch) => ok({ ...(config.ui = { ...config.ui, theme: { ...config.ui.theme, ...themePatch } }) }),
   open: (url) => { window.open(url, '_blank', 'noopener'); return ok(); },
-  aiCli: (id) => { const order = [...new Set([...config.ai.order, id])]; config.ai = { ...config.ai, connected: true, order, [id]: { version: 'v1.0.0' } }; return ok({ ...config }); },
-  aiDetect: () => { config.ai = { connected: true, order: ['claude', 'codex'], claude: { mode: 'claude-code', version: 'v1.0.0' }, codex: { version: 'v1.0.0' }, cli: true }; return ok({ ...config }); },
-  aiDisconnect: (id) => { const order = config.ai.order.filter((providerId) => providerId !== id); config.ai = { ...config.ai, connected: !!order.length, order, [id]: undefined }; return ok({ ...config }); },
+  aiConnect: (provider) => { aiProviders[provider] = true; config.ai = sampleAi(); return ok({ ...config }); },
+  aiPlatform: () => { aiProviders.claude = true; config.ai = sampleAi(); return ok({ ...config }); },
+  aiDetect: () => { aiProviders.claude = aiProviders.codex = true; config.ai = sampleAi(); return ok({ ...config, aiSkipped: [{ provider: 'copilot', why: 'Copilot is installed but not signed in: run copilot login in a terminal' }] }); },
+  aiRecheck: () => ok({ ...config }),
+  aiDisconnect: (provider) => { delete aiProviders[provider]; config.ai = sampleAi(); return ok({ ...config }); },
+  aiRouting: (routing) => { aiRouting = routing; config.ai = sampleAi(); return ok({ ...config }); },
+  aiOverride: (taskId, activity, choice) => { aiRouting.overrides = { ...aiRouting.overrides, [taskId]: { ...(aiRouting.overrides[taskId] || {}), [activity]: choice || undefined } }; config.ai = sampleAi(); return ok({ ...config }); },
+  aiPermissions: (provider, permission) => { aiPermissions[provider] = permission; config.ai = sampleAi(); return ok({ ...config }); },
+  aiCancel: () => ok(true),
+  contextGet: (gid) => ok(sampleContexts[gid] ? { revision: sampleContexts[gid].revision, savedAt: contextNow(), author: 'refresh', record: sampleContexts[gid].record, assessment: sampleAssess(sampleContexts[gid].record) } : null),
+  contextRefresh: (gid) => { const previous = sampleContexts[gid]; const fresh = sampleContext(gid).record; sampleContexts[gid] = { ...previous, revision: (previous?.revision || 0) + 1, record: { ...fresh, items: [...fresh.items.filter((item) => !previous?.record.dismissed.includes(item.id)), ...(previous?.record.items.filter((item) => item.origin === 'human') || [])], dismissed: previous?.record.dismissed || [] } }; return ok(sampleStamp(gid, 'you', 'Read 2 sources, 1 failed')); },
+  contextEdit: (gid, base, ops) => {
+    const entry = sampleContexts[gid];
+    if (base !== entry.revision) return Promise.reject(new Error('This context changed since you opened it. Reload it and make your change again'));
+    for (const operation of ops) {
+      const item = entry.record.items.find((candidate) => candidate.id === operation.id);
+      if (operation.op === 'add') entry.record.items.push({ id: `h:${Math.random().toString(16).slice(2)}`, section: operation.section, origin: 'human', text: operation.text, at: contextNow(), ...(['acceptanceCriteria', 'blockers', 'nextActions', 'verification'].includes(operation.section) ? { status: 'open' } : {}) });
+      if (operation.op === 'edit') Object.assign(item, operation.text !== undefined ? { text: operation.text } : {}, operation.status ? { status: operation.status } : {});
+      if (operation.op === 'remove') { if (item.origin === 'source') return Promise.reject(new Error("Facts from a source can't be removed; unlink the email or code item instead")); entry.record.items = entry.record.items.filter((candidate) => candidate !== item); if (item.origin === 'ai') entry.record.dismissed.push(item.id); }
+      if (operation.op === 'confirm') { entry.record.items = entry.record.items.filter((candidate) => candidate !== item); entry.record.dismissed.push(item.id); entry.record.items.push({ ...item, id: `h:${Math.random().toString(16).slice(2)}`, origin: 'human', status: 'open', confirmedFrom: { id: item.id, provider: item.provider } }); }
+    }
+    entry.revision++;
+    return ok(sampleStamp(gid, 'you', 'Edited'));
+  },
+  // sample handoffs: enough to show the panel and the rules card (the real rules live in lib/handoff-*.js)
+  handoffList: (gid) => ok(sampleHandoffs.filter((record) => record.taskGid === gid)),
+  handoffPreview: (gid, stage) => ok({ stage, label: { plan: 'Plan', implement: 'Implement', review: 'Review' }[stage], runs: stage === 'implement' ? 'terminal' : 'headless', ok: true, contextRevision: 3,
+    contextNotes: ['No acceptance criterion written yet'], recipient: { by: stage === 'implement' ? 'Claude' : 'Codex', model: 'default', reason: `Default for ${stage === 'plan' ? 'planning' : stage === 'review' ? 'code review' : 'implementation'}`, fallbacks: [] },
+    limits: stage === 'implement' ? 'in a terminal; may change files, but not push, open pull requests or post' : stage === 'review' ? 'headless, read-only: files and git history in the folder you choose' : 'headless, no tools: it only reads the context', sees: ['tasks', 'email', 'code'] }),
+  handoffStart: (gid, stage) => { const record = sampleHandoff(gid, stage); sampleHandoffs.unshift(record); return ok(record); },
+  handoffApprove: (id) => { const from = sampleHandoffs.find((record) => record.id === id); from.next.status = 'started'; const record = sampleHandoff(from.taskGid, from.next.stage); sampleHandoffs.unshift(record); return ok(record); },
+  handoffDecline: (id) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.next.status = 'declined'; return ok(record); },
+  handoffInspect: (id, decision) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.status = decision; return ok(record); },
+  handoffCancel: (id) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.status = 'cancelled'; return ok(record); },
+  handoffCheck: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffResolve: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffOpen: () => ok(null), handoffPickFolder: () => ok('C:/code/web'),
+  handoffRules: () => ok({ rules: sampleRules, defaults: sampleRules, maxAutomatic: 4 }), handoffSetRules: (rules) => { sampleRules = rules; return ok({ rules }); },
+  handoffTestRule: (facts) => ok(facts.stage === 'plan' && facts.outcome === 'done' ? 'Rule 1 "Implement once the plan is done (asks you first)" matched (after plan, outcome done): hand off to implement after you approve' : 'Rule 3 "Otherwise stop for you" matched (any stage, any outcome): stop and wait for you'),
+  contextHistory: (gid) => ok(sampleContexts[gid]?.history || []),
+  contextRestore: (gid) => ok(sampleStamp(gid, 'you', 'Restored')),
+  contextExport: (gid) => { const record = sampleContexts[gid].record; return ok({ exportId: 'ctx-3f9a1c0d2b7e4a6f8c11', fileName: `context-asana-${gid}-r${sampleContexts[gid].revision}-3f9a1c0d2b7e.json`, json: JSON.stringify(record, null, 2), markdown: `# Context: ${record.title}\n\n(sample preview: the real Markdown comes from lib/context-model.js)\n\n${record.items.map((item) => `- [${item.id}] ${item.text}`).join('\n')}` }); },
+  teamExport: () => ok('C:/Users/you/Documents/Workmate Desk team setup.json'),
+  teamImport: () => ok({ ...config, teamFilled: ['google', 'microsoft'] }),
+  analyze: () => new Promise((resolve) => setTimeout(() => resolve({ summary: 'Sample read', urgency: 'high', urgency_reason: 'Due soon', action_needed: 'Reply today', suggestions: [], new_task: { suggested: false, name: '' }, by: 'Claude', provider: 'claude', model: 'sonnet', reason: 'Default for email triage', readOn: new Date().toDateString() }), 900)),
   onUi: noop, onLinks: noop, onTimerChanged: noop, onOpenTask: noop, onCloseRequest: noop,
 };
 export default new Proxy(known, { get: (target, methodName) => target[methodName] || (() => ok({})) });

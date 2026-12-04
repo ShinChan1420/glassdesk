@@ -5,7 +5,7 @@ export const api = window.api || (process.env.NODE_ENV !== 'production' ? requir
 
 export const DAY = 86400000;
 
-export const state = {
+const rawState = {
   config: null, ui: {}, view: 'mail', fromSettings: false,
   emails: [], tasks: [], events: [], links: {}, urgencyOverrides: { threads: {}, senders: {} }, muted: [], mailNext: {}, accountFilter: '', mailDays: 14, mailMax: 100,
   jira: [], code: { view: 'pr', items: [], sources: {}, unread: new Set(), selection: null, detail: null, query: '', loaded: false }, cases: { list: [], query: '', scope: 'mine', selection: null, detail: null, form: null, meta: null, ownerQuery: '', owners: [] },
@@ -17,13 +17,35 @@ export const state = {
   toast: '', toastOn: false, closeAsk: false, lightbox: null,
 };
 
-// state is mutable, like the old renderer: change it, then render() redraws from the top
-let version = 0;
+// state is mutable, like the old renderer: change it, then render() redraws from the top.
+// Two safety nets: assigning any top-level field (state.view = …) schedules a redraw by itself, so a forgotten
+// render() can't leave the screen stale, and many changes in one tick still draw once. Changes inside a field
+// (state.code.items.push(…)) still need render(), as before.
+let version = 0, redrawQueued = false;
 const subscribers = new Set();
 export function render() { version++; subscribers.forEach((subscriber) => subscriber()); }
+function queueRedraw() {
+  if (redrawQueued) return;
+  redrawQueued = true;
+  const drawnAt = version;
+  queueMicrotask(() => { redrawQueued = false; if (version === drawnAt) render(); }); // skip it when render() already ran since
+}
+export const state = new Proxy(rawState, {
+  set(target, field, value) { if (target[field] !== value) { target[field] = value; queueRedraw(); } return true; },
+});
+
+// Overlapping requests: only the newest one for a slot may write its answer. Call it when a request starts and
+// check the returned function when it ends: false means a newer request for the same slot began meanwhile.
+const newestRequest = new Map();
+export function latest(slot) {
+  const token = Symbol(slot);
+  newestRequest.set(slot, token);
+  return () => newestRequest.get(slot) === token;
+}
 const subscribe = (subscriber) => { subscribers.add(subscriber); return () => subscribers.delete(subscriber); };
 const snapshot = () => version;
 export const useRender = () => useSyncExternalStore(subscribe, snapshot, snapshot);
+export const onRender = subscribe; // for tests and non-React listeners
 
 // remembered choices live in the app's encrypted database; this is the copy loaded at start-up (loadStore), written through on every change
 let saved = {};

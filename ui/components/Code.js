@@ -181,12 +181,13 @@ function ReviewWithClaude({ item }) {
   const [setupOpen, setSetupOpen] = useState(false);
   const setup = reviewSetupFor(item.repo);
   const start = async (chosen) => {
-    const folder = await api.reviewStart({ pullRequest: { url: item.url, repo: item.repo, number: item.number, title: item.title, branch: item.branch, target: item.target, author: item.author, status: item.status, text: item.text }, ...chosen });
-    toast(`Claude Code opened to review #${item.number}. Its brief is in ${folder.split(/[\\/]/).slice(-2).join('\\')}`);
+    const opened = await api.reviewStart({ pullRequest: { url: item.url, repo: item.repo, number: item.number, title: item.title, branch: item.branch, target: item.target, author: item.author, status: item.status, text: item.text }, ...chosen });
+    const skillNote = chosen.invoke && opened.provider !== 'claude' ? ` ${opened.by} can't use the ${chosen.invoke} skill, so it got your instructions only.` : '';
+    toast(`${opened.by}${opened.model !== 'default' ? ` (${opened.model})` : ''} opened to review #${item.number}: ${opened.reason}. Its brief is in ${opened.folder.split(/[\\/]/).slice(-2).join('/')}.${skillNote}`);
   };
   return <>
-    {setup ? <BusyButton className="btn tiny cc" busy="Opening Claude Code…" onClick={() => start(setup)} title={`Uses ${setup.invoke ? setup.invoke : 'no skill'}${setup.instructions ? ' with your instructions' : ''}`}>{icons.spark}Review with Claude</BusyButton>
-      : <button className="btn tiny cc" onClick={() => setSetupOpen(true)}>{icons.spark}Review with Claude</button>}
+    {setup ? <BusyButton className="btn tiny cc" busy="Opening…" onClick={() => start(setup)} title={`Uses ${setup.invoke ? setup.invoke : 'no skill'}${setup.instructions ? ' with your instructions' : ''}`}>{icons.spark}Review with AI</BusyButton>
+      : <button className="btn tiny cc" onClick={() => setSetupOpen(true)}>{icons.spark}Review with AI</button>}
     {setup && <button className="link-btn" onClick={() => setSetupOpen(true)}>Change review setup</button>}
     {setupOpen && <ReviewSetup item={item} onClose={() => setSetupOpen(false)} onStart={start} />}
   </>;

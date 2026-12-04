@@ -24,13 +24,16 @@ contextBridge.exposeInMainWorld('api', {
   asanaConnect: call('asana:connect'),
   asanaWorkspace: call('asana:workspace'),
   asanaDisconnect: call('asana:disconnect'),
-  aiConnect: call('ai:connect'),
+  aiConnect: call('ai:connect'), // (provider, { mode, key })
   aiPlatform: call('ai:platform'),
-  aiClaudeCode: call('ai:claudecode'),
-  aiCli: call('ai:cli'),
   aiDetect: call('ai:detect'),
+  aiRecheck: call('ai:recheck'),
   aiDisconnect: call('ai:disconnect'),
+  aiRouting: call('ai:routing'),
+  aiOverride: call('ai:override'), // (taskId, activity, { provider, model } | null)
+  aiPermissions: call('ai:permissions'),
   analyze: call('ai:analyze'),
+  aiCancel: call('ai:cancel'),
   aiCached: call('ai:cached'),
   aiSave: call('ai:save'),
   everhourConnect: call('everhour:connect'),
@@ -58,6 +61,30 @@ contextBridge.exposeInMainWorld('api', {
   reviewPickFolder: call('review:pickFolder'),
   mcpEnable: call('mcp:enable'),
   mcpDisable: call('mcp:disable'),
+  mcpShare: call('mcp:share'),
+  teamExport: call('team:export'),
+  contextGet: call('context:get'),
+  contextRefresh: call('context:refresh'), // (gid, codeItems)
+  contextEdit: call('context:edit'), // (gid, baseRevision, ops)
+  contextHistory: call('context:history'),
+  contextRestore: call('context:restore'), // (gid, revision, baseRevision)
+  contextExport: call('context:export'),
+  handoffPreview: call('handoff:preview'), // (gid, stage)
+  handoffStart: call('handoff:start'), // (gid, stage, { codeItems, reviewFolder })
+  handoffList: call('handoff:list'),
+  handoffCheck: call('handoff:check'),
+  handoffApprove: call('handoff:approve'),
+  handoffDecline: call('handoff:decline'),
+  handoffResolve: call('handoff:resolve'), // (id, 'apply' | 'reject')
+  handoffInspect: call('handoff:inspect'), // (id, 'accepted' | 'rejected', note)
+  handoffCancel: call('handoff:cancel'),
+  handoffOpen: call('handoff:open'),
+  handoffPickFolder: call('handoff:pickFolder'),
+  handoffRules: call('handoff:rules'),
+  handoffSetRules: call('handoff:setRules'),
+  handoffTestRule: call('handoff:testRule'),
+  onHandoffChanged: (listener) => ipcRenderer.on('handoff:changed', (_ipcEvent, change) => listener(change)),
+  teamImport: call('team:import'),
   onLinks: (listener) => ipcRenderer.on('links:changed', (_ipcEvent, links) => listener(links)),
   onTimerChanged: (listener) => ipcRenderer.on('timer:changed', () => listener()),
   onOpenTask: (listener) => ipcRenderer.on('open-task', (_ipcEvent, gid) => listener(gid)),

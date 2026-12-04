@@ -7,6 +7,11 @@ import {
 } from '../lib/data';
 import { Check, Clock, Resizer, RelatedMail, CommentRow, Composer, UrgencyPicker } from './shared';
 import { CodeForTask } from './Code';
+import { TaskAssistant, taskAssistantName } from './AiSettings';
+import { ContextPanel } from './Context';
+import { HandoffsPanel } from './Handoffs';
+import { loadHandoffs } from '../lib/handoffs';
+import { codeSnapshot } from '../lib/context';
 
 const isProject = (boardSource) => boardSource !== 'my' && boardSource !== 'jira';
 
@@ -131,12 +136,15 @@ function TaskDetail() {
       {sections.map((sectionName) => <span key={sectionName} className="chip blue">{sectionName}</span>)}
     </div>
     <div className="row"><button className="btn ghost tiny" onClick={openLink(task.permalink_url)}>{icons.externalLink}Open in Asana</button><EverhourControls gid={task.gid} /></div>
-    <div className="row"><BusyButton className="btn tiny cc" busy="Opening Claude Code…" title="Opens Claude Code in a new terminal with this task's description, comments, blockers and linked emails"
-      onClick={async () => { const notesFolder = await api.handoff(task.gid); toast(`Claude Code opened with this task. Its notes go in ${notesFolder.split('\\').slice(-2).join('\\')}`); }}>{icons.spark}Work on this in Claude Code</BusyButton></div>
+    {<><div className="row"><BusyButton className="btn tiny cc" busy="Opening…" title="Opens the assistant routed for implementation in a new terminal, with this task's description, comments, blockers and linked emails"
+      onClick={async () => { const opened = await api.handoff(task.gid, { codeItems: codeSnapshot(task.gid) }); toast(`${opened.by}${opened.model !== 'default' ? ` (${opened.model})` : ''} opened with this task: ${opened.reason}. Its notes go in ${opened.folder.split(/[\\/]/).slice(-2).join('/')}`); loadHandoffs(task.gid); }}>{icons.spark}Work on this{taskAssistantName(task.gid) ? ` in ${taskAssistantName(task.gid)}` : ''}</BusyButton></div>
+      <TaskAssistant taskId={task.gid} /></>}
     <StatusControls task={task} />
     <UrgencyPicker kind="tasks" itemKey={task.gid} label="Priority in Workmate Desk" />
     <RelatedMail gid={task.gid} />
     <CodeForTask gid={task.gid} />
+    <ContextPanel gid={task.gid} />
+    <HandoffsPanel gid={task.gid} />
     <DependencyList title="Blocked by" dependencies={task.dependencies} />
     <DependencyList title="Blocking" dependencies={task.dependents} />
     {task.notes && <><div className="sub">Description</div><p className="t-notes">{task.notes}</p></>}
@@ -222,6 +230,9 @@ function JiraDetail({ taskDetail }) {
     <div className="chips">{chip(taskDetail.issue.key, 'blue')}{chip(issueFields.issuetype?.name)}{chip(issueFields.priority?.name, Urgency.HIGH_PRIORITY.test(issueFields.priority?.name || '') ? 'orange' : 'gray')}
       <span className={classNames('chip', dueTone(task))}>{dueLabel(task)}</span>{chip(issueFields.project?.name, 'blue')}</div>
     <div className="row"><button className="btn ghost tiny" onClick={openLink(task.permalink_url)}>{icons.externalLink}Open in Jira</button></div>
+    <div className="row"><BusyButton className="btn tiny cc" busy="Opening…" title="Opens the assistant routed for implementation in a new terminal, with this issue's shared context"
+      onClick={async () => { const opened = await api.handoff(task.gid, { codeItems: codeSnapshot(task.gid) }); toast(`${opened.by}${opened.model !== 'default' ? ` (${opened.model})` : ''} opened with this issue: ${opened.reason}. Its notes go in ${opened.folder.split(/[\\/]/).slice(-2).join('/')}`); loadHandoffs(task.gid); }}>{icons.spark}Work on this{taskAssistantName(task.gid) ? ` in ${taskAssistantName(task.gid)}` : ''}</BusyButton></div>
+    <TaskAssistant taskId={task.gid} />
     <div className="status-grid">
       <label className="lbl inline"><span className="st-label">Status</span><select className="field" value="" onChange={(changeEvent) => changeEvent.target.value && pickJiraTransition(changeEvent.target.value)}><option value="">{issueFields.status?.name}</option>
         {taskDetail.transitions.map((transition) => <option key={transition.id} value={transition.id}>{transition.name}{transition.to?.name && transition.to.name !== transition.name ? ' → ' + transition.to.name : ''}</option>)}</select></label>
@@ -231,6 +242,8 @@ function JiraDetail({ taskDetail }) {
     <UrgencyPicker kind="tasks" itemKey={task.gid} label="Priority in Workmate Desk" />
     <RelatedMail gid={task.gid} />
     <CodeForTask gid={task.gid} />
+    <ContextPanel gid={task.gid} />
+    <HandoffsPanel gid={task.gid} />
     {taskDetail.issue.renderedFields?.description && <><div className="sub">Description</div><p className="t-notes">{htmlLines(taskDetail.issue.renderedFields.description)}</p></>}
     <div className="sub">Comments {taskDetail.comments.length || ''}</div>
     {taskDetail.comments.length ? taskDetail.comments.map((comment) => <CommentRow key={comment.id} name={comment.author?.displayName || 'Jira'} meta={formatShortDate(new Date(comment.created))}><p>{comment.renderedBody ? htmlLines(comment.renderedBody) : comment.plain || ''}</p></CommentRow>)
