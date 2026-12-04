@@ -150,9 +150,14 @@ function onPath(name) {
 }
 
 // Each CLI runs in an empty temp folder, so there is nothing on disk for an email to point it at.
+// Cleanup never hides the real outcome: on Windows a just-killed CLI (cancel, timeout) holds its working folder for a
+// moment (EBUSY), so removal retries briefly and, if the folder is still busy, tries once more a little later.
 async function inTemporaryDirectory(callback) {
   const temporaryDirectory = fileSystem.mkdtempSync(path.join(operatingSystem.tmpdir(), 'workmate-ai-'));
-  try { return await callback(temporaryDirectory); } finally { fileSystem.rmSync(temporaryDirectory, { recursive: true, force: true }); }
+  const remove = () => fileSystem.rmSync(temporaryDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  try { return await callback(temporaryDirectory); } finally {
+    try { remove(); } catch { setTimeout(() => { try { remove(); } catch {} }, 2000).unref?.(); }
+  }
 }
 
 // A computer can have several Claude Code installs (npm, winget, Homebrew, native). Find every one on PATH,
