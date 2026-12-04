@@ -9,10 +9,9 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS ai_reads (cache_key TEXT PRIMARY KEY, saved_at INTEGER NOT NULL, result TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ui_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
 
-// a missing file is fine; one that exists but can't be read stops the move, so it is never deleted unread
 const readJson = (file) => {
-  if (!fileSystem.existsSync(file)) return null;
-  try { return JSON.parse(fileSystem.readFileSync(file, 'utf8')); } catch (error) { throw new Error(`Couldn't read ${file} to move it into the database (${error.message}). Try again in a moment.`); }
+  if (!fileSystem.existsSync(file)) return { value: null };
+  try { return { value: JSON.parse(fileSystem.readFileSync(file, 'utf8')) }; } catch (error) { return { error }; }
 };
 
 // file: the database; legacy: { config, aiCache } JSON files from before SQLite, imported once and then deleted
@@ -84,9 +83,11 @@ async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay 
 
   // first start with SQLite: bring in the old plain JSON files, save, then delete them so nothing readable is left behind
   if (!existed) {
-    const legacyConfig = legacy.config && readJson(legacy.config), legacyAiCache = legacy.aiCache && readJson(legacy.aiCache);
-    if (legacyConfig) writeSettings(legacyConfig);
-    if (legacyAiCache) writeAiReads(legacyAiCache);
+    const legacyConfig = legacy.config ? readJson(legacy.config) : { value: null }, legacyAiCache = legacy.aiCache ? readJson(legacy.aiCache) : { value: null };
+    // an unreadable config is renamed and kept for you to recover; an unreadable AI cache is only a cache
+    if (legacyConfig.error) fileSystem.renameSync(legacy.config, `${legacy.config}.unreadable-${Date.now()}`);
+    if (legacyConfig.value) writeSettings(legacyConfig.value);
+    if (legacyAiCache.value) writeAiReads(legacyAiCache.value);
     flush();
     for (const legacyFile of Object.values(legacy)) fileSystem.rmSync(legacyFile, { force: true });
   }

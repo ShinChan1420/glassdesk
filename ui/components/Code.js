@@ -27,15 +27,14 @@ const ago = (date) => {
   if (hours < 24 * 7) return `${Math.floor(hours / 24)} day${Math.floor(hours / 24) === 1 ? '' : 's'} ago`;
   return new Date(date).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 };
-const CLOSED = CLOSED_PR;
 
 // pull requests: what waits on you, what you made, everything else; runs and issues: one group per repository, starred first
 function groupsFor(view, items) {
   if (view === 'pr') return [
     { id: 'pr:review', title: 'Waiting for your review', items: items.filter((item) => item.status === 'Review requested' && !item.mine) },
-    { id: 'pr:mine', title: 'Your pull requests', items: items.filter((item) => item.mine && !CLOSED.includes(item.status)) },
-    { id: 'pr:other', title: 'Others you are on', items: items.filter((item) => !item.mine && item.status !== 'Review requested' && !CLOSED.includes(item.status)) },
-    { id: 'pr:closed', title: 'Merged or closed', items: items.filter((item) => CLOSED.includes(item.status)), defaultFolded: true },
+    { id: 'pr:mine', title: 'Your pull requests', items: items.filter((item) => item.mine && !CLOSED_PR.includes(item.status)) },
+    { id: 'pr:other', title: 'Others you are on', items: items.filter((item) => !item.mine && item.status !== 'Review requested' && !CLOSED_PR.includes(item.status)) },
+    { id: 'pr:closed', title: 'Merged or closed', items: items.filter((item) => CLOSED_PR.includes(item.status)), defaultFolded: true },
   ];
   const stars = starredRepos(), byRepo = new Map();
   items.forEach((item) => { if (!byRepo.has(item.repo)) byRepo.set(item.repo, []); byRepo.get(item.repo).push(item); });

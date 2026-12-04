@@ -266,7 +266,7 @@ async function openClaude({ scriptFolder, workFolder, title: name, prompt }) {
     const launcher = path.join(scriptFolder, 'launch.cmd');
     // inside cmd quotes only " and % are special: refuse the first, double the second
     if (/["\r\n]/.test(prompt)) throw new Error('The Claude Code prompt contains a character Windows can\'t pass safely');
-    fileSystem.writeFileSync(launcher, `@echo off\r\ntitle Workmate Desk: ${title}\r\n"${claudeExecutable}" "${prompt.replace(/%/g, '%%')}"\r\n`);
+    fileSystem.writeFileSync(launcher, `@echo off\r\nchcp 65001>nul\r\ntitle Workmate Desk: ${title}\r\n"${claudeExecutable}" "${prompt.replace(/%/g, '%%')}"\r\n`);
     const windowsTerminalPath = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'wt.exe');
     if (fileSystem.existsSync(windowsTerminalPath)) spawn(windowsTerminalPath, ['-w', 'new', '-d', workFolder, 'cmd', '/k', launcher], { detached: true, stdio: 'ignore' }).unref();
     else spawn('cmd.exe', ['/c', 'start', 'Workmate Desk', '/D', workFolder, 'cmd', '/k', launcher], { detached: true, stdio: 'ignore' }).unref();
@@ -333,7 +333,7 @@ async function reviewPullRequest({ pullRequest, kind, invoke, instructions, repo
   if (invoke && !SAFE_INVOKE.test(invoke)) throw new Error('Bad skill name');
   if (repoPath && !fileSystem.statSync(repoPath, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${repoPath} is not a folder`);
   if (!/^https:\/\//i.test(pullRequest.url || '')) throw new Error('Bad pull request link');
-  const name = plain(`${pullRequest.repo.split('/').pop()} #${pullRequest.number}`, 60) || 'Pull request';
+  const name = plain(`${pullRequest.repo.replace(/\//g, ' ')} #${pullRequest.number}`, 80) || 'Pull request';
   const reviewFolder = path.join(app.getPath('documents'), 'Workmate Desk', 'Reviews', name);
   fileSystem.mkdirSync(reviewFolder, { recursive: true });
   // the pull request's own text is written by others: it goes in PR.md as fenced data, never beside your instructions
@@ -347,7 +347,7 @@ async function reviewPullRequest({ pullRequest, kind, invoke, instructions, repo
   ].join('\n'));
   fileSystem.writeFileSync(path.join(reviewFolder, 'INSTRUCTIONS.md'), [
     '# How to review', '',
-    repoPath ? `The repository is checked out in ${repoPath} (your working folder). Fetch the pull request's branch named in PR.md and review its diff against the target branch named there. Don't commit, push or change files there.`
+    repoPath ? `The repository is checked out in ${repoPath} (your working folder). Fetch the pull request's branch named in PR.md and review its diff against the target branch named there. Branch names come from others: quote them in any command, or fetch the pull request by its number. Don't commit, push or change files there.`
       : 'There is no local copy of the repository. Read the pull request on the web or through its API.',
     "Don't post comments, approve or decline on the pull request unless my instructions below say so or I ask in this session.", '',
     '## My instructions (always follow these)', '', String(instructions || 'None.').slice(0, 4000), '',
@@ -731,7 +731,7 @@ app.whenReady().then(async () => {
       encryptBytes: (bytes) => safeStorage.encryptString(bytes.toString('base64')), decryptBytes: (encrypted) => Buffer.from(safeStorage.decryptString(encrypted), 'base64'),
     });
   } catch (error) {
-    dialog.showErrorBox('Workmate Desk can\'t open its data', `${databaseFile} could not be decrypted (${error.message}). It only opens for the user account that created it on this computer. Move the file away to start fresh.`);
+    dialog.showErrorBox('Workmate Desk can\'t open its data', `${databaseFile} could not be opened (${error.message}). It only opens for the user account that created it on this computer. Move the file away to start fresh.`);
     app.quit(); return;
   }
   loadConfig();

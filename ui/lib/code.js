@@ -171,7 +171,11 @@ async function loadBitbucket() {
   // the list has no build status: read it for open pull requests only
   const buildStates = new Map(await pool(unique.filter((pullRequest) => String(pullRequest.state).toLowerCase() === 'open'), 4, async (pullRequest) =>
     [pullRequest, (await api.code('bitbucket', `/repositories/${pullRequest.destination.repository.full_name}/pullrequests/${pullRequest.id}/statuses?pagelen=50`)).values.map((buildStatus) => buildStatus.state)]));
-  return [...unique.map((pullRequest) => Sources.bitbucketPullRequest(pullRequest, uuid, buildStates.get(pullRequest))), ...pipelines.flat()];
+  const lastChecks = { passed: ['SUCCESSFUL'], failed: ['FAILED'], running: ['INPROGRESS'] };
+  return [...unique.map((pullRequest) => {
+    const previous = codeById(`bitbucket:pr:${pullRequest.destination?.repository?.full_name}#${pullRequest.id}`);
+    return Sources.bitbucketPullRequest(pullRequest, uuid, buildStates.has(pullRequest) ? buildStates.get(pullRequest) : lastChecks[previous?.checks] || []); // a failed status read keeps the last result
+  }), ...pipelines.flat()];
 }
 
 const AZURE_FIELDS = ['System.Title', 'System.State', 'System.WorkItemType', 'System.TeamProject', 'System.ChangedDate', 'Microsoft.VSTS.Scheduling.DueDate', 'Microsoft.VSTS.Scheduling.TargetDate', 'Microsoft.VSTS.Scheduling.StartDate'];
@@ -205,7 +209,7 @@ async function loadAzure() {
   state.code.sources.azure = projects;
   const [pullRequests, builds, workItems] = await Promise.all([
     reviewSources('azure', async () => (await azureAll('/_apis/projects?api-version=7.1')).map((project) => project.name),
-      async (project) => (await azure(`${inProject(project)}/git/pullrequests?searchCriteria.reviewerId=${user.id}&searchCriteria.status=active&$top=1&api-version=7.1`)).value.length > 0)
+      async (project) => (await Promise.all(['reviewerId', 'creatorId'].map((role) => azure(`${inProject(project)}/git/pullrequests?searchCriteria.${role}=${user.id}&searchCriteria.status=active&$top=1&api-version=7.1`)))).some((response) => response.value.length > 0))
       .then((swept) => pool([...new Set([...projects, ...swept])], 4, (project) => azurePullRequests(project, user.id))),
     pool(projects, 4, async (project) => (await azure(`${inProject(project)}/build/builds?requestedFor=${user.id}&minTime=${sinceDate()}&$top=${runsPerSource()}&queryOrder=queueTimeDescending&api-version=7.1`)).value),
     azureWorkItems("SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.State] NOT IN ('Closed', 'Done', 'Removed', 'Completed') ORDER BY [System.ChangedDate] DESC"),
@@ -220,7 +224,9 @@ async function loadAzure() {
 }
 
 const LOADERS = { github: loadGithub, bitbucket: loadBitbucket, azure: loadAzure };
-export async function loadCode() {
+let loadingCode = null;
+export const loadCode = () => (loadingCode ||= loadCodeNow().finally(() => { loadingCode = null; }));
+async function loadCodeNow() {
   const hosts = connectedHosts(), items = [];
   if (!hosts.length) { state.code.items = []; return; }
   const loaded = [];
@@ -247,14 +253,17 @@ function noticeChanges(hosts, items) {
       : beforeReviewers !== undefined && item.reviewers.length > +beforeReviewers ? 'Reviewers added' : ''; // signatures saved before reviewers were tracked have no third part
     if (!what) continue;
     unread.add(item.id);
-    allChanges.push(item);
+    allChanges.push({ item, isNew: !before, beforeStatus, beforeReviewers });
     const task = linkedGids(item).map(taskById).find(Boolean);
     const starredOut = item.kind === 'run' && starredRepos().length && !starredRepos().includes(item.repo);
     if ((isInterested(item) && !starredOut) || task) changes.push({ item, what: task ? `${what} · ${task.name}` : what });
   }
-  store.set('codeSeen', Object.fromEntries([...Object.entries(seen).filter(([seenKey]) => seenKey.startsWith('@')), ...hosts.map((host) => [`@${host}`, 1]), ...items.map((item) => [item.id, signature(item)])]));
-  const known = new Set(items.map((item) => item.id));
-  [...unread].filter((id) => !known.has(id)).forEach((id) => unread.delete(id));
+  // an item missing this time (a request failed, or it left the list) keeps its entry, so its return isn't news
+  const current = new Set(items.map((item) => item.id));
+  const kept = Object.entries(seen).filter(([seenKey]) => !seenKey.startsWith('@') && !current.has(seenKey)).slice(-3000);
+  const nextSeen = Object.fromEntries([...Object.entries(seen).filter(([seenKey]) => seenKey.startsWith('@')), ...hosts.map((host) => [`@${host}`, 1]), ...kept, ...items.map((item) => [item.id, signature(item)])]);
+  store.set('codeSeen', nextSeen);
+  [...unread].filter((id) => !(id in nextSeen)).forEach((id) => unread.delete(id));
   store.set('codeUnread', [...unread]);
   if (changes.length === 1) notify(`${HOST_NAME[changes[0].item.host]}: ${changes[0].what}`, changes[0].item.title, () => gotoCode(changes[0].item.id));
   else if (changes.length > 1) notify(`${changes.length} updates in Code`, changes.slice(0, 3).map((change) => `${change.what}: ${change.item.title}`).join('\n'), showCode);
@@ -268,9 +277,10 @@ export const DEFAULT_TEMPLATES = {
 };
 export const taskTemplates = () => ({ ...DEFAULT_TEMPLATES, ...(store.get('taskTemplates') || {}) });
 export const taskActions = () => ({ onReview: false, onMerge: false, moveTo: '', ...(store.get('taskActions') || {}) });
+const noLinks = (text) => String(text ?? '').replace(/[[\]]/g, ''); // others write these: they mustn't become links in your comment
 export const statusComment = (item, which = item.status === 'Merged' ? 'merged' : 'review') => Sources.fillTemplate(taskTemplates()[which], {
-  pr: `PR #${item.number}`, link: item.url, title: item.title, reviewers: item.reviewers.map((reviewer) => reviewer.name).join(', ') || 'no one yet',
-  branch: item.target || 'its target branch', source: item.branch, author: item.author, repo: item.repo,
+  pr: `PR #${item.number}`, link: item.url, title: noLinks(item.title), reviewers: noLinks(item.reviewers.map((reviewer) => reviewer.name).join(', ')) || 'no one yet',
+  branch: noLinks(item.target) || 'its target branch', source: noLinks(item.branch), author: noLinks(item.author), repo: noLinks(item.repo),
 });
 
 export async function commentOnTask(gid, text) {
@@ -298,12 +308,16 @@ export async function moveTaskTo(gid, target) {
 }
 
 // when your pull request gets reviewers or merges: comment on its linked tasks (and move them), once each, if you turned it on
-async function runTaskActions(changedItems) {
+const RECENT_PR = 3 * DAY;
+async function runTaskActions(changes) {
   const actions = taskActions();
   if (!actions.onReview && !actions.onMerge) return;
   const posted = store.get('taskPosts') || {};
-  for (const item of changedItems.filter((candidate) => candidate.kind === 'pr' && candidate.mine)) {
-    const which = item.status === 'Merged' ? (actions.onMerge ? 'merged' : null) : item.reviewers.length && actions.onReview && !CLOSED_PR.includes(item.status) ? 'review' : null;
+  for (const { item, isNew, beforeStatus, beforeReviewers } of changes.filter((change) => change.item.kind === 'pr' && change.item.mine)) {
+    // only real transitions act: a pull request that merged now, or one that just got reviewers or was just opened
+    const mergedNow = item.status === 'Merged' && !isNew && beforeStatus !== 'Merged';
+    const reviewNow = item.reviewers.length && !CLOSED_PR.includes(item.status) && (isNew ? Date.now() - new Date(item.created) < RECENT_PR : beforeReviewers !== undefined && item.reviewers.length > +beforeReviewers);
+    const which = mergedNow && actions.onMerge ? 'merged' : reviewNow && actions.onReview ? 'review' : null;
     if (!which) continue;
     for (const gid of linkedGids(item).filter((ref) => taskById(ref))) {
       const postKey = `${item.id}|${gid}|${which}`;
