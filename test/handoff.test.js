@@ -12,12 +12,12 @@ const { createAssembler } = require('../src/main/services/ContextAssembler');
 const { createContextService } = require('../src/main/services/ContextService');
 const { createAiService } = require('../src/main/services/AiService');
 const { createHandoffService } = require('../src/main/services/HandoffService');
-const { createConnectors } = require('../src/main/connector/AiConnectors');
+const AiConnectors = require('../src/main/connector/ai/AiConnectors');
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-cli.js');
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function world({ routing = {}, permissions = {} } = {}) {
+async function world({ routing = {}, permissions = {}, checks = [], emails = [] } = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-handoff-'));
   const log = path.join(folder, 'calls.jsonl');
   process.env.FAKE_LOG = log;
@@ -25,7 +25,9 @@ async function world({ routing = {}, permissions = {} } = {}) {
   const storage = await Storage.open({ file: path.join(folder, 'test.db'), encryptBytes: (bytes) => bytes, decryptBytes: (bytes) => bytes, writeDelay: 1 });
   const contextService = createContextService({ storage, assemble: createAssembler({
     asana: async (apiPath) => (apiPath.includes('/stories') ? { data: [] } : { data: { name: 'Budget sign-off', notes: 'Send the signed Q1 budget to Finance', completed: false, permalink_url: 'https://app.asana.com/0/1/123', memberships: [{ project: { name: 'Finance ops' } }] } }),
-    jira: async () => ({}), emailSummary: async () => ({}), aiReadFor: () => null, linkedThreads: () => [], manualCodeLinks: () => [],
+    jira: async () => ({}), aiReadFor: () => null, manualCodeLinks: () => [],
+    emailSummary: async () => ({ from: 'Priya <p@example.com>', date: '4 Dec 2026', subject: 'Budget', messages: 1, snippet: 'EMAIL-ONLY-DETAIL: Finance wants the PDF, not the spreadsheet' }),
+    linkedThreads: () => emails,
   }) });
   const config = { ai: {
     claude: { mode: 'claude-code', installed: true, auth: { ready: true } }, codex: { mode: 'cli', installed: true, auth: { ready: true } },
@@ -33,7 +35,7 @@ async function world({ routing = {}, permissions = {} } = {}) {
   } };
   const opened = [];
   const ai = createAiService({ getConfig: () => config, saveConfig: () => {}, encrypt: (text) => text, decrypt: (text) => text, aiCache: { get: () => null, save: () => {} },
-    connectors: createConnectors({ which: (name) => ({ command: process.execPath, prefixArguments: [FAKE, name] }), findClaudeInstall: async () => ({ executablePath: process.execPath, prefixArguments: [FAKE, 'claude'], version: '9.9.9' }) }),
+    connectors: AiConnectors.create({ which: (name) => ({ command: process.execPath, prefixArguments: [FAKE, name] }), findClaudeInstall: async () => ({ executablePath: process.execPath, prefixArguments: [FAKE, 'claude'], version: '9.9.9' }) }),
     openTerminal: (command) => opened.push(command) });
   ai.ensure();
   Object.assign(config.ai.routing.activities, {
@@ -42,7 +44,7 @@ async function world({ routing = {}, permissions = {} } = {}) {
     review: { provider: 'codex', model: '', mode: 'on-demand', fallbacks: [] }, ...routing });
   const rules = { list: Model.DEFAULT_RULES };
   const tasks = path.join(folder, 'tasks');
-  const handoffs = createHandoffService({ storage, context: contextService, ai, getRules: () => rules.list,
+  const handoffs = createHandoffService({ storage, context: contextService, ai, getRules: () => rules.list, getChecks: () => checks,
     contextIdOf: (gid) => `asana:${gid}`, taskFolder: (contextId) => { const taskRoot = path.join(tasks, contextId.replace(/\W/g, '-')); fs.mkdirSync(taskRoot, { recursive: true }); return taskRoot; } });
   const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   return { handoffs, contextService, ai, config, opened, calls, rules, tasks };
@@ -228,4 +230,65 @@ test('a stage nobody may take is refused before anything is written', async () =
   assert.match(handoffs.preview('123', 'implement').blockedBy, /Claude isn't allowed to change files/);
   await assert.rejects(handoffs.start('123', 'implement'), /isn't allowed to change files/);
   assert.ok(!fs.existsSync(path.join(tasks, 'asana-123', 'handoffs')));
+});
+
+// ---------- each stage gets the part of the context it needs ----------
+test('each stage gets its own part of the context: the reviewer gets no email, the planner does, and both are told what was left out', async () => {
+  const { handoffs, contextService, calls } = await world({ emails: ['google:a@example.com|t1'] });
+  let context = await contextService.refresh('asana:123');
+  context = contextService.edit('asana:123', context.revision, [{ op: 'add', section: 'acceptanceCriteria', text: 'Finance confirms receipt' }, { op: 'add', section: 'verification', text: 'Old check from last week' }]);
+
+  const plan = await handoffs.settled((await handoffs.start('123', 'plan')).id);
+  const planText = calls().find((call) => call.stdin.includes(plan.id)).stdin;
+  assert.match(planText, /EMAIL-ONLY-DETAIL/, 'the planner reads the linked email');
+  assert.match(planText, /focused for the plan stage/);
+  assert.match(planText, /Verification left out \(1 item\): not needed for the plan stage/, 'and is told what it does not get');
+  assert.doesNotMatch(planText, /Old check from last week/);
+
+  const review = await handoffs.settled((await handoffs.start('123', 'review')).id);
+  const reviewText = calls().find((call) => call.stdin.includes(review.id)).stdin;
+  assert.doesNotMatch(reviewText, /EMAIL-ONLY-DETAIL/, 'email threads are not evidence about the code');
+  assert.match(reviewText, /1 linked email left out: not needed for the review stage/);
+  assert.match(reviewText, /Old check from last week/, 'the reviewer does get earlier checks');
+  // what counts as done comes first for both
+  for (const text of [planText, reviewText]) assert.ok(text.indexOf('### Acceptance criteria') < text.indexOf('### Verification') || !text.includes('### Verification'));
+  const exported = JSON.parse(fs.readFileSync(path.join(review.folder, review.context.fileName), 'utf8'));
+  assert.strictEqual(exported.focus, 'review');
+  assert.deepStrictEqual(Object.keys(exported.sections).slice(0, 3), ['acceptanceCriteria', 'artifacts', 'verification']);
+  assert.ok(!exported.sources.some((source) => source.kind === 'email'));
+});
+
+// ---------- your own checks ----------
+const node = JSON.stringify(process.execPath);
+test('your own checks run after an implement stage: passing ones let a rule go on, and the reviewer is told what Workmate Desk ran', async () => {
+  const { handoffs, contextService } = await world({ checks: [{ name: 'PDF exists', command: `${node} -e "require('fs').statSync('budget.pdf')"` }] });
+  await contextService.refresh('asana:123');
+  const implement = await handoffs.start('123', 'implement');
+  actAsImplementer(implement, doneImplementation);
+  fs.writeFileSync(path.join(implement.workFolder, 'budget.pdf'), '%PDF synthetic');
+  const collected = handoffs.checkResult(implement.id);
+  assert.deepStrictEqual([collected.status, collected.appChecks.status, collected.next.status], ['returned', 'running', 'checking'], 'nothing moves on while your checks run');
+  await handoffs.whenIdle();
+  const after = handoffs.get(implement.id);
+  assert.deepStrictEqual(after.appChecks.results.map((check) => [check.name, check.result, check.exitCode]), [['PDF exists', 'passed', 0]]);
+  assert.strictEqual(after.next.status, 'started', 'rule 2 went on to review');
+  const review = handoffs.get(after.next.startedId);
+  const assignment = JSON.parse(fs.readFileSync(path.join(review.folder, 'ASSIGNMENT.json'), 'utf8'));
+  assert.deepStrictEqual(assignment.previous[0].checksRunByWorkmateDesk, [{ name: 'PDF exists', command: `${node} -e "require('fs').statSync('budget.pdf')"`, result: 'passed', exitCode: 0 }]);
+});
+
+test('a failing check of yours stops the chain even when the agent says every check passed', async () => {
+  const { handoffs, contextService } = await world({ checks: [{ name: 'Tests', command: `${node} -e "console.log('1 failing'); process.exit(3)"` }] });
+  await contextService.refresh('asana:123');
+  const implement = await handoffs.start('123', 'implement');
+  actAsImplementer(implement, doneImplementation);
+  fs.writeFileSync(path.join(implement.workFolder, 'budget.pdf'), '%PDF synthetic');
+  handoffs.checkResult(implement.id);
+  await handoffs.whenIdle();
+  const after = handoffs.get(implement.id);
+  assert.deepStrictEqual(after.appChecks.results.map((check) => [check.result, check.exitCode]), [['failed', 3]]);
+  assert.match(after.appChecks.results[0].output, /1 failing/, 'its output is kept for you');
+  assert.strictEqual(after.next.decision, 'stop');
+  assert.match(after.next.explanation, /Workmate Desk ran your checks: Tests failed \(exit 3\)/);
+  assert.strictEqual(handoffs.list('123').length, 1, 'no review was started');
 });

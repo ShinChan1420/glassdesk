@@ -13,6 +13,7 @@ const Routing = require('../models/AiRouting');
 const GitEvidence = require('./GitEvidence');
 const PromptData = require('../util/PromptData');
 const Completion = require('../models/CompletionRecord');
+const HandoffChecks = require('./HandoffChecks');
 
 const RESULT_MAX_BYTES = 256 * 1024;
 const REVIEW_TIMEOUT = 15 * 60 * 1000, PLAN_TIMEOUT = 5 * 60 * 1000;
@@ -25,7 +26,9 @@ const REVIEW_TIMEOUT = 15 * 60 * 1000, PLAN_TIMEOUT = 5 * 60 * 1000;
 //   getRules() -> your rules; watch(file, onChange) -> stop(); notify(handoff) when one changes
 //   gitEvidence(folder) -> git history as text for a headless review (lib/git-evidence.js)
 //   checks: how claimed artifacts are verified (lib/automation-completion.js) before a rule moves on without you
-function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, getRules = () => Model.DEFAULT_RULES, watch = () => () => {}, notify = () => {}, now = () => Date.now(), newId = () => `ho_${crypto.randomBytes(8).toString('hex')}`, gitEvidence = (folder) => GitEvidence.collect(folder), checks = Completion.defaultChecks }) {
+//   getChecks() -> your own checks ([{ name, command }]) Workmate Desk runs after an implement stage; runChecks(checks, folder) runs them
+function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, getRules = () => Model.DEFAULT_RULES, watch = () => () => {}, notify = () => {}, now = () => Date.now(), newId = () => `ho_${crypto.randomBytes(8).toString('hex')}`, gitEvidence = (folder) => GitEvidence.collect(folder), checks = Completion.defaultChecks,
+  getChecks = () => [], runChecks = (list, folder) => HandoffChecks.runAll(list, folder) }) {
   const running = new Map(); // id -> { controller, done }
   const starting = new Set(); // automatic starts in flight
   const watchers = new Map(); // id -> stop()
@@ -67,7 +70,9 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
     for (let id = record.previousId; id && chain.length < 10;) {
       const earlier = storage.handoff(id);
       if (!earlier) break;
-      chain.push({ handoffId: earlier.id, stage: earlier.stage, by: earlier.recipient.by, status: earlier.status, outcome: earlier.result?.status || null });
+      // checks Workmate Desk ran itself are facts, not the agent's claims; their output stays with you (it's the code's own text)
+      const ran = earlier.appChecks?.status === 'done' ? { checksRunByWorkmateDesk: earlier.appChecks.results.map(({ name, command, result, exitCode, timedOut }) => ({ name, command, result, exitCode, ...(timedOut ? { timedOut } : {}) })) } : {};
+      chain.push({ handoffId: earlier.id, stage: earlier.stage, by: earlier.recipient.by, status: earlier.status, outcome: earlier.result?.status || null, ...ran });
       id = earlier.previousId;
     }
     return chain;
@@ -83,7 +88,7 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
     const who = ai.explain(meta.activity, { taskId: String(taskGid) }); // throws with the reasons
     const prepared = meta.runs === 'terminal' ? ai.prepareActivity(meta.activity, { taskId: String(taskGid) }) : null;
     const fresh = await context.refresh(contextId, { codeItems, author: 'handoff' });
-    const exported = context.exportFor(contextId, { share: who.share });
+    const exported = context.exportFor(contextId, { share: who.share, focus: Model.contextFocus(stage) });
     const id = newId();
     const taskRoot = taskFolder(contextId, fresh.record.title);
     const folder = path.join(taskRoot, 'handoffs', id);
@@ -134,7 +139,7 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
         signal, taskId: record.taskGid, timeoutMilliseconds: record.stage === 'review' ? REVIEW_TIMEOUT : PLAN_TIMEOUT,
         request: (candidate) => {
           // re-exported for the assistant actually tried, with its own sharing permissions
-          const exported = context.exportFor(record.taskId, { share: ai.shareOf(candidate.provider) });
+          const exported = context.exportFor(record.taskId, { share: ai.shareOf(candidate.provider), focus: Model.contextFocus(record.stage) });
           const assignment = JSON.parse(fs.readFileSync(path.join(record.folder, 'ASSIGNMENT.json'), 'utf8'));
           return { system: Model.SYSTEM(record.stage), schema: Model.Result, jsonSchema: Model.RESULT_JSON_SCHEMA, access: meta.access, cwd: meta.access === 'read' ? record.workFolder : undefined,
             unattended: true,
@@ -182,16 +187,28 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
   function applyAndDecide(record, { sourceChanges = 0, afterConflict = false } = {}) {
     const applied = context.appendAgentResult(record.taskId, Model.resultToItems(record.result), { id: record.id, stage: record.stage, provider: record.recipient.provider, by: record.recipient.by, model: record.recipient.model });
     record = save(record, { status: 'returned', appliedRevision: applied.revision, ...(sourceChanges ? { note: `${sourceChanges} source fact${sourceChanges > 1 ? 's' : ''} changed while it worked` } : {}) });
-    return decideNext(record, { forceCheckpoint: afterConflict });
+    const ownChecks = record.stage === 'implement' && !record.automationRunId ? getChecks() : [];
+    if (!ownChecks.length) return decideNext(record, { forceCheckpoint: afterConflict });
+    // your own checks first: what happens next waits for their verdict
+    record = save(record, { appChecks: { status: 'running', results: [] }, next: { decision: 'pending', status: 'checking', explanation: `Running your ${ownChecks.length} check${ownChecks.length > 1 ? 's' : ''} in ${record.workFolder} before deciding what happens next` } });
+    const checked = runChecks(ownChecks, record.workFolder)
+      .then((results) => decideNext(save(storage.handoff(record.id), { appChecks: { status: 'done', at: now(), results } }), { forceCheckpoint: afterConflict }))
+      .catch((error) => save(storage.handoff(record.id), { appChecks: { status: 'done', at: now(), results: [{ name: 'Your checks', command: '', result: 'failed', exitCode: -1, output: error.message }] }, next: { decision: 'stop', explanation: `Your checks couldn't run: ${error.message}` } }))
+      .finally(() => starting.delete(checked));
+    starting.add(checked);
+    return record;
   }
 
   // Your rules pick the next step from the stage, outcome, checks and project; never from the agent's suggestion.
   function decideNext(record, { forceCheckpoint = false } = {}) {
     if (record.automationRunId) return save(record, { next: { decision: 'stop', explanation: 'Started by an automation: what happens next is up to it' } });
     const task = context.get(record.taskId)?.record.sources.find((source) => source.kind === 'task');
-    const facts = { stage: record.stage, outcome: record.result.status, checksPassed: Model.checksPassed(record.result), projects: task?.projects || [] };
+    // "every check passed" means the agent's checks and every one Workmate Desk ran itself
+    const facts = { stage: record.stage, outcome: record.result.status, checksPassed: Model.checksPassed(record.result) && Model.appChecksPassed(record), projects: task?.projects || [] };
+    const failedOwn = (record.appChecks?.results || []).filter((check) => check.result !== 'passed');
+    const ownNote = failedOwn.length ? `Workmate Desk ran your checks: ${failedOwn.map((check) => `${check.name} ${check.timedOut ? 'timed out' : `failed (exit ${check.exitCode})`}`).join(', ')}` : '';
     const match = Model.matchRule(getRules(), facts);
-    if (!match.rule || match.rule.then.action === 'stop') return save(record, { next: { decision: 'stop', explanation: match.explanation } });
+    if (!match.rule || match.rule.then.action === 'stop') return save(record, { next: { decision: 'stop', explanation: [match.explanation, ownNote].filter(Boolean).join('. ') } });
     const next = { decision: 'handoff', stage: match.rule.then.stage, ruleId: match.rule.id, explanation: match.explanation, checkpoint: match.rule.then.checkpoint || forceCheckpoint };
     const look = preview(record.taskGid, next.stage);
     if (!look.ok) return save(record, { next: { ...next, status: 'blocked', blockedBy: look.blockedBy } }); // permissions and sharing still apply

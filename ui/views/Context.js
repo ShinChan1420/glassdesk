@@ -1,0 +1,79 @@
+// The Context panel in a task's detail: the task's shared context, the same record an assistant gets when you hand
+// the task off. Your items, facts from sources and assistants' suggestions are shown apart; every fact says where
+// it came from and when that was read; what's stale or missing is listed at the top.
+import { useEffect, useState } from 'react';
+import { state, BusyButton, classNames, icons, openLink } from '../models/core';
+import { SECTIONS, WITH_STATUS, loadContext, refreshContext, editContext, toggleHistory, restoreRevision, togglePreview } from '../controllers/context';
+
+const when = (time) => new Date(time).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const AUTHOR = { you: 'you', refresh: 'a refresh', handoff: 'a handoff' };
+
+function Origin({ item, sources }) {
+  if (item.origin === 'human') return <span className="chip blue" title={item.confirmedFrom ? `You confirmed a suggestion from ${item.confirmedFrom.provider || 'an assistant'}` : `Written by you, ${when(item.at)}`}>You</span>;
+  const source = sources.find((candidate) => candidate.id === item.sourceId);
+  if (item.origin === 'ai') return <span className="chip purple" title={`Suggested by ${item.provider}${item.model ? ` (${item.model})` : ''} from ${source?.label || 'a source'}; not confirmed by you`}>{item.provider} suggests</span>;
+  return <a href="#" className={classNames('chip', source?.status === 'failed' ? 'orange' : 'gray')} title={`${source?.label || item.sourceId}${source?.readAt ? `, read ${when(source.readAt)}` : ''}`} onClick={source?.ref ? openLink(source.ref) : (clickEvent) => clickEvent.preventDefault()}>
+    {source?.kind === 'email' ? 'Email' : source?.kind === 'code' ? 'Code' : 'Task'}</a>;
+}
+
+function Item({ gid, item, sources }) {
+  const [editing, setEditing] = useState(false);
+  const human = item.origin === 'human';
+  return <div className={classNames('ctx-item', item.origin)}>
+    {human && WITH_STATUS.has(item.section) ? <input type="checkbox" checked={item.status === 'done'} title="Done" onChange={() => editContext(gid, [{ op: 'edit', id: item.id, status: item.status === 'done' ? 'open' : 'done' }])} /> : <span className="ctx-dot" />}
+    {editing ? <textarea className="field" autoFocus defaultValue={item.text} rows={Math.min(6, item.text.split('\n').length + 1)}
+      onKeyDown={async (keyEvent) => {
+        if (keyEvent.key === 'Escape') setEditing(false);
+        if (keyEvent.key === 'Enter' && (keyEvent.ctrlKey || keyEvent.metaKey) && await editContext(gid, [{ op: 'edit', id: item.id, text: keyEvent.target.value }])) setEditing(false);
+      }} onBlur={async (blurEvent) => { if (blurEvent.target.value !== item.text) await editContext(gid, [{ op: 'edit', id: item.id, text: blurEvent.target.value }]); setEditing(false); }} />
+      : <span className={classNames('ctx-text', item.status === 'done' && 'done')}>{item.text}{item.truncated && <span className="muted"> (cut)</span>}</span>}
+    <span className="ctx-meta"><Origin item={item} sources={sources} />
+      {human && !editing && <><button className="link-btn" onClick={() => setEditing(true)}>Edit</button><button className="link-btn" onClick={() => editContext(gid, [{ op: 'remove', id: item.id }])}>Remove</button></>}
+      {item.origin === 'ai' && <><button className="link-btn" onClick={() => editContext(gid, [{ op: 'confirm', id: item.id }])}>Confirm</button><button className="link-btn" onClick={() => editContext(gid, [{ op: 'remove', id: item.id }])}>Dismiss</button></>}
+    </span>
+  </div>;
+}
+
+function AddItem({ gid }) {
+  const [section, setSection] = useState('goals');
+  const [text, setText] = useState('');
+  const add = async () => { if (text.trim() && await editContext(gid, [{ op: 'add', section, text }])) setText(''); };
+  return <div className="row ctx-add">
+    <select className="field" value={section} onChange={(changeEvent) => setSection(changeEvent.target.value)} aria-label="Section">{SECTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
+    <input className="field" value={text} placeholder="Add a goal, decision, constraint…" onChange={(changeEvent) => setText(changeEvent.target.value)} onKeyDown={(keyEvent) => keyEvent.key === 'Enter' && add()} />
+    <button className="btn tiny" disabled={!text.trim()} onClick={add}>Add</button>
+  </div>;
+}
+
+export function ContextPanel({ gid }) {
+  useEffect(() => { if (state.context?.gid !== gid) loadContext(gid); }, [gid]);
+  const context = state.context?.gid === gid ? state.context : null;
+  if (!context || context.loading) return <><div className="sub">Context</div><div className="shimmer-lines"><i /><i /></div></>;
+  if (context.error) return <><div className="sub">Context</div><p className="muted">{context.error}</p></>;
+  const data = context.data;
+  const head = <div className="sub ctx-head">Context{data && <span className="muted"> · revision {data.revision} · {when(data.savedAt)} by {AUTHOR[data.author] || data.author}</span>}
+    <span className="ctx-actions">
+      <BusyButton className="btn tiny" busy="Reading…" onClick={() => refreshContext(gid)} title="Read the task, its linked emails and code again. Your items are kept">{icons.refresh}{data ? 'Refresh' : 'Build context'}</BusyButton>
+      {data && <><button className={classNames('btn tiny ghost', context.history && 'on')} onClick={() => toggleHistory(gid)}>History</button>
+        <button className={classNames('btn tiny ghost', context.preview?.format === 'markdown' && 'on')} onClick={() => togglePreview(gid, 'markdown')} title="Exactly what an assistant receives">Preview</button>
+        <button className={classNames('btn tiny ghost', context.preview?.format === 'json' && 'on')} onClick={() => togglePreview(gid, 'json')}>JSON</button></>}
+    </span></div>;
+  if (!data) return <>{head}<p className="muted">No shared context yet. Build it to collect this task's details, linked emails and code in one place you and an assistant can both read. Then add goals, acceptance criteria and decisions.</p></>;
+  const { record, assessment } = data;
+  return <>
+    {head}
+    {context.busy && <p className="muted small">{context.busy}</p>}
+    {assessment.notes.length > 0 && <ul className={classNames('ctx-notes', assessment.stale && 'stale')}>{assessment.notes.map((note, index) => <li key={index} className={note.level}>{note.text}</li>)}</ul>}
+    {context.history && <div className="ctx-box"><b>Revisions</b> (the newest 50 are kept; restoring adds a new revision)
+      {context.history.map((row) => <div key={row.revision} className="row ctx-rev"><span>#{row.revision} · {when(row.savedAt)} · {AUTHOR[row.author] || row.author} · {row.summary}</span>
+        {row.revision !== data.revision && <button className="btn tiny ghost" onClick={() => restoreRevision(gid, row.revision)}>Restore</button>}</div>)}</div>}
+    {context.preview && <div className="ctx-box"><span className="muted small">{context.preview.format === 'json' ? context.preview.fileName : 'CONTEXT.md'} · export {context.preview.exportId}. An assistant gets this, minus anything it isn't allowed to see.</span>
+      <pre className="ctx-pre">{context.preview.format === 'json' ? context.preview.json : context.preview.markdown}</pre></div>}
+    {SECTIONS.map(([section, label]) => {
+      const items = record.items.filter((item) => item.section === section);
+      return items.length > 0 && <div key={section} className="ctx-section"><div className="ctx-label">{label}</div>
+        {[...items.filter((item) => item.origin === 'human'), ...items.filter((item) => item.origin === 'ai'), ...items.filter((item) => item.origin === 'source')].map((item) => <Item key={item.id} gid={gid} item={item} sources={record.sources} />)}</div>;
+    })}
+    <AddItem gid={gid} />
+  </>;
+}

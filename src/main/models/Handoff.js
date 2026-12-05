@@ -21,6 +21,22 @@ const STAGES = {
 const STAGE_IDS = Object.keys(STAGES);
 const MAX_AUTOMATIC = 4; // transitions in a row without a person stepping in
 
+// The part of a task's context each stage gets (TaskContext.view's focus): which sources, which sections come first,
+// and which are left out. The export names what was left out, so nothing disappears silently. Your sharing
+// permissions still apply on top: a focus only ever narrows.
+//   plan       what is wanted and what limits it; nothing has been checked yet
+//   implement  what counts as done and the planned steps first; everything else after
+//   review     what counts as done and what was produced and checked; email threads aren't evidence about the code
+const STAGE_CONTEXT = {
+  plan: { sources: ['task', 'email', 'code'], first: ['goals', 'acceptanceCriteria', 'constraints', 'decisions', 'blockers'], omit: ['verification'] },
+  implement: { sources: ['task', 'email', 'code'], first: ['acceptanceCriteria', 'nextActions', 'constraints', 'decisions', 'blockers'], omit: [] },
+  review: { sources: ['task', 'code'], first: ['acceptanceCriteria', 'artifacts', 'verification', 'progress', 'blockers'], omit: [] },
+};
+
+// Checks Workmate Desk runs itself in the work folder after an implement stage returns (handoffChecks in the config).
+// Only you set them; nothing an agent returns can add, change or skip one.
+const MAX_CHECKS = 10;
+
 const text = (max) => zod.string().max(max);
 const Result = zod.object({
   schema: zod.literal(RESULT_SCHEMA_ID),
@@ -75,6 +91,24 @@ class Handoff {
   static SYSTEM = SYSTEM;
   static STAGE_RULES = STAGE_RULES;
   static DEFAULT_RULES = DEFAULT_RULES;
+  static STAGE_CONTEXT = STAGE_CONTEXT;
+  static MAX_CHECKS = MAX_CHECKS;
+
+  static contextFocus(stage) { return STAGE_CONTEXT[stage] ? { label: STAGES[stage].label.toLowerCase(), ...STAGE_CONTEXT[stage] } : null; }
+
+  // [{ name, command }]: a command line each, run in the work folder; the name is what you see
+  static cleanChecks(checks) {
+    if (!Array.isArray(checks)) throw new Error('Checks must be a list');
+    if (checks.length > MAX_CHECKS) throw new Error(`Keep it to ${MAX_CHECKS} checks or fewer`);
+    return checks.map((check, index) => {
+      const command = String(check?.command || '').trim(), name = String(check?.name || '').trim().slice(0, 80) || command.slice(0, 80);
+      if (!command) throw new Error(`Check ${index + 1}: write the command to run`);
+      if (command.length > 500 || /[\r\n]/.test(command)) throw new Error(`Check ${index + 1}: one line of at most 500 characters`);
+      return { name, command };
+    });
+  }
+  // every check Workmate Desk ran passed (true when none are set up)
+  static appChecksPassed(record) { return !record.appChecks || record.appChecks.results.every((check) => check.result === 'passed'); }
 
   // ---------- results ----------
   // raw: what the agent returned (object or JSON text). Returns { ok, result, problems, ignored }.

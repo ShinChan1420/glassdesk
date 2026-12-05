@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld('api', {
   handoffPickFolder: call('handoff:pickFolder'),
   handoffRules: call('handoff:rules'),
   handoffSetRules: call('handoff:setRules'),
+  handoffSetChecks: call('handoff:setChecks'),
   handoffTestRule: call('handoff:testRule'),
   onHandoffChanged: (listener) => ipcRenderer.on('handoff:changed', (_ipcEvent, change) => listener(change)),
   automationChatSend: call('automation:chatSend'),
