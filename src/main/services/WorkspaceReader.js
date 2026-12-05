@@ -2,6 +2,8 @@
 // with their comments and linked email, the calendar, and "my day". Everything other people wrote is marked as data.
 const crypto = require('crypto');
 const Html = require('../util/Html');
+const Sources = require('../../../ui/models/sources');
+const MailAccounts = require('../connector/accounts/MailAccounts');
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const GRAPH = 'https://graph.microsoft.com/v1.0/me';
@@ -154,10 +156,24 @@ ${emails.some(Boolean) ? `\nUse the workmate-desk get_email tool with a thread i
       + messages.map((message) => `--- From: ${message.from} | To: ${message.to} | ${formatDate(message.date)}\nSubject: ${message.subject}\n\n${tidy(message.text).slice(0, 8000)}`).join('\n\n');
   }
 
+  // the first Gmail account's calendar and every Outlook calendar you allowed, merged by start time
   async getCalendar({ days = 7 }) {
     const now = new Date(), end = new Date(+now + Math.min(31, days) * 86400000);
-    const response = await this.#google(`https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=100&timeMin=${now.toISOString()}&timeMax=${end.toISOString()}`);
-    return (response.items || []).filter((event) => event.status !== 'cancelled').map((event) => `- ${event.start.dateTime ? formatDate(event.start.dateTime) : event.start.date + ' (all day)'} — ${event.summary || '(busy)'}${event.attendees ? ' — with ' + event.attendees.filter((attendee) => !attendee.self).slice(0, 6).map((attendee) => attendee.displayName || attendee.email).join(', ') : ''}${event.recurringEventId ? ' (recurring)' : ''}`).join('\n') || 'Nothing scheduled.';
+    const google = this.#primary(), outlook = (this.#config.accounts || []).filter((account) => account.provider === 'microsoft' && MailAccounts.canReadCalendar(account));
+    if (!google && !outlook.length) throw new Error('No calendar is connected in Workmate Desk');
+    const reads = [
+      ...(google ? [{ label: 'Google', read: async () => (await this.#google(`https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=100&timeMin=${now.toISOString()}&timeMax=${end.toISOString()}`)).items || [] }] : []),
+      ...outlook.map((account) => ({ label: `Outlook ${account.email}`, read: async () => ((await this.#mail(account.id, `${GRAPH}/calendarView?startDateTime=${now.toISOString()}&endDateTime=${end.toISOString()}&$top=100&$orderby=start/dateTime&$select=id,subject,start,end,isAllDay,isCancelled,attendees,organizer,responseStatus,seriesMasterId`,
+        { headers: { Prefer: 'outlook.timezone="UTC"' } })).value || []).map((event) => Sources.outlookEvent(account, event)) })),
+    ];
+    const results = await Promise.allSettled(reads.map((source) => source.read()));
+    const several = reads.length > 1;
+    const events = results.flatMap((result, index) => (result.status === 'fulfilled' ? result.value.map((event) => ({ ...event, from: reads[index].label })) : []))
+      .filter((event) => event.status !== 'cancelled')
+      .sort((first, second) => new Date(first.start.dateTime || first.start.date) - new Date(second.start.dateTime || second.start.date));
+    const failed = results.map((result, index) => (result.status === 'rejected' ? `(${reads[index].label} calendar unavailable: ${result.reason.message})` : null)).filter(Boolean);
+    const lines = events.map((event) => `- ${event.start.dateTime ? formatDate(event.start.dateTime) : event.start.date + ' (all day)'} — ${event.summary || '(busy)'}${event.attendees?.length ? ' — with ' + event.attendees.filter((attendee) => !attendee.self).slice(0, 6).map((attendee) => attendee.displayName || attendee.email).join(', ') : ''}${event.recurringEventId ? ' (recurring)' : ''}${several ? ` [${event.from}]` : ''}`);
+    return [...lines, ...failed].join('\n') || 'Nothing scheduled.';
   }
 
   async myDay() {

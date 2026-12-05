@@ -128,3 +128,30 @@ assert.strictEqual(checked.size, 250);
 assert.deepStrictEqual(Sources.nextBatch(['a', 'b', 'c'], 5, 2), { batch: ['a', 'b'], next: 2 });
 
 console.log('sources tests passed');
+
+// an Outlook calendar event reads like a Google Calendar one: times in UTC, all-day as dates, your answer on "self"
+{
+  const timed = Sources.outlookEvent(outlook, {
+    id: 'AAMk1', subject: 'Budget review', bodyPreview: 'Agenda', isAllDay: false, isCancelled: false, seriesMasterId: 'SER1', webLink: 'https://outlook.office365.com/owa/?itemid=AAMk1',
+    start: { dateTime: '2026-12-08T09:30:00.0000000', timeZone: 'UTC' }, end: { dateTime: '2026-12-08T10:00:00.0000000', timeZone: 'UTC' },
+    location: { displayName: 'Room 4' }, onlineMeeting: { joinUrl: 'https://teams.microsoft.com/l/meetup-join/x' },
+    organizer: { emailAddress: { name: 'Priya', address: 'Priya@acme.com' } },
+    attendees: [{ emailAddress: { name: 'Ann', address: 'ANN@acme.onmicrosoft.com' }, status: { response: 'none' } }, { emailAddress: { name: 'Bo', address: 'bo@acme.com' }, status: { response: 'accepted' } }],
+    responseStatus: { response: 'declined' },
+  });
+  assert.strictEqual(timed.id, 'outlook:AAMk1');
+  assert.strictEqual(timed.summary, 'Budget review');
+  assert.strictEqual(timed.start.dateTime, '2026-12-08T09:30:00.000Z');
+  assert.strictEqual(new Date(timed.end.dateTime).toISOString(), '2026-12-08T10:00:00.000Z');
+  assert.strictEqual(timed.recurringEventId, 'outlook:SER1', 'an occurrence of a series counts as routine');
+  assert.strictEqual(timed.hangoutLink, 'https://teams.microsoft.com/l/meetup-join/x');
+  assert.strictEqual(timed.location, 'Room 4');
+  assert.deepStrictEqual(timed.attendees.map((attendee) => [attendee.email, attendee.self, attendee.responseStatus]),
+    [['priya@acme.com', false, 'accepted'], ['ann@acme.onmicrosoft.com', true, 'declined'], ['bo@acme.com', false, 'accepted']], 'organizer counts as an attendee; your own answer is on self');
+
+  const allDay = Sources.outlookEvent(outlook, { id: 'AAMk2', subject: 'Offsite', isAllDay: true, start: { dateTime: '2026-12-10T00:00:00.0000000' }, end: { dateTime: '2026-12-12T00:00:00.0000000' }, responseStatus: { response: 'organizer' } });
+  assert.deepStrictEqual([allDay.start, allDay.end], [{ date: '2026-12-10' }, { date: '2026-12-12' }], 'all day: dates, end exclusive like Google');
+  assert.deepStrictEqual(allDay.attendees, [], 'an event with only you has no attendee list');
+  assert.ok(!('recurringEventId' in allDay) && !('hangoutLink' in allDay));
+  assert.strictEqual(Sources.outlookEvent(outlook, { id: 'x', isCancelled: true, start: {}, end: {} }).status, 'cancelled');
+}

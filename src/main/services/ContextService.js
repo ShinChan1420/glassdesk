@@ -52,11 +52,11 @@ function createContextService({ storage, assemble, now = () => Date.now(), newId
   }
 
   // JSON and Markdown from one view of the record. share: what the reader may see (an agent's permissions);
-  // a person's own preview passes nothing and sees everything.
-  function exportFor(taskId, { share } = {}) {
+  // a person's own preview passes nothing and sees everything. focus: the part one stage needs (Handoff.contextFocus).
+  function exportFor(taskId, { share, focus = null } = {}) {
     const current = head(taskId);
     if (!current) throw new Model.ContextError('NOT_FOUND', 'This task has no context yet: refresh it first');
-    const json = Model.view(current.record, { revision: current.revision, now: now(), ...(share ? { share } : {}) });
+    const json = Model.view(current.record, { revision: current.revision, now: now(), focus, ...(share ? { share } : {}) });
     const safeTask = taskId.replace(/[^\w-]/g, '-');
     return { exportId: json.exportId, json, markdown: Model.markdown(json), fileName: `context-${safeTask}-r${current.revision}-${json.exportId.slice(4, 16)}.json` };
   }
@@ -70,6 +70,15 @@ function createContextService({ storage, assemble, now = () => Date.now(), newId
     const revision = storage.saveContextRevision(taskId, next, { author: `agent:${handoff.provider}`, summary: `${handoff.stage} result from ${handoff.by} (handoff ${handoff.id})`, baseRevision: current?.revision || 0, savedAt: at });
     return stamp({ revision, savedAt: at, author: `agent:${handoff.provider}`, record: next }, at);
   }
+  // A note from an assistant working through Claude Code's connection, added as its credited suggestion
+  function addNote(taskId, { section, text, by = 'Claude Code' }) {
+    const current = head(taskId);
+    if (!current) throw new Model.ContextError('NOT_FOUND', 'This task has no context yet: open it in Workmate Desk and refresh its Context first');
+    const at = now();
+    const next = Model.addNote(current.record, { section, text }, { now: at, id: `a:note:${crypto.randomUUID()}`, by });
+    const revision = storage.saveContextRevision(taskId, next, { author: `agent:${by}`, summary: `Note from ${by} in ${section}`, baseRevision: current.revision, savedAt: at });
+    return stamp({ revision, savedAt: at, author: `agent:${by}`, record: next }, at);
+  }
   // what changed in the context since a given revision (null when that revision is no longer kept)
   function changesSince(taskId, revision) {
     const current = head(taskId), old = revision ? storage.contextRevision(taskId, revision) : { record: Model.emptyRecord(taskId) };
@@ -77,7 +86,7 @@ function createContextService({ storage, assemble, now = () => Date.now(), newId
     return current.revision === revision ? [] : Model.diff(old.record, current.record);
   }
 
-  return { get, refresh, edit, history, restore, exportFor, appendAgentResult, changesSince };
+  return { get, refresh, edit, history, restore, exportFor, appendAgentResult, addNote, changesSince };
 }
 
 module.exports = { createContextService };

@@ -1,13 +1,7 @@
 // Asana: tasks, boards, sections, completing and moving tasks, comments, the Completed view and attachments.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
-/* eslint-disable no-unused-vars */
-import Urgency from '../models/urgency';
 import Sources from '../models/sources';
-import { codeOn, loadCode } from './code';
-import { loadMilestones } from '../models/milestones';
-import { state, api, render, latest, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from '../models/core';
-import { GMAIL, GRAPH, GCAL, escapeHtml } from '../api/endpoints';
-import { loadAll } from './boot';
+import { state, api, render, latest, toast, errorText, DAY, taskById, isJira, refreshAll } from '../models/core';
 import { loadTaskTime } from './everhour';
 import { JIRA_FIELDS, moveJira, openJira, transitionJira } from './jira';
 import { baseSubject, mailNotes } from './mail';
@@ -261,7 +255,7 @@ export async function reopenTask(gid) {
     if (state.taskDetail?.task?.gid === gid) state.taskDetail.task.completed = false;
     toast(`Reopened "${name}"`);
     if (state.boardSource !== 'my' && state.boardSource !== 'jira') loadBoard(state.boardSource); // back on the open board, in its section
-    loadAll(); // and back in My Tasks, Jira, Focus and Priority
+    refreshAll(); // and back in My Tasks, Jira, Focus and Priority
   } catch (error) { toast(`Couldn't reopen it: ${errorText(error)}`); }
   state.completing.delete(gid); render();
 }

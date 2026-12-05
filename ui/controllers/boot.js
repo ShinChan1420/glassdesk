@@ -1,12 +1,9 @@
-// Start-up, loading everything, notifications and appearance.
+// Start-up, loading everything, leaving Settings, new-item notices and appearance.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
-/* eslint-disable no-unused-vars */
-import Urgency from '../models/urgency';
 import Sources from '../models/sources';
 import { codeOn, loadCode } from './code';
-import { loadMilestones } from '../models/milestones';
-import { state, api, render, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from '../models/core';
-import { GMAIL, GRAPH, GCAL, escapeHtml } from '../api/endpoints';
+import { loadMilestones } from './milestones';
+import { state, api, render, toast, store, loadStore, errorText, accountOf, primaryGoogle, notify, setRefreshAll } from '../models/core';
 import { gotoTask, homeBoard, loadBoard, loadTasks, showTasks } from './asana';
 import { loadEvents } from './calendar';
 import { loadCases } from './cases';
@@ -16,12 +13,6 @@ import { gotoMail, heads, isNoise, loadEmails } from './mail';
 import { backgroundAnalyze, rescore } from './triage';
 
 // ---------- notices (Windows notifications) ----------
-export function notify(title, body, onClick) {
-  if (store.get('notify') === false) return;
-  const notification = new Notification(title, { body });
-  notification.onclick = () => { api.showWindow(); onClick(); };
-}
-
 // After each refresh: tasks and Jira issues newly assigned to me, and urgent unread mail not announced before.
 // The first run of each only records what exists, so you aren't flooded on day one.
 function noticeNew(storeKey, list, label) {
@@ -57,6 +48,13 @@ export async function loadAll() {
   if (state.view === 'tasks' && state.boardSource === 'my' && !state.pickedBoard && homeBoard() !== 'my') loadBoard(homeBoard());
   checkNotices();
   backgroundAnalyze();
+}
+setRefreshAll(loadAll);
+
+// leave Settings for the tab you opened it from (first-run setup lands on Mail)
+export function leaveSetup() {
+  state.view = state.backTo || 'mail'; state.fromSettings = false;
+  render(); loadAll();
 }
 
 // ---------- appearance ----------

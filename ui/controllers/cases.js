@@ -1,12 +1,7 @@
 // Salesforce Cases: lists, details, editing and new cases from email.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
-/* eslint-disable no-unused-vars */
-import Urgency from '../models/urgency';
 import Sources from '../models/sources';
-import { codeOn, loadCode } from './code';
-import { loadMilestones } from '../models/milestones';
-import { state, api, render, latest, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from '../models/core';
-import { GMAIL, GRAPH, GCAL, escapeHtml } from '../api/endpoints';
+import { state, api, render, latest, toast, errorText } from '../models/core';
 import { baseSubject, mailNotes } from './mail';
 
 // ---------- Salesforce Cases ----------

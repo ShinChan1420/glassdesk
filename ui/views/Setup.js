@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { state, api, render, store, toast, errorText, BusyButton, classNames, icons, providerName, openLink } from '../models/core';
-import { leaveSetup, setTheme, applyTheme, setMuted, rescore, contrast as contrastOf, parseColor } from '../controllers/data';
+import { setTheme, applyTheme, setMuted, rescore, contrast as contrastOf, parseColor } from '../controllers/data';
 import { DEFAULT_TEMPLATES, taskTemplates, taskActions, forgetHost, HOST_NAME, connectedHosts, CODE_DAYS, RUN_COUNTS, codeDays, runsPerSource, watched, setWatched, codeSources } from '../controllers/code';
-import { milestoneBoards, setMilestoneBoards, asanaProjects } from '../models/milestones';
+import { milestoneBoards, setMilestoneBoards, asanaProjects } from '../controllers/milestones';
 import { Card, Status } from './shared';
-import { AiAssistants, AiRouting, AiPermissions, HandoffRules } from './AiSettings';
+import { AiAssistants, AiRouting, AiPermissions, HandoffRules, HandoffChecks } from './AiSettings';
 import { AutomationsSettings } from './Automations';
-import SetupWizard from './SetupWizard';
 
 const IS_WINDOWS = typeof api.platform !== 'string' || api.platform === 'win32'; // the sample app in a browser counts as Windows
 
@@ -63,7 +62,7 @@ function Accounts({ only = null } = {}) {
   const googleConfig = state.config.google, microsoftConfig = state.config.microsoft, list = state.config.accounts.filter((account) => !only || account.provider === only);
   const shows = (provider) => !only || only === provider;
   const title = only ? `${providerName(only)} accounts` : 'Mail accounts';
-  const subtitle = { google: 'Sign in with Google: Workspace or personal Gmail. Calendar comes from your first Gmail account.', microsoft: 'Sign in with Microsoft: Outlook or Microsoft 365.' }[only] || 'Gmail and Outlook in one inbox, as many accounts as you like. Calendar comes from your first Gmail account.';
+  const subtitle = { google: 'Sign in with Google: Workspace or personal Gmail. Calendar comes from your first Gmail account.', microsoft: 'Sign in with Microsoft: Outlook or Microsoft 365. Its calendar shows too (read-only).' }[only] || 'Gmail and Outlook in one inbox, as many accounts as you like. The calendar shows your first Gmail account\'s and every Outlook account\'s (read-only).';
   const remove = async (id) => {
     state.config = await api.accountRemove(id);
     state.emails = state.emails.filter((email) => email.accountId !== id); delete state.mailNext[id];
@@ -382,7 +381,7 @@ const SECTIONS = [
   ['email', 'Email', () => <><Accounts /><MailSettings /></>],
   ['tasks', 'Tasks', () => <><Asana /><Jira /><Salesforce /><CalendarMilestones /></>],
   ['code', 'Code', () => <><GitHub /><Bitbucket /><AzureDevOps /><CodeWatch /><PullRequestTasks /></>],
-  ['ai', 'AI assistants', () => <><AiAssistants /><AiRouting /><AiPermissions /><HandoffRules /><McpConnection /></>],
+  ['ai', 'AI assistants', () => <><AiAssistants /><AiRouting /><AiPermissions /><HandoffRules /><HandoffChecks /><McpConnection /></>],
   ['automations', 'Automations', () => <AutomationsSettings />],
   ['time', 'Time tracking', () => <Everhour />],
   ['general', 'App general', () => <><General /><TeamShare /></>],
@@ -404,7 +403,6 @@ function MoreBelow({ box: scrollBoxRef }) {
 
 export default function Setup() {
   const scrollBoxRef = useRef(null);
-  if (!state.fromSettings) return <SetupWizard />; // first run: a step-by-step wizard
   const currentSection = SECTIONS.find(([sectionKey]) => sectionKey === state.setupTab) || SECTIONS[0];
   const Body = currentSection[2];
   return <section className="setup" key={currentSection[0]} ref={scrollBoxRef}>

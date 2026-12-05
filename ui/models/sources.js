@@ -38,6 +38,31 @@
     });
   }
 
+  // An Outlook calendar event (Graph calendarView, asked for in UTC) in the shape of a Google Calendar event, so the
+  // calendar, triage ("a meeting soon with…"), hiding and routine filters treat both alike.
+  const OUTLOOK_RESPONSE = { accepted: 'accepted', organizer: 'accepted', declined: 'declined', tentativelyAccepted: 'tentative', notResponded: 'needsAction', none: 'needsAction' };
+  const utc = (dateTime) => (dateTime ? `${String(dateTime).replace(/(\.\d{3})\d*$/, '$1').replace(/Z?$/, '')}Z` : null);
+  function outlookEvent(account, event) {
+    const me = String(account.email || '').toLowerCase();
+    const person = (entry, responseStatus) => ({ email: String(entry?.emailAddress?.address || '').toLowerCase(), displayName: entry?.emailAddress?.name || '', responseStatus, self: String(entry?.emailAddress?.address || '').toLowerCase() === me });
+    const attendees = (event.attendees || []).map((attendee) => person(attendee, OUTLOOK_RESPONSE[attendee.status?.response] || 'needsAction'));
+    if (event.organizer && !attendees.some((attendee) => attendee.email === String(event.organizer.emailAddress?.address || '').toLowerCase())) attendees.unshift(person(event.organizer, 'accepted'));
+    // your own answer is on the event itself: make sure there's a "self" attendee carrying it (declined meetings are dimmed)
+    const mine = OUTLOOK_RESPONSE[event.responseStatus?.response];
+    const self = attendees.find((attendee) => attendee.self);
+    if (self && mine) self.responseStatus = mine; else if (!self && mine) attendees.push({ email: me, displayName: '', responseStatus: mine, self: true });
+    const day = (dateTime) => String(dateTime || '').slice(0, 10);
+    return {
+      id: `outlook:${event.id}`, provider: 'microsoft', accountId: account.id, status: event.isCancelled ? 'cancelled' : 'confirmed',
+      summary: event.subject || '(no title)', description: event.bodyPreview || '', location: event.location?.displayName || '',
+      start: event.isAllDay ? { date: day(event.start?.dateTime) } : { dateTime: utc(event.start?.dateTime) },
+      end: event.isAllDay ? { date: day(event.end?.dateTime) } : { dateTime: utc(event.end?.dateTime) },
+      ...(event.seriesMasterId ? { recurringEventId: `outlook:${event.seriesMasterId}` } : {}),
+      attendees: attendees.length > 1 || attendees.some((attendee) => !attendee.self) ? attendees : [],
+      ...(event.onlineMeeting?.joinUrl ? { hangoutLink: event.onlineMeeting.joinUrl } : {}), htmlLink: event.webLink || 'https://outlook.office.com/calendar/',
+    };
+  }
+
   // a Jira issue in the shape of an Asana task, so Focus, calendar, linking and the AI treat both alike
   function jiraTask(site, issue) {
     const fields = issue.fields || {};
@@ -217,7 +242,7 @@
 
   const api = {
     needsRelist, nextBatch, fillTemplate, asanaHtml, atlassianWithLinks,
-    mailKey, gmailEmail, outlookEmail, outlookLabels, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
+    mailKey, gmailEmail, outlookEmail, outlookLabels, outlookEvent, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
     PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
   };
   if (typeof module !== 'undefined') module.exports = api; else root.Sources = api;

@@ -1,8 +1,10 @@
 // The Code tab: pull requests, pipeline runs and issues from GitHub, Bitbucket and Azure DevOps.
 import Sources from '../models/sources';
 import Urgency from '../models/urgency';
-import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira } from '../models/core';
-import { notify, gotoTask, htmlLines, escapeHtml } from './data';
+import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira, notify } from '../models/core';
+import { gotoTask } from './asana';
+import { htmlLines } from './jira';
+import { escapeHtml } from '../api/endpoints';
 import { codeEvents } from './automation-events';
 
 export const HOST_NAME = { github: 'GitHub', bitbucket: 'Bitbucket', azure: 'Azure DevOps' };

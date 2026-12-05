@@ -11,6 +11,7 @@ import Cases from './Cases';
 import Code from './Code';
 import { codeOn, showCode, closeCodeItem } from '../controllers/code';
 import Setup from './Setup';
+import SetupWizard from './SetupWizard';
 import { Clock, Check, FocusItem, LevelChip, LevelSelect } from './shared';
 
 let booted = false; // React runs effects twice in development; start once
@@ -48,7 +49,7 @@ export default function App() {
 
   if (!state.config) return null;
   const widget = state.ui.widget && state.view !== 'setup';
-  const View = { priority: Priority, mail: Mail, calendar: Calendar, tasks: Tasks, cases: Cases, code: Code, setup: Setup }[state.view] || Mail;
+  const View = { priority: Priority, mail: Mail, calendar: Calendar, tasks: Tasks, cases: Cases, code: Code, setup: state.fromSettings ? Setup : SetupWizard }[state.view] || Mail;
   return <>
     <header className="titlebar"><Titlebar /></header>
     <main id="app"><Guard key={widget ? 'widget' : state.view}>{widget ? <Widget /> : <View />}</Guard></main>

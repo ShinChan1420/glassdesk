@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import Urgency from '../models/urgency';
 import { state, api, render, store, hue, classNames, icons, key, sameDay, formatTime, htmlToText, allTasks, isJira, dueClass, dueLabel, openLink, DAY } from '../models/core';
-import { loadMilestones, milestoneState } from '../models/milestones';
-import { calendarGrid, itemsByDay, rangeTasks, hideTask, isHiddenTask, startOfDay, boardsOf, setCalendarMonth, setHidden, isHiddenEvent, declined, eventStart, eventEnd, gotoTask, showTasks } from '../controllers/data';
+import { loadMilestones, milestoneState } from '../controllers/milestones';
+import { calendarGrid, itemsByDay, rangeTasks, hideTask, isHiddenTask, startOfDay, boardsOf, setCalendarMonth, setHidden, isHiddenEvent, declined, eventStart, eventEnd, gotoTask, showTasks, outlookWithoutCalendar } from '../controllers/data';
 import { Resizer, TaskRow, MiniMail, RelatedMail } from './shared';
 
 const pick = (calendarItem, dayKey) => (clickEvent) => {
@@ -95,8 +95,10 @@ export default function Calendar() {
   const undated = allTasks().filter((task) => !Urgency.dueDate(task)).length;
   const milestoneAlerts = (state.milestones?.list || []).filter((milestone) => ['Overdue', 'Due this week'].includes(milestoneState(milestone))).length;
   const shift = (monthOffset) => setCalendarMonth(new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth() + monthOffset, 1));
+  const noCalendar = outlookWithoutCalendar();
   return <section className="cal">
     <div className="pane glass cal-main">
+      {!!noCalendar.length && <p className="muted small cal-note">{noCalendar.map((account) => account.email).join(', ')} {noCalendar.length > 1 ? 'were' : 'was'} connected before Outlook calendars were supported. Reconnect {noCalendar.length > 1 ? 'them' : 'it'} in Settings → Accounts to show {noCalendar.length > 1 ? 'their' : 'its'} calendar here.</p>}
       <div className="cal-head">
         <h2><b>{state.calendarMonth.toLocaleDateString([], { month: 'long' })}</b> {state.calendarMonth.getFullYear()}</h2>
         <span className="legend-help" title="Blue: calendar events · Tasks: one colour per project (white when it has no project besides ServiceOps), red edge once overdue · Bars: a task from its start to its due date · Purple ⬥: milestones" aria-label="Colour key">?</span>
@@ -157,13 +159,13 @@ function DayItem({ it: calendarItem }) {
       const tasks = Urgency.matchTasks({ subject: calendarEvent.summary || '', snippet: '' }, allTasks());
       detail = <div className="di-detail" onClick={keep}>
         {calendarEvent.location && <p>📍 {calendarEvent.location}</p>}
-        <div className="row">{calendarEvent.hangoutLink && <button className="btn tiny" onClick={openLink(calendarEvent.hangoutLink)}>Join Meet</button>}
-          <button className="btn tiny ghost" onClick={openLink(calendarEvent.htmlLink)}>{icons.externalLink}Google Calendar</button></div>
+        <div className="row">{calendarEvent.hangoutLink && <button className="btn tiny" onClick={openLink(calendarEvent.hangoutLink)}>{calendarEvent.provider === 'microsoft' ? 'Join meeting' : 'Join Meet'}</button>}
+          <button className="btn tiny ghost" onClick={openLink(calendarEvent.htmlLink)}>{icons.externalLink}{calendarEvent.provider === 'microsoft' ? 'Outlook' : 'Google Calendar'}</button></div>
         <div className="row">{isHiddenEvent(calendarEvent)
           ? <button className="btn tiny ghost" onClick={withoutCollapsing(() => setHidden({ ids: state.hiddenEvents.ids.filter((hiddenId) => hiddenId !== calendarEvent.id), series: state.hiddenEvents.series.filter((hiddenSeriesId) => hiddenSeriesId !== (calendarEvent.recurringEventId || '')) }, 'Event shown again'))}>Unhide</button>
           : <><button className="btn tiny ghost" onClick={withoutCollapsing(() => setHidden({ ids: [...state.hiddenEvents.ids, calendarEvent.id] }, 'Event hidden in Workmate Desk'))}>Hide this event</button>
             {calendarEvent.recurringEventId && <button className="btn tiny ghost" onClick={withoutCollapsing(() => setHidden({ series: [...state.hiddenEvents.series, calendarEvent.recurringEventId] }, 'Series hidden in Workmate Desk'))}>Hide whole series</button>}</>}
-          <span className="muted hint-sm">Only in Workmate Desk. Your Google Calendar is not changed.</span></div>
+          <span className="muted hint-sm">Only in Workmate Desk. Your {calendarEvent.provider === 'microsoft' ? 'Outlook' : 'Google'} calendar is not changed.</span></div>
         {!!attendees.length && <><div className="sub">{attendees.length} guests</div><p className="muted">{attendees.slice(0, 8).map((attendee) => attendee.displayName || attendee.email).join(', ')}{attendees.length > 8 ? '…' : ''}</p></>}
         {calendarEvent.description && <p className="desc">{htmlToText(calendarEvent.description).slice(0, 600)}</p>}
         {!!mails.length && <><div className="sub">Recent mail from guests</div>{mails.map((email) => <MiniMail key={email.key} email={email} />)}</>}

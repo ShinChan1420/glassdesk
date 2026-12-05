@@ -85,6 +85,7 @@ class App {
     this.handoffs = createHandoffService({
       storage: database, context: this.context, ai: this.ai, contextIdOf, taskFolder: (contextId, title) => this.taskFolders.forTask(contextId, title), watch: TaskFolders.watch,
       getRules: () => config.data.handoffRules || Handoff.DEFAULT_RULES,
+      getChecks: () => config.data.handoffChecks || [],
       notify: (record) => {
         this.window.send('handoff:changed', { id: record.id, taskGid: record.taskGid, status: record.status });
         // a handoff an automation started: its completion record (and anything set to follow it) is the engine's call
@@ -126,6 +127,7 @@ class App {
       authorize: (request) => approvals.ask(request),
       audit: (entry) => this.claudeCode.recordAudit(entry),
       taskContext: (taskId, share) => (this.context.get(taskId) ? this.context.exportFor(taskId, { share }).markdown : null),
+      addContextNote: (taskId, note) => this.context.addNote(taskId, { ...note, by: 'Claude Code' }),
       automations: { list: (...args) => this.automations.list(...args), start: (...args) => this.automations.start(...args), run: (...args) => this.automations.run(...args), cancel: (...args) => this.automations.cancel(...args) },
       automationApi: { handle: (...args) => this.automationApi.handle(...args) },
       notify: (channel, data) => { if (channel === 'open-task') this.window.bringForward(); this.window.send(channel, data); },

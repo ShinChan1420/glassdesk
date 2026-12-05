@@ -1,23 +1,31 @@
 // Mail accounts: as many Gmail and Outlook (Microsoft Graph) mailboxes as you like, each with its own sign-in. The app
 // asks Gmail to read and change labels (mark as read) and Graph for Mail.ReadWrite (to set isRead): neither can send or
-// delete mail. Calendar access is read-only.
+// delete mail. Calendar access is read-only (Google Calendar, and Outlook calendars through Graph's Calendars.Read).
 const ServiceConnector = require('../../interfaces/ServiceConnector');
 const OAuth = require('../../util/OAuth');
 
 const GOOGLE_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/calendar.readonly'].join(' ');
-const MICROSOFT_SCOPES = 'openid email offline_access User.Read Mail.ReadWrite';
+const MICROSOFT_SCOPES = 'openid email offline_access User.Read Mail.ReadWrite Calendars.Read';
+// Outlook accounts signed in before calendars were supported granted only these. A refresh may not ask for more than
+// was granted, so they keep refreshing with these (mail keeps working) until you reconnect them for the calendar.
+const MICROSOFT_MAIL_SCOPES = 'openid email offline_access User.Read Mail.ReadWrite';
 // each account may only reach its own provider's API
 const MAIL_HOSTS = { google: /^[a-z0-9-]+\.googleapis\.com$/i, microsoft: /^graph\.microsoft\.com$/i };
 const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft' };
 
 class MailAccounts extends ServiceConnector {
+  // may this account's calendar be read? (Google: the first Gmail account's; Outlook: once it granted Calendars.Read)
+  static canReadCalendar(account) {
+    const scope = String(account?.scope || '');
+    return account?.provider === 'google' ? /calendar/i.test(scope) : account?.provider === 'microsoft' && /Calendars\.Read/i.test(scope);
+  }
   #account(id) { return this.config.accounts.find((account) => account.id === id) || (() => { throw new Error('That mail account is no longer connected'); })(); }
   #microsoftLogin() { return `https://login.microsoftonline.com/${this.config.microsoft?.tenant || 'common'}/oauth2/v2.0`; }
 
   #refresh(account) {
     switch (account.provider) {
       case 'google': return OAuth.tokenPost('https://oauth2.googleapis.com/token', { client_id: this.config.google.clientId, client_secret: this.decrypt(this.config.google.secret), refresh_token: this.decrypt(account.refresh), grant_type: 'refresh_token' }, account.email);
-      case 'microsoft': return OAuth.tokenPost(`${this.#microsoftLogin()}/token`, { client_id: this.config.microsoft.clientId, refresh_token: this.decrypt(account.refresh), grant_type: 'refresh_token', scope: MICROSOFT_SCOPES }, account.email);
+      case 'microsoft': return OAuth.tokenPost(`${this.#microsoftLogin()}/token`, { client_id: this.config.microsoft.clientId, refresh_token: this.decrypt(account.refresh), grant_type: 'refresh_token', scope: MailAccounts.canReadCalendar(account) ? MICROSOFT_SCOPES : MICROSOFT_MAIL_SCOPES }, account.email);
       default: throw new Error(`Unknown mail provider ${account.provider}`);
     }
   }

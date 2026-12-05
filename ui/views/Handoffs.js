@@ -39,6 +39,9 @@ function Handoff({ gid, record }) {
     {record.status === 'conflict' && <div className="ctx-box"><b>The context changed while it worked</b>, so its result wasn't added:
       <ul className="steps">{record.conflict.changes.map((change, index) => <li key={index}>{change.change} {change.origin === 'human' ? 'by you' : 'by an assistant'}: {change.text}</li>)}</ul>
       <div className="row end"><button className="btn tiny ghost" onClick={() => resolveConflict(gid, record.id, 'reject')}>Drop it</button><button className="btn tiny" onClick={() => resolveConflict(gid, record.id, 'apply')}>Add it beside the changes</button></div></div>}
+    {record.appChecks && <div className="ctx-box"><span className="muted small">{record.appChecks.status === 'running' ? 'Workmate Desk is running your checks…' : 'Workmate Desk ran your checks:'}</span>
+      {record.appChecks.results.map((check, index) => <div key={index} className="row" style={{ marginTop: 2 }} title={check.output || ''}>
+        <span><span className={classNames('chip', check.result === 'passed' ? 'green' : 'red')}>{check.result === 'passed' ? 'passed' : check.timedOut ? 'timed out' : `failed · exit ${check.exitCode}`}</span> {check.name} <code className="muted small">{check.command}</code></span></div>)}</div>}
     {next && <div className={classNames('ctx-box', next.status === 'blocked' && 'warn')}>
       <span className="muted small">{next.explanation}</span>
       {next.status === 'waiting-approval' && <div className="row"><span>Next: <b>{next.stage}</b>{next.recipient ? ` by ${next.recipient}` : ''}{next.note ? ` (${next.note})` : ''}</span>

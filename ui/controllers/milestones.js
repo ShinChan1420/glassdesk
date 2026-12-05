@@ -1,7 +1,7 @@
 // Milestones for the calendar: Asana milestone tasks on your boards, Jira versions of your issues' projects, GitHub milestones of your repositories.
-import { state, api, render, toast, store, errorText, pool, key, DAY } from './core';
-import { asanaAll } from '../controllers/data';
-import { watched, githubAll } from '../controllers/code';
+import { state, api, render, toast, store, errorText, pool, key, DAY } from '../models/core';
+import { asanaAll } from './asana';
+import { watched, githubAll } from './code';
 
 const RECENT_DAYS = 30;
 const recentlyDone = (date) => date && Date.now() - new Date(date) < RECENT_DAYS * DAY;

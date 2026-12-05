@@ -233,6 +233,30 @@ export function HandoffRules() {
   </Card>;
 }
 
+// ---------- your own checks: what Workmate Desk runs itself before trusting "every check passed" ----------
+export function HandoffChecks() {
+  const [loaded, setLoaded] = useState(null);
+  const [draft, setDraft] = useState(null);
+  useEffect(() => { api.handoffRules().then((data) => { setLoaded(data); setDraft(data.checks || []); }).catch((error) => toast(errorText(error))); }, []);
+  if (!connected().length || !draft) return null;
+  const change = (index, patch) => setDraft(draft.map((check, position) => (position === index ? { ...check, ...patch } : check)));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(loaded.checks || []);
+  return <Card badge="✓" badgeClassName="ai" title="Checks Workmate Desk runs" subtitle="After an implement stage returns, before any rule moves on">
+    <p className="hint">An assistant's "every check passed" is its own claim. These commands are yours: Workmate Desk runs each one in the stage's work folder and goes by its exit code. A rule's "every check passed" then needs these to pass too, and the next stage is told their results. They run the code the assistant wrote, on this computer, through your shell. No assistant can add, change or skip one.</p>
+    {draft.map((check, index) => <div key={index} className="perm rule-when">
+      <input className="field" style={{ maxWidth: 160 }} value={check.name} placeholder="Name, e.g. Tests" onChange={(changeEvent) => change(index, { name: changeEvent.target.value })} />
+      <input className="field" style={{ flex: 1, fontFamily: 'var(--mono, monospace)' }} value={check.command} placeholder="Command, e.g. npm test" spellCheck="false" onChange={(changeEvent) => change(index, { command: changeEvent.target.value })} />
+      <button className="btn tiny ghost" onClick={() => setDraft(draft.filter((_check, position) => position !== index))}>Remove</button></div>)}
+    {!draft.length && <p className="muted small">No checks yet: rules go by what the assistant reports.</p>}
+    <div className="row">
+      <button className="btn tiny ghost" disabled={draft.length >= (loaded.maxChecks || 10)} onClick={() => setDraft([...draft, { name: '', command: '' }])}>Add check</button>
+      <span />
+      {dirty && <button className="btn tiny ghost" onClick={() => setDraft(loaded.checks || [])}>Undo changes</button>}
+      <BusyButton className="btn tiny primary" busy="Saving…" disabled={!dirty} onClick={async () => { const saved = await api.handoffSetChecks(draft); setLoaded({ ...loaded, checks: saved.checks }); setDraft(saved.checks); toast('Checks saved'); }}>Save checks</BusyButton>
+    </div>
+  </Card>;
+}
+
 // ---------- one task: which assistant "Work on this" opens ----------
 export function TaskAssistant({ taskId }) {
   if (!ai()?.connected) return null;

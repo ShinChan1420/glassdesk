@@ -6,7 +6,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Storage = require('../src/main/models/Database');
-const Model = require('../src/main/models/TaskContext');
 const { createAssembler } = require('../src/main/services/ContextAssembler');
 const { createContextService } = require('../src/main/services/ContextService');
 
@@ -210,4 +209,36 @@ test('Claude Code reads the stored context through get_task_context, only with t
   assert.match(noEmail.content[0].text, /1 linked email left out/);
   const noTasks = await start((kind) => kind !== 'tasks');
   assert.ok(noTasks.isError && /read your tasks/.test(noTasks.content[0].text));
+});
+
+test('Claude Code adds a note to a task\'s context through add_context_note: only after your yes, as its credited suggestion', async () => {
+  const bridgeLib = require('../src/main/api/BridgeServer');
+  const { service } = await makeService(makeWorld());
+  await service.refresh('asana:123');
+  const asked = [];
+  let answer = true;
+  const bridge = bridgeLib.create({ mail: async () => ({}), asana: async () => ({}), everhour: async () => ({}), getConfig: () => ({ links: {}, asana: {}, accounts: [] }), saveConfig: () => {}, notify: () => {},
+    allowed: () => true, authorize: async (request) => { asked.push(request); return answer; }, audit: () => {},
+    taskContext: (taskId, share) => (service.get(taskId) ? service.exportFor(taskId, { share }).markdown : null),
+    addContextNote: (taskId, note) => service.addNote(taskId, { ...note, by: 'Claude Code' }) });
+  const tool = async (name, args) => (await bridge.rpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result;
+  const before = service.get('asana:123').revision;
+
+  const added = await tool('add_context_note', { task: '123', section: 'verification', text: 'npm test: 42 passed (ran it just now)' });
+  assert.ok(!added.isError, added.content[0].text);
+  assert.match(asked[0].summary, /Add to the Verification of asana:123's context, as Claude Code's suggestion:\n\nnpm test: 42 passed/, 'you see exactly what would be added');
+  const record = service.get('asana:123');
+  assert.strictEqual(record.revision, before + 1);
+  const note = record.record.items.find((item) => item.text.startsWith('npm test'));
+  assert.deepStrictEqual([note.origin, note.provider, note.section, note.status], ['ai', 'Claude Code', 'verification', 'open']);
+  assert.match((await tool('get_task_context', { task: '123' })).content[0].text, /npm test: 42 passed \(ran it just now\) \(suggested by Claude Code\)/, 'it reads back as a suggestion, inside the fence');
+
+  answer = false;
+  const declined = await tool('add_context_note', { task: '123', section: 'progress', text: 'Did a thing' });
+  assert.ok(declined.isError && /declined/.test(declined.content[0].text));
+  assert.strictEqual(service.get('asana:123').revision, before + 1, 'a declined note changes nothing');
+  const wrong = await tool('add_context_note', { task: '123', section: 'feelings', text: 'x' });
+  assert.ok(wrong.isError && /section must be one of/.test(wrong.content[0].text));
+  answer = true;
+  assert.ok((await tool('add_context_note', { task: '999', section: 'progress', text: 'x' })).isError, 'a task with no context yet is refused');
 });

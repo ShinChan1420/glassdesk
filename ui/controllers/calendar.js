@@ -1,19 +1,15 @@
-// Calendar: Google Calendar events, hidden events and routine meetings.
+// Calendar: Google Calendar and Outlook calendar events, hidden events and routine meetings.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
-/* eslint-disable no-unused-vars */
 import Urgency from '../models/urgency';
 import Sources from '../models/sources';
-import { codeOn, loadCode } from './code';
-import { loadMilestones } from '../models/milestones';
-import { state, api, render, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from '../models/core';
-import { GMAIL, GRAPH, GCAL, escapeHtml } from '../api/endpoints';
-
+import { state, api, render, toast, store, errorText, DAY, key, allTasks, primaryGoogle } from '../models/core';
+import { GCAL, GRAPH } from '../api/endpoints';
 
 // ---------- calendar ----------
 export const eventStart = (calendarEvent) => new Date(calendarEvent.start.dateTime || calendarEvent.start.date + 'T00:00:00');
 export const eventEnd = (calendarEvent) => new Date(calendarEvent.end.dateTime || calendarEvent.end.date + 'T00:00:00');
 export const declined = (calendarEvent) => calendarEvent.attendees?.some((attendee) => attendee.self && attendee.responseStatus === 'declined');
-// events hidden in Workmate Desk (by single event or whole recurring series); Google Calendar is never changed
+// events hidden in Workmate Desk (by single event or whole recurring series); your calendars are never changed
 export const isHiddenEvent = (calendarEvent) => state.hiddenEvents.ids.includes(calendarEvent.id) || (!!calendarEvent.recurringEventId && state.hiddenEvents.series.includes(calendarEvent.recurringEventId));
 // hiding a task only takes it off the calendar
 export const isHiddenTask = (gid) => (state.hiddenTasks || []).includes(gid);
@@ -44,12 +40,41 @@ function calendarRange() {
   return [from, to];
 }
 
-export async function loadEvents() {
-  const account = primaryGoogle();
-  if (!account) { state.events = []; return; }
-  const [from, to] = calendarRange();
+// which calendars are read: the first Gmail account's, and every Outlook account that allowed calendar access
+export const calendarAccounts = () => {
+  const google = primaryGoogle();
+  return [...(google ? [google] : []), ...state.config.accounts.filter((account) => account.provider === 'microsoft' && account.canReadCalendar)];
+};
+// Outlook accounts signed in before calendars were supported: reconnecting one adds its calendar
+export const outlookWithoutCalendar = () => state.config.accounts.filter((account) => account.provider === 'microsoft' && !account.canReadCalendar);
+
+async function googleEvents(account, from, to) {
   const response = await api.mail(account.id, `${GCAL}?singleEvents=true&orderBy=startTime&maxResults=250&timeMin=${from.toISOString()}&timeMax=${to.toISOString()}`);
-  state.events = (response.items || []).filter((calendarEvent) => calendarEvent.status !== 'cancelled');
+  return (response.items || []).map((calendarEvent) => ({ ...calendarEvent, provider: 'google', accountId: account.id }));
+}
+// Graph expands recurring series in calendarView; times come back in UTC, as asked, and pages are followed to 500 events
+async function outlookEvents(account, from, to) {
+  const select = 'id,subject,bodyPreview,start,end,isAllDay,isCancelled,location,attendees,organizer,responseStatus,seriesMasterId,webLink,onlineMeeting';
+  const options = { headers: { Prefer: 'outlook.timezone="UTC"' } };
+  const events = [];
+  for (let url = `${GRAPH}/calendarView?startDateTime=${from.toISOString()}&endDateTime=${to.toISOString()}&$top=250&$orderby=start/dateTime&$select=${select}`; url && events.length < 500;) {
+    const page = await api.mail(account.id, url, options);
+    events.push(...(page.value || []).map((event) => Sources.outlookEvent(account, event)));
+    url = page['@odata.nextLink'] || null;
+  }
+  return events;
+}
+
+export async function loadEvents() {
+  const accounts = calendarAccounts();
+  if (!accounts.length) { state.events = []; return; }
+  const [from, to] = calendarRange();
+  // one calendar failing leaves the others on screen, with a message naming it
+  const results = await Promise.allSettled(accounts.map((account) => (account.provider === 'microsoft' ? outlookEvents : googleEvents)(account, from, to)));
+  results.forEach((result, index) => { if (result.status === 'rejected') toast(`${accounts[index].email} calendar: ${errorText(result.reason)}`); });
+  state.events = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+    .filter((calendarEvent) => calendarEvent.status !== 'cancelled')
+    .sort((first, second) => eventStart(first) - eventStart(second));
 }
 
 export async function setCalendarMonth(month, day) {

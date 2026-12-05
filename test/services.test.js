@@ -59,6 +59,14 @@ global.fetch = async (url, requestOptions = {}) => {
   assert.deepStrictEqual(api.map((call) => call.authorization), ['Bearer tok-ga', 'Bearer tok-gb', 'Bearer tok-m1']);
   assert.strictEqual(calls.find((call) => call.url.includes('microsoftonline')).body.client_id, 'mid');
   assert.strictEqual(config.accounts[2].refresh, 'E(m2)', 'Microsoft rotates refresh tokens: keep the new one');
+  // an Outlook account signed in before calendars were supported refreshes with the scopes it granted, so its mail keeps working
+  const microsoftRefresh = calls.find((call) => call.url.includes('microsoftonline')).body;
+  assert.ok(/Mail\.ReadWrite/.test(microsoftRefresh.scope) && !/Calendars/.test(microsoftRefresh.scope), microsoftRefresh.scope);
+  config.accounts.push({ id: 'microsoft:b@acme.com', provider: 'microsoft', email: 'b@acme.com', refresh: 'E(m3)', scope: 'openid email https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Calendars.Read' });
+  calls = [];
+  await services.mailFetch('microsoft:b@acme.com', 'https://graph.microsoft.com/v1.0/me/calendarView');
+  assert.match(calls.find((call) => call.url.includes('microsoftonline')).body.scope, /Calendars\.Read/, 'one that granted the calendar keeps it');
+  config.accounts.pop();
   assert.ok(saved > 0);
 
   // the cached token is reused; a 401 refreshes once and retries
@@ -130,6 +138,28 @@ global.fetch = async (url, requestOptions = {}) => {
   services.disconnectSalesforce();
   assert.deepStrictEqual(config.salesforce, { clientId: 'ck', loginUrl: 'https://login.salesforce.com' });
   await assert.rejects(services.salesforceFetch('/query?q=x'), /not connected/);
+
+  // ---------- Claude Code's get_calendar: Google and Outlook merged by start time ----------
+  {
+    const WorkspaceReader = require('../src/main/services/WorkspaceReader');
+    const soon = (hours) => new Date(Date.now() + hours * 3600000).toISOString();
+    const asked = [];
+    const reader = new WorkspaceReader({ getConfig: () => ({ accounts: [
+      { id: 'google:a@acme.com', provider: 'google', email: 'a@acme.com', scope: 'https://www.googleapis.com/auth/calendar.readonly' },
+      { id: 'microsoft:a@acme.com', provider: 'microsoft', email: 'a@acme.com', scope: 'Mail.ReadWrite Calendars.Read' },
+      { id: 'microsoft:old@acme.com', provider: 'microsoft', email: 'old@acme.com', scope: 'Mail.ReadWrite' } ] }),
+    mail: async (id, url, options) => {
+      asked.push([id, options?.headers?.Prefer || '']);
+      if (id.startsWith('google')) return { items: [{ id: 'g1', summary: 'Standup', start: { dateTime: soon(5) }, end: { dateTime: soon(6) }, recurringEventId: 's' }] };
+      return { value: [{ id: 'o1', subject: 'Budget review', isAllDay: false, start: { dateTime: soon(2).replace('Z', '0000') }, end: { dateTime: soon(3).replace('Z', '0000') }, organizer: { emailAddress: { name: 'Priya', address: 'p@acme.com' } }, responseStatus: { response: 'accepted' } }] };
+    } });
+    const text = await reader.getCalendar({ days: 2 });
+    const lines = text.split('\n');
+    assert.match(lines[0], /Budget review — with Priya \[Outlook a@acme\.com\]$/, 'the earlier Outlook meeting comes first, with whose calendar it is');
+    assert.match(lines[1], /Standup \(recurring\) \[Google\]$/);
+    assert.deepStrictEqual(asked.map(([id]) => id).sort(), ['google:a@acme.com', 'microsoft:a@acme.com'], 'an Outlook account without calendar access is not asked');
+    assert.strictEqual(asked.find(([id]) => id.startsWith('microsoft'))[1], 'outlook.timezone="UTC"');
+  }
 
   console.log('services tests passed');
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -21,11 +21,11 @@ class BridgeServer {
   }
 
   // Everything the bridge needs, built from the app's services. deps: mail, asana, everhour, getConfig, saveConfig,
-  // notify, allowed, authorize, audit, taskContext, automations, automationApi (see McpApi and WorkspaceReader)
-  static create({ mail, asana, everhour, getConfig, saveConfig, notify = () => {}, allowed, authorize, audit, taskContext, automations = null, automationApi = null }) {
+  // notify, allowed, authorize, audit, taskContext, addContextNote, automations, automationApi (see McpApi and WorkspaceReader)
+  static create({ mail, asana, everhour, getConfig, saveConfig, notify = () => {}, allowed, authorize, audit, taskContext, addContextNote = null, automations = null, automationApi = null }) {
     const reader = new WorkspaceReader({ mail, asana, everhour, getConfig, saveConfig, notify, allowed });
     const timer = new EverhourTimer({ everhour, getConfig, notify });
-    const mcp = new McpApi({ reader, timer, taskContext, allowed, authorize, audit, automations });
+    const mcp = new McpApi({ reader, timer, taskContext, addContextNote, allowed, authorize, audit, automations });
     const dock = new DockApi({ timer, notify });
     return new BridgeServer({ mcp, dock, automationApi, reader, timer });
   }

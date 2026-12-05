@@ -1,13 +1,6 @@
 // Everhour: the running timer and time logged per task.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
-/* eslint-disable no-unused-vars */
-import Urgency from '../models/urgency';
-import Sources from '../models/sources';
-import { codeOn, loadCode } from './code';
-import { loadMilestones } from '../models/milestones';
-import { state, api, render, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from '../models/core';
-import { GMAIL, GRAPH, GCAL, escapeHtml } from '../api/endpoints';
-
+import { state, api, render, toast, errorText } from '../models/core';
 
 // ---------- Everhour timer ----------
 // Asana tasks are known to Everhour as "as:<asana gid>"

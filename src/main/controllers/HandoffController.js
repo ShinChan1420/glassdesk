@@ -23,6 +23,12 @@ class HandoffController extends IpcController {
     this.#config.save();
     return { rules: this.#rules() };
   }
+  #checks() { return this.#config.data.handoffChecks || []; }
+  #setChecks(checks) {
+    this.#config.data.handoffChecks = Handoff.cleanChecks(checks);
+    this.#config.save();
+    return { checks: this.#checks() };
+  }
   #testRule(facts) {
     return Handoff.matchRule(this.#rules(), { stage: String(facts?.stage), outcome: String(facts?.outcome), checksPassed: !!facts?.checksPassed, projects: [String(facts?.project || '')] }).explanation;
   }
@@ -43,7 +49,8 @@ class HandoffController extends IpcController {
       'handoff:cancel': (id) => view(handoffs.cancel(String(id))),
       'handoff:open': (id) => { const record = handoffs.get(String(id)); if (record) shell.openPath(record.folder); },
       'handoff:pickFolder': () => this.#pickFolder('Which folder may the reviewer read?'),
-      'handoff:rules': () => ({ rules: this.#rules(), defaults: Handoff.DEFAULT_RULES, maxAutomatic: Handoff.MAX_AUTOMATIC }),
+      'handoff:rules': () => ({ rules: this.#rules(), defaults: Handoff.DEFAULT_RULES, maxAutomatic: Handoff.MAX_AUTOMATIC, checks: this.#checks(), maxChecks: Handoff.MAX_CHECKS }),
+      'handoff:setChecks': (checks) => this.#setChecks(checks),
       'handoff:setRules': (rules) => this.#setRules(rules),
       'handoff:testRule': (facts) => this.#testRule(facts),
       'review:options': () => this.#review.reviewOptions(),

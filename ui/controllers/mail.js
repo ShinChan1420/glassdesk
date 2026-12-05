@@ -1,14 +1,14 @@
 // Mail: loading Gmail and Outlook inboxes, grouping, reading conversations, readable email colours and the conversation document.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
-/* eslint-disable no-unused-vars */
-import Urgency from '../models/urgency';
 import Sources from '../models/sources';
-import { codeOn, loadCode } from './code';
-import { loadMilestones } from '../models/milestones';
-import { state, api, render, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from '../models/core';
-import { GMAIL, GRAPH, GCAL, escapeHtml } from '../api/endpoints';
-import { aiKey, analyze, rescore } from './triage';
+import { state, api, render, toast, store, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, accountOf, providerName } from '../models/core';
+import { GMAIL, GRAPH, escapeHtml } from '../api/endpoints';
 import { mailEvents } from './automation-events';
+
+export const aiKey = (email) => `${email.key}:${email.id}`; // account + thread + newest message: a new reply means a fresh read
+// Triage (triage.js) scores mail and reads it with AI. It plugs itself in here, so mail.js doesn't import it back.
+let triage = { rescore: () => {}, analyze: () => {} };
+export const connectTriage = (hooks) => { triage = hooks; };
 
 // ---------- mail ----------
 
@@ -82,14 +82,14 @@ export async function loadEmails() {
   const most = Math.max(state.mailMax, ...state.config.accounts.map((account) => state.emails.filter((email) => email.accountId === account.id).length));
   const result = await fetchMail(Math.min(1000, most), {}, new Set());
   state.emails = result.emails; state.mailNext = result.next;
-  rescore(); // other loads are still running; every email must have its score before the next redraw
+  triage.rescore(); // other loads are still running; every email must have its score before the next redraw
   mailEvents(result.emails); // automations that start on new mail (only if one listens)
 }
 
 export async function loadMore() {
   const result = await fetchMail(50, state.mailNext, new Set(state.emails.map((email) => email.key)));
   state.emails = [...state.emails, ...result.emails].sort((firstEmail, secondEmail) => secondEmail.date - firstEmail.date); state.mailNext = { ...state.mailNext, ...result.next };
-  rescore(); render();
+  triage.rescore(); render();
 }
 
 const base64UrlToBase64 = (base64Url) => base64Url.replace(/-/g, '+').replace(/_/g, '/');
@@ -363,7 +363,7 @@ export const selectedEmail = () => state.emails.find((email) => email.key === st
 async function markRead(email) {
   if (!email.labelIds.includes('UNREAD') || !accountOf(email.accountId)?.canModify) return;
   email.labelIds = email.labelIds.filter((label) => label !== 'UNREAD'); // optimistic
-  rescore(); render();
+  triage.rescore(); render();
   const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
     if (email.provider === 'microsoft') {
@@ -371,7 +371,7 @@ async function markRead(email) {
       await Promise.all((response.value || []).map((message) => api.mail(email.accountId, `${GRAPH}/messages/${encodeURIComponent(message.id)}`, json('PATCH', { isRead: true }))));
     } else await api.mail(email.accountId, `${GMAIL}/threads/${email.threadId}/modify`, json('POST', { removeLabelIds: ['UNREAD'] }));
   } catch (error) {
-    email.labelIds.push('UNREAD'); rescore(); render();
+    email.labelIds.push('UNREAD'); triage.rescore(); render();
     toast(`Couldn't mark as read: ${errorText(error)}`);
   }
 }
@@ -381,7 +381,7 @@ export function openMail(emailKey) {
   state.selection = emailKey;
   render();
   const email = selectedEmail();
-  if (email) { analyze(email, false, 'auto'); groupOf(email).forEach(markRead); }
+  if (email) { triage.analyze(email, false, 'auto'); groupOf(email).forEach(markRead); }
 }
 
 export async function gotoMail(emailKey) {

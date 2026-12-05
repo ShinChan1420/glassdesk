@@ -1,13 +1,7 @@
 // Jira: issues assigned to you, shown as tasks; status transitions and comments.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
-/* eslint-disable no-unused-vars */
-import Urgency from '../models/urgency';
 import Sources from '../models/sources';
-import { codeOn, loadCode } from './code';
-import { loadMilestones } from '../models/milestones';
-import { state, api, render, latest, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from '../models/core';
-import { GMAIL, GRAPH, GCAL, escapeHtml } from '../api/endpoints';
-
+import { state, api, render, latest, toast, errorText, key } from '../models/core';
 
 // ---------- Jira (issues assigned to me, shown as tasks) ----------
 export const JIRA_FIELDS = ['summary', 'status', 'duedate', 'updated', 'project', 'assignee', 'priority'];

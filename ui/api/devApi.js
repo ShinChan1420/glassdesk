@@ -12,6 +12,7 @@ const AI_ACTIVITIES = {
 const aiProviders = {};
 let aiRouting = { version: 1, activities: { triage: { provider: 'claude', model: '', mode: 'auto', fallbacks: [{ provider: 'codex', model: '' }] }, planning: { provider: 'claude', model: '', mode: 'on-demand', fallbacks: [] }, implementation: { provider: 'claude', model: '', mode: 'on-demand', fallbacks: [] }, review: { provider: 'claude', model: '', mode: 'on-demand', fallbacks: [] } }, overrides: {} };
 const aiPermissions = {};
+let sampleChecks = [{ name: 'Tests', command: 'npm test' }];
 let sampleRules = [
   { id: 'plan-to-implement', enabled: true, name: 'Implement once the plan is done (asks you first)', when: { stage: 'plan', outcome: 'done', checks: 'any', project: '' }, then: { action: 'handoff', stage: 'implement', checkpoint: true } },
   { id: 'implement-to-review', enabled: true, name: 'Review work that is done with every check passed', when: { stage: 'implement', outcome: 'done', checks: 'all-passed', project: '' }, then: { action: 'handoff', stage: 'review', checkpoint: false } },
@@ -201,7 +202,8 @@ const known = {
   handoffInspect: (id, decision) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.status = decision; return ok(record); },
   handoffCancel: (id) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.status = 'cancelled'; return ok(record); },
   handoffCheck: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffResolve: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffOpen: () => ok(null), handoffPickFolder: () => ok('C:/code/web'),
-  handoffRules: () => ok({ rules: sampleRules, defaults: sampleRules, maxAutomatic: 4 }), handoffSetRules: (rules) => { sampleRules = rules; return ok({ rules }); },
+  handoffRules: () => ok({ rules: sampleRules, defaults: sampleRules, maxAutomatic: 4, checks: sampleChecks, maxChecks: 10 }), handoffSetRules: (rules) => { sampleRules = rules; return ok({ rules }); },
+  handoffSetChecks: (checks) => { sampleChecks = checks.map((check) => ({ name: check.name || check.command, command: check.command })); return ok({ checks: sampleChecks }); },
   // automations: one sample automation and an approval waiting, enough to show the screens
   automations: () => ok({ automations: sampleAutomations, settings: { paused: false, unattended: false }, blank: sampleAutomations[0],
     entryPoints: { manual: 'You, from Workmate Desk (Run now or Test)', schedule: 'A schedule on this computer', event: 'New mail or a pull request change', api: 'A local program with an API key you created', mcp: 'Claude Code through the Workmate Desk connection', agent: 'The verified result of another automation' },

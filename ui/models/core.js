@@ -78,6 +78,18 @@ export function toast(message) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { state.toastOn = false; render(); }, 5000);
 }
 
+// a Windows notification; clicking it brings the window forward and runs onClick
+export function notify(title, body, onClick) {
+  if (store.get('notify') === false) return;
+  const notification = new Notification(title, { body });
+  notification.onclick = () => { api.showWindow(); onClick(); };
+}
+
+// reload every source. boot.js says what that means (setRefreshAll), so a feature can ask for it without importing boot.js
+let refreshEverything = () => {};
+export const setRefreshAll = (reload) => { refreshEverything = reload; };
+export const refreshAll = () => refreshEverything();
+
 export const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 // a button that shows `busy` while its async onClick runs; errors become a toast

@@ -1,5 +1,6 @@
 // What the window may know about the settings: which services are connected and as whom, never a token or key.
 const AccountConnectors = require('../connector/AccountConnectors');
+const MailAccounts = require('../connector/accounts/MailAccounts');
 
 class PublicConfig {
   #config;
@@ -20,6 +21,7 @@ class PublicConfig {
       accounts: (config.accounts || []).map((account) => ({
         id: account.id, provider: account.provider, email: account.email, needsReconnect: !!account.needsReconnect,
         canModify: account.provider !== 'google' || (account.scope || '').includes('gmail.modify'),
+        canReadCalendar: MailAccounts.canReadCalendar(account),
       })),
       google: { clientId: config.google.clientId || '', hasSecret: !!config.google.secret },
       microsoft: { clientId: config.microsoft?.clientId || '', tenant: config.microsoft?.tenant || '' },

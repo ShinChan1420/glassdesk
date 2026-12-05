@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { state, api, render, store, toast, errorText, BusyButton, Avatar, classNames, icons, formatShortDate, openLink, allTasks, taskById } from '../models/core';
 import {
   HOST_NAME, CODE_VIEWS, interest, statusesOf, toggleInterest, shownStatuses, isShown, toggleShown, showAllStatuses, openCodeItem, gotoCode, selectedCodeItem, linkedOf, codeForTask, postCodeComment, setIssueStatus,
-  setCodeLinks, manualLinks, suggestedTasks, statusComment, commentOnTask, CLOSED_PR, mailForCode, codeForMail, codeDays, openCodeSettings, markAllRead, starredRepos, toggleStar, closeCodeItem,
+  setCodeLinks, manualLinks, suggestedTasks, statusComment, commentOnTask, CLOSED_PR, mailForCode, codeForMail, openCodeSettings, markAllRead, starredRepos, toggleStar, closeCodeItem,
 } from '../controllers/code';
 import { matchesQuery } from '../controllers/data';
-import { Resizer, CommentRow, Composer, TaskRow, MiniMail, RelatedMail } from './shared';
+import { Resizer, CommentRow, Composer, TaskRow, RelatedMail } from './shared';
 
 // red: needs you now · orange: soon or waiting on you · green: done · gray: everything else
 const STATUS_TONE = {
@@ -28,7 +28,7 @@ const ago = (date) => {
   return new Date(date).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
-// pull requests: what waits on you, what you made, everything else; runs and issues: one group per repository, starred first
+// one group per repository, starred first; open pull requests also put repositories that wait on you next, merged or closed ones fold away at the bottom
 // "reads 3 repositories: a, b, c" for one code host
 function readsLabel(host, names) {
   if (!names.length) return 'found no repositories for this token';
@@ -37,18 +37,26 @@ function readsLabel(host, names) {
   return `reads ${names.length} ${plural}: ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}`;
 }
 
+// a pull request's part for you: 0 waits for your review, 1 you made it, 2 you're on it some other way
+const prRole = (item) => (item.status === 'Review requested' && !item.mine ? 0 : item.mine ? 1 : 2);
+const ROLE_TAG = [['orange', 'Your review'], ['blue', 'Yours'], null];
+const updatedAt = (item) => +new Date(item.updated || item.created) || 0;
+
 function groupsFor(view, items) {
-  if (view === 'pr') return [
-    { id: 'pr:review', title: 'Waiting for your review', items: items.filter((item) => item.status === 'Review requested' && !item.mine) },
-    { id: 'pr:mine', title: 'Your pull requests', items: items.filter((item) => item.mine && !CLOSED_PR.includes(item.status)) },
-    { id: 'pr:other', title: 'Others you are on', items: items.filter((item) => !item.mine && item.status !== 'Review requested' && !CLOSED_PR.includes(item.status)) },
-    { id: 'pr:closed', title: 'Merged or closed', items: items.filter((item) => CLOSED_PR.includes(item.status)), defaultFolded: true },
-  ];
+  const isPr = view === 'pr';
+  const open = isPr ? items.filter((item) => !CLOSED_PR.includes(item.status)) : items;
   const stars = starredRepos(), byRepo = new Map();
-  items.forEach((item) => { if (!byRepo.has(item.repo)) byRepo.set(item.repo, []); byRepo.get(item.repo).push(item); });
-  const latest = new Map([...byRepo].map(([repo, list]) => [repo, Math.max(...list.map((item) => +new Date(item.updated) || 0))]));
-  return [...byRepo].sort(([firstRepo], [secondRepo]) => stars.includes(secondRepo) - stars.includes(firstRepo) || latest.get(secondRepo) - latest.get(firstRepo))
-    .map(([repo, list]) => ({ id: `${view}:${repo}`, title: repoName(repo), repo, items: list, defaultFolded: !!stars.length && !stars.includes(repo) }));
+  open.forEach((item) => { if (!byRepo.has(item.repo)) byRepo.set(item.repo, []); byRepo.get(item.repo).push(item); });
+  const latest = new Map([...byRepo].map(([repo, list]) => [repo, Math.max(...list.map(updatedAt))]));
+  const waits = (repo) => (isPr ? +byRepo.get(repo).some((item) => prRole(item) === 0) : 0);
+  const groups = [...byRepo].sort(([firstRepo], [secondRepo]) => stars.includes(secondRepo) - stars.includes(firstRepo) || waits(secondRepo) - waits(firstRepo) || latest.get(secondRepo) - latest.get(firstRepo))
+    .map(([repo, list]) => ({
+      id: `${view}:${repo}`, title: repoName(repo), repo,
+      items: isPr ? [...list].sort((first, second) => prRole(first) - prRole(second) || updatedAt(second) - updatedAt(first)) : list,
+      defaultFolded: !isPr && !!stars.length && !stars.includes(repo),
+    }));
+  if (isPr) groups.push({ id: 'pr:closed', title: 'Merged or closed', items: items.filter((item) => CLOSED_PR.includes(item.status)), defaultFolded: true });
+  return groups;
 }
 
 export default function Code() {
@@ -97,7 +105,7 @@ function Group({ group, view }) {
       {!!attention && group.repo && <span className="chip red">{attention} need you</span>}
       <span className="count-pill">{group.items.length}</span>
     </div>
-    {!folded && group.items.map((item) => (view === 'pr' ? <PullRequestRow key={item.id} item={item} /> : <CodeRow key={item.id} item={item} />))}
+    {!folded && group.items.map((item) => (view === 'pr' ? <PullRequestRow key={item.id} item={item} inRepo={!!group.repo} /> : <CodeRow key={item.id} item={item} />))}
   </section>;
 }
 
@@ -105,12 +113,13 @@ const REVIEW_LABEL = { approved: 'approved', changes: 'requested changes', pendi
 const BUILD = { passed: ['✓', 'Builds passed'], failed: ['!', 'A build failed'], running: ['•', 'Builds running'] };
 const commentIcon = <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" /></svg>;
 
-function PullRequestRow({ item }) {
-  const build = BUILD[item.checks];
+// inside a repository group the repository name is in the header, so the row shows whose it is and where it goes
+function PullRequestRow({ item, inRepo }) {
+  const build = BUILD[item.checks], role = inRepo && ROLE_TAG[prRole(item)];
   return <button className={classNames('mail-item code-row pr-row pr-cols', state.code.selection === item.id && 'sel', state.code.unread.has(item.id) && 'unread')} onClick={() => openCodeItem(item.id)}>
     <span className="pr-main">
-      <span className="mi-subj">{item.status === 'Draft' && <span className="chip gray">Draft</span>} {item.title}</span>
-      <span className="code-meta">{item.author} · #{item.number} · {repoName(item.repo)} → <span className="branch">{item.target || '?'}</span>
+      <span className="mi-subj">{role && <span className={classNames('chip', role[0])}>{role[1]}</span>} {item.status === 'Draft' && <span className="chip gray">Draft</span>} {item.title}</span>
+      <span className="code-meta">{item.author} · #{item.number}{!inRepo && <> · {repoName(item.repo)}</>} → <span className="branch">{item.target || '?'}</span>
         {!['Open', 'Draft'].includes(item.status) && <> · <StatusChip status={item.status} /></>}</span>
     </span>
     <span className="pr-created">{ago(item.created)}</span>

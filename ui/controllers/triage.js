@@ -1,18 +1,11 @@
 // Triage: urgency scores, email-to-task links and AI reads of email.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
-/* eslint-disable no-unused-vars */
 import Urgency from '../models/urgency';
-import Sources from '../models/sources';
-import { codeOn, loadCode } from './code';
-import { loadMilestones } from '../models/milestones';
-import { state, api, render, toast, store, loadStore, errorText, decodeEntities, htmlToText, hue, initials, pool, DAY, key, allTasks, taskById, isJira, accountOf, primaryGoogle, providerName } from '../models/core';
-import { GMAIL, GRAPH, GCAL, escapeHtml } from '../api/endpoints';
-import { loadAll } from './boot';
+import { state, api, render, toast, errorText, pool, DAY, allTasks, taskById } from '../models/core';
 import { eventStart } from './calendar';
-import { heads, isNoise, loadBody } from './mail';
+import { aiKey, connectTriage, heads, isNoise, loadBody } from './mail';
 
 // ---------- urgency, linking, AI ----------
-export const aiKey = (email) => `${email.key}:${email.id}`; // account + thread + newest message: a new reply means a fresh read
 export const linkedTasks = (email) => (state.links[email.key] || []).map(taskById).filter(Boolean);
 
 function relatedTasks(email) {
@@ -117,10 +110,7 @@ export function backgroundAnalyze() {
   pool(todo, state.config.ai.cli ? 1 : 2, (email) => analyze(email, false, 'auto')); // one local AI process at a time keeps the PC light
 }
 
-// leave Settings for the tab you opened it from (first-run setup lands on Mail)
-export function leaveSetup() {
-  state.view = state.backTo || 'mail'; state.fromSettings = false;
-  render(); loadAll();
-}
 
 export async function setMuted(list) { state.muted = await api.setFilters(list); render(); }
+
+connectTriage({ rescore, analyze });
