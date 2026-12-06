@@ -56,7 +56,6 @@
     },
     "dmg": {
       "icon": "build/icon.icns",
-      "title": "Workmate Desk ${version}",
       "writeUpdateInfo": false
     },
     "linux": {
