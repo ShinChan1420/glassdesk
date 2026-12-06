@@ -2,6 +2,7 @@
 // state.handoffs = { gid, list: [records], preview?: { stage, …from main }, reviewFolder? }
 import { state, api, render, toast, errorText, latest } from '../models/core';
 import { codeSnapshot, loadContext } from './context';
+import { HandoffStatus } from '../models/statuses';
 
 export const STAGES = [['plan', 'Plan'], ['implement', 'Implement'], ['review', 'Review']];
 const current = (gid) => (state.handoffs?.gid === gid ? state.handoffs : null);
@@ -18,7 +19,7 @@ if (typeof window !== 'undefined' && api?.onHandoffChanged) {
   api.onHandoffChanged((change) => {
     if (state.handoffs?.gid !== change.taskGid) return;
     loadHandoffs(change.taskGid);
-    if (['returned', 'conflict'].includes(change.status) && state.context?.gid === change.taskGid) loadContext(change.taskGid);
+    if ([HandoffStatus.RETURNED, HandoffStatus.CONFLICT].includes(change.status) && state.context?.gid === change.taskGid) loadContext(change.taskGid);
   });
 }
 
@@ -33,12 +34,12 @@ export async function chooseReviewFolder(gid) {
 }
 export async function startStage(gid, stage) {
   const record = await attempt(() => api.handoffStart(gid, stage, { codeItems: codeSnapshot(gid), reviewFolder: current(gid)?.reviewFolder || null }),
-    (started) => `${started.recipient.by} ${started.status === 'waiting' ? 'opened in a terminal' : 'is working'} on the ${stage} stage`);
+    (started) => `${started.recipient.by} ${started.status === HandoffStatus.WAITING ? 'opened in a terminal' : 'is working'} on the ${stage} stage`);
   if (record) { keep(gid, { preview: null }); loadHandoffs(gid); loadContext(gid); }
 }
 
 const refreshAfter = (gid) => (record) => { if (record) { loadHandoffs(gid); loadContext(gid); } return record; };
-export const checkResult = (gid, id) => attempt(() => api.handoffCheck(id), (record) => (record.status === 'waiting' ? 'No RESULT.json yet' : `Result: ${record.status}`)).then(refreshAfter(gid));
+export const checkResult = (gid, id) => attempt(() => api.handoffCheck(id), (record) => (record.status === HandoffStatus.WAITING ? 'No RESULT.json yet' : `Result: ${record.status}`)).then(refreshAfter(gid));
 export const approveNext = (gid, id) => attempt(() => api.handoffApprove(id, { codeItems: codeSnapshot(gid), reviewFolder: current(gid)?.reviewFolder || null }), (started) => `Started ${started.stage} with ${started.recipient.by}`).then(refreshAfter(gid));
 export const declineNext = (gid, id) => attempt(() => api.handoffDecline(id)).then(refreshAfter(gid));
 export const resolveConflict = (gid, id, decision) => attempt(() => api.handoffResolve(id, decision), () => (decision === 'apply' ? 'Added to the context beside your changes' : 'Dropped')).then(refreshAfter(gid));

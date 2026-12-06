@@ -1,34 +1,30 @@
 // Asana: a personal access token from Asana → My apps.
-class AsanaConnector {
+const HttpConnector = require('../interfaces/HttpConnector');
+
+class AsanaConnector extends HttpConnector {
   static API = 'https://app.asana.com/api/1.0';
-  #config;
 
-  constructor({ config }) { this.#config = config; }
-
-  // a 4xx/5xx is thrown with its status, so an automation knows the service answered (and refused)
-  async request(apiPath, options = {}, accessToken = this.#config.decrypt(this.#config.data.asana.pat)) {
-    if (!apiPath.startsWith('/')) throw new Error('Bad Asana path');
-    const response = await fetch(AsanaConnector.API + apiPath, {
-      ...options, headers: { ...options.headers, Authorization: `Bearer ${accessToken}`, Accept: 'application/json', 'Content-Type': 'application/json' },
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(body.errors?.[0]?.message || `Asana API ${response.status}`), { status: response.status });
-    return body;
-  }
+  get name() { return 'Asana'; }
+  settings() { return this.config.asana; }
+  isConnected(settings) { return !!settings?.pat; }
+  baseUrl() { return AsanaConnector.API; }
+  authHeaders(settings) { return { Authorization: `Bearer ${this.decrypt(settings.pat)}` }; }
+  errorMessage(body) { return body.errors?.[0]?.message; }
 
   async connect(accessToken) {
     const token = String(accessToken || '').trim();
     if (!token) throw new Error('Paste an Asana personal access token');
-    const user = (await this.request('/users/me?opt_fields=name,email,workspaces.name', {}, token)).data;
-    this.#config.data.asana = {
-      pat: this.#config.encrypt(token), user: { gid: user.gid, name: user.name, email: user.email },
+    const pat = this.encrypt(token);
+    const user = (await this.request('/users/me?opt_fields=name,email,workspaces.name', {}, { pat })).data;
+    this.config.asana = {
+      pat, user: { gid: user.gid, name: user.name, email: user.email },
       workspaces: user.workspaces.map((workspace) => ({ gid: workspace.gid, name: workspace.name })), workspaceGid: user.workspaces[0]?.gid || '',
     };
-    this.#config.save();
+    this.saveConfig();
   }
-  setWorkspace(gid) { this.#config.data.asana.workspaceGid = gid; this.#config.save(); }
-  disconnect() { this.#config.data.asana = {}; this.#config.save(); }
-  token() { return this.#config.decrypt(this.#config.data.asana.pat); }
+  setWorkspace(gid) { this.config.asana.workspaceGid = gid; this.saveConfig(); }
+  disconnect() { this.config.asana = {}; this.saveConfig(); }
+  token() { return this.decrypt(this.config.asana.pat); }
 }
 
 module.exports = AsanaConnector;

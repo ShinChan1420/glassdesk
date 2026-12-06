@@ -1,7 +1,7 @@
 // Asana: tasks, boards, sections, completing and moving tasks, comments, the Completed view and attachments.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Sources from '../models/sources';
-import { state, api, render, latest, toast, errorText, DAY, taskById, isJira, refreshAll } from '../models/core';
+import { state, api, render, latest, toast, errorText, DAY, taskById, isJira, refreshAll, update, setKey } from '../models/core';
 import { loadTaskTime } from './everhour';
 import { JIRA_FIELDS, moveJira, openJira, transitionJira } from './jira';
 import { baseSubject, mailNotes } from './mail';
@@ -185,8 +185,8 @@ export async function moveTask(gid, sectionGid) {
 
 export async function loadSections(projectGid) {
   if (state.sections[projectGid]) return;
-  state.sections[projectGid] = 'loading';
-  try { state.sections[projectGid] = (await api.asana(`/projects/${projectGid}/sections?opt_fields=name`)).data; } catch { state.sections[projectGid] = 'failed'; } // don't retry on every redraw
+  setKey('sections', projectGid, 'loading');
+  try { setKey('sections', projectGid, (await api.asana(`/projects/${projectGid}/sections?opt_fields=name`)).data); } catch { setKey('sections', projectGid, 'failed'); } // don't retry on every redraw
   render();
 }
 
@@ -202,15 +202,15 @@ function dropTask(gid) {
 // Like Asana: the tick turns green and the row fades while it saves, then leaves; it stays if the save fails
 export async function completeTask(gid) {
   const name = (taskById(gid) || boardCopies(gid)[0])?.name || 'task';
-  state.completing.add(gid); render();
+  update('completing', (completing) => { completing.add(gid); });
   try {
     if (isJira(gid)) await transitionJira(gid, (transition) => transition.to?.statusCategory?.key === 'done'); // also drops it from state.jira
     else await api.asana(`/tasks/${gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: true } }) });
     dropTask(gid);
-    if (state.taskSelection === gid) { if (isJira(gid)) openJira(gid); else if (state.taskDetail?.task) state.taskDetail.task.completed = true; }
+    if (state.taskSelection === gid) { if (isJira(gid)) openJira(gid); else if (state.taskDetail?.task) update('taskDetail', (detail) => { detail.task.completed = true; }); }
     toast(state.taskSelection === gid && !isJira(gid) ? `Completed "${name}". Click Completed to reopen it.` : `Completed "${name}"`);
   } catch (error) { toast(`Couldn't complete it: ${errorText(error)}`); }
-  state.completing.delete(gid); render();
+  update('completing', (completing) => { completing.delete(gid); });
 }
 
 // the Completed / Mark complete button in the task panel (also reopens)
@@ -247,17 +247,17 @@ export function setDoneView(showCompleted) {
 
 export async function reopenTask(gid) {
   const name = (state.done?.tasks.find((task) => task.gid === gid) || state.taskDetail?.task)?.name || 'task';
-  state.completing.add(gid); render();
+  update('completing', (completing) => { completing.add(gid); });
   try {
     if (isJira(gid)) await transitionJira(gid, (transition) => transition.to?.statusCategory?.key !== 'done');
     else await api.asana(`/tasks/${gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: false } }) });
-    if (state.done) state.done.tasks = state.done.tasks.filter((task) => task.gid !== gid);
-    if (state.taskDetail?.task?.gid === gid) state.taskDetail.task.completed = false;
+    if (state.done) update('done', (done) => { done.tasks = done.tasks.filter((task) => task.gid !== gid); });
+    if (state.taskDetail?.task?.gid === gid) update('taskDetail', (detail) => { detail.task.completed = false; });
     toast(`Reopened "${name}"`);
     if (state.boardSource !== 'my' && state.boardSource !== 'jira') loadBoard(state.boardSource); // back on the open board, in its section
     refreshAll(); // and back in My Tasks, Jira, Focus and Priority
   } catch (error) { toast(`Couldn't reopen it: ${errorText(error)}`); }
-  state.completing.delete(gid); render();
+  update('completing', (completing) => { completing.delete(gid); });
 }
 
 export function setSection(projectGid, sectionGid) {
@@ -305,7 +305,7 @@ export async function postComment(text) {
   if (isJira(gid)) {
     if (!text) throw new Error('Write a comment first');
     const createdComment = await api.jira(`/issue/${encodeURIComponent(gid.slice(5))}/comment?expand=renderedBody`, { method: 'POST', body: JSON.stringify({ body: Sources.toAtlassianDocument(text) }) });
-    if (state.taskDetail?.gid === gid) { state.taskDetail.comments.push({ ...createdComment, plain: text }); render(); }
+    if (state.taskDetail?.gid === gid) update('taskDetail', (detail) => { detail.comments.push({ ...createdComment, plain: text }); });
     toast('Comment posted to Jira');
     return;
   }
@@ -315,7 +315,7 @@ export async function postComment(text) {
   const response = await api.asana(`/tasks/${gid}/stories?opt_fields=type,text,created_at,created_by.name,is_edited`, {
     method: 'POST', body: JSON.stringify({ data: { text } }),
   });
-  if (state.taskDetail?.gid === gid) { state.taskDetail.comments.push(response.data); render(); }
+  if (state.taskDetail?.gid === gid) update('taskDetail', (detail) => { detail.comments.push(response.data); });
   toast('Comment posted to Asana');
 }
 
@@ -331,8 +331,8 @@ export async function saveCommentEdit(comment, text) {
 
 // ---------- task attachments ----------
 async function loadAttachments(gid) {
-  state.attachments[gid] = 'loading';
-  try { state.attachments[gid] = await api.attachments(gid); } catch { state.attachments[gid] = []; }
+  setKey('attachments', gid, 'loading');
+  try { setKey('attachments', gid, await api.attachments(gid)); } catch { setKey('attachments', gid, []); }
   render();
 }
 export function addFiles(list) {

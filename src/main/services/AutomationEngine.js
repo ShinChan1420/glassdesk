@@ -12,11 +12,13 @@
 //   - approval is bound to the exact payload: if what would be sent differs from what you approved, it asks again
 const crypto = require('crypto');
 const Model = require('../models/Automation');
+const { STEPS: Steps } = require('../models/AutomationSteps');
+const AutomationScheduler = require('./AutomationScheduler');
+const { RunStatus, IntentState, StepStatus, HandoffStatus } = require('../../../ui/models/statuses');
 const Completion = require('../models/CompletionRecord');
 const Json = require('../util/Json');
 const PromptData = require('../util/PromptData');
 
-const MAX_CONCURRENT = 2;
 const WRITE_TIMEOUT = 60 * 1000;
 
 const SYSTEM_AUTOMATIONS = [{
@@ -40,8 +42,7 @@ const SYSTEM_AUTOMATIONS = [{
 //   notify(change) the window redraws runs and approvals from it
 function createAutomationService({ storage, ai, context, contextIdOf = (task) => (String(task).startsWith('jira:') ? String(task) : `asana:${task}`), actions = {},
   getSettings = () => ({}), setSettings = () => {}, providers = () => null, notify = () => {}, now = () => Date.now(),
-  newId = (prefix) => `${prefix}_${crypto.randomBytes(8).toString('hex')}`, maxConcurrent = MAX_CONCURRENT, checkCredential = () => true, checks = Completion.defaultChecks }) {
-  const active = new Map(); // runId -> { controller, promise }
+  newId = (prefix) => `${prefix}_${crypto.randomBytes(8).toString('hex')}`, maxConcurrent = AutomationScheduler.MAX_CONCURRENT, checkCredential = () => true, checks = Completion.defaultChecks }) {
 
   const audit = (runId, kind, detail = {}) => storage.addAudit({ at: now(), runId, kind, ...detail });
   const saveRun = (run, patch = {}) => { const next = { ...run, ...patch, updatedAt: now() }; storage.saveRun(next); notify({ kind: 'run', id: next.id, automationId: next.automationId, status: next.status, name: next.name, error: next.error || null, test: !!next.test, byYou: /^You /.test(next.error || '') }); return next; };
@@ -91,7 +92,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
     return true;
   }
   function stopOpenRuns(automationId, why) {
-    for (const run of storage.automationRuns({ automationId, statuses: ['queued', 'awaiting_approval', 'running'], limit: 1000 })) cancelRun(run, `Stopped because the automation ${why}`);
+    for (const run of storage.automationRuns({ automationId, statuses: [RunStatus.QUEUED, RunStatus.AWAITING_APPROVAL, RunStatus.RUNNING], limit: 1000 })) cancelRun(run, `Stopped because the automation ${why}`);
   }
 
   // ---------- starting ----------
@@ -137,9 +138,9 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
     }
     const run = {
       id: newId('run'), automationId: definition.id, version: definition.version, name: definition.name, entryPoint, by, test: !!test, runAi: !!runAi, idempotencyKey: key,
-      status: 'queued', createdAt: now(), updatedAt: now(), inputs: clean, event: event ? { id: event.id, source: event.source, type: event.type, data: event.data || {} } : null,
+      status: RunStatus.QUEUED, createdAt: now(), updatedAt: now(), inputs: clean, event: event ? { id: event.id, source: event.source, type: event.type, data: event.data || {} } : null,
       parentRunId, rootRunId, chain, depth: chain.length - 1, credentialId: credential?.id || null,
-      cursor: 0, steps: definition.steps.map((step) => ({ type: step.type, status: 'pending', attempts: [] })), approvals: {}, answer: null, error: null,
+      cursor: 0, steps: definition.steps.map((step) => ({ type: step.type, status: StepStatus.PENDING, attempts: [] })), approvals: {}, answer: null, error: null,
     };
     const inserted = storage.insertRun(run);
     if (!inserted.created) return inserted;
@@ -154,7 +155,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   // assistant is given anything, and right before an external write leaves.
   function authorize(runId) {
     const run = fresh(runId);
-    if (!run || run.status !== 'running') throw new Model.AutomationError('CANCELLED', 'The run was stopped');
+    if (!run || run.status !== RunStatus.RUNNING) throw new Model.AutomationError('CANCELLED', 'The run was stopped');
     if (run.test) return run;
     if (paused()) throw new Model.AutomationError('PAUSED', 'All automations were stopped');
     const current = storage.automation(run.automationId);
@@ -194,74 +195,57 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
       PromptData.block('event', JSON.stringify(eventFor(run.event, share))), PromptData.block('context', shown.text)].join('\n\n');
     return { share, contextRevision: shown.revision, request: { system: Model.ASK_SYSTEM, prompt, schema: Model.Answer, jsonSchema: Model.ANSWER_JSON_SCHEMA, access: 'none', unattended: true } };
   }
-  // The exact payload of a step: what an approval is bound to, and what is sent
-  function payloadOf(run, definition, step, index) {
-    const values = { answer: run.answer || {}, input: run.inputs, event: run.event?.data || {}, run: { id: run.id } };
-    if (step.type === 'ask') {
-      let recipients = [];
-      try { const who = ai.explain(definition.ai.activity, { taskId: firstTask(run, definition), choice: choiceOf(definition), data: dataOf(definition) }); recipients = [who.by, ...who.fallbacks]; } catch (error) { recipients = [`nobody: ${error.message}`]; }
-      const task = firstTask(run, definition);
-      return { step: index, type: 'ask', instructions: step.instructions, inputs: run.inputs, recipients, context: { task, revision: task ? context.get(contextIdOf(task))?.revision || null : null, kinds: definition.context } };
-    }
-    if (step.type === 'notify') return { step: index, type: 'notify', title: definition.name, text: Model.fill(step.text, values).slice(0, 500) };
-    // writes name their resource and the revision of its context you saw: approval is bound to both
-    const task = taskOf(run, step), revision = task ? context.get(contextIdOf(task))?.revision || null : null;
-    const fromAssistant = run.answer && /\{answer\./.test(`${step.text || ''}${step.to || ''}`) ? { untrusted: 'written by an assistant that read content other people wrote' } : {};
-    if (step.type === 'task.comment') return { step: index, type: 'task.comment', task, contextRevision: revision, text: Model.fill(step.text, values).slice(0, 4000), ...fromAssistant };
-    if (step.type === 'task.move') return { step: index, type: 'task.move', task, contextRevision: revision, to: Model.fill(step.to, values).slice(0, 80), ...fromAssistant };
-    if (step.type === 'handoff.start') return { step: index, type: 'handoff.start', task, contextRevision: revision, stage: step.stage, runId: run.id };
-    throw new Model.AutomationError('INVALID', `Unknown step ${step.type}`);
+  // The exact payload of a step: what an approval is bound to, and what is sent. Each kind of step builds its own
+  // (models/AutomationSteps.js); this gives it what it may use.
+  const revisionOf = (task) => context.get(contextIdOf(task))?.revision || null;
+  function stepContext(run, definition, step, index) {
+    return {
+      run, definition, step, index, fill: Model.fill,
+      values: { answer: run.answer || {}, input: run.inputs, event: run.event?.data || {}, run: { id: run.id } },
+      task: () => taskOf(run, step), firstTask: () => firstTask(run, definition), revision: revisionOf,
+      recipients: () => { try { const who = ai.explain(definition.ai.activity, { taskId: firstTask(run, definition), choice: choiceOf(definition), data: dataOf(definition) }); return [who.by, ...who.fallbacks]; } catch (error) { return [`nobody: ${error.message}`]; } },
+    };
   }
-  const emptyPayload = (payload) => (payload.type === 'task.comment' && !payload.text.trim()) || (payload.type === 'task.move' && !payload.to.trim()) || (payload.type === 'notify' && !payload.text.trim());
+  const kindOf = (step) => Steps[step.type] || (() => { throw new Model.AutomationError('INVALID', `Unknown step ${step.type}`); })();
+  const payloadOf = (run, definition, step, index) => kindOf(step).payload(stepContext(run, definition, step, index));
+  const emptyPayload = (step, payload) => kindOf(step).isEmpty(payload);
 
   // ---------- running ----------
-  function pump() {
-    if (paused()) return;
-    const queued = storage.automationRuns({ statuses: ['queued'], limit: 200 }).reverse(); // oldest first
-    for (const run of queued) {
-      if (active.size >= maxConcurrent) break;
-      if (active.has(run.id)) continue;
-      // each automation runs at most its own limit at once (1 unless you raised it); the rest wait their turn
-      const limit = storage.automationVersion(run.automationId, run.version)?.limits.maxConcurrent || 1;
-      if ([...active.values()].filter((entry) => entry.automationId === run.automationId).length >= limit) continue;
-      const controller = new AbortController();
-      const entry = { controller, promise: null, automationId: run.automationId };
-      active.set(run.id, entry);
-      entry.promise = execute(run.id, controller).finally(() => { active.delete(run.id); pump(); });
-    }
-  }
+  // which queued runs start, and when (AutomationScheduler.js); it calls execute() for each
+  const scheduler = new AutomationScheduler({ storage, paused, maxConcurrent, execute: (runId, controller) => execute(runId, controller) });
+  const pump = () => scheduler.pump();
 
   async function execute(runId, controller) {
     let run = fresh(runId);
-    if (!run || run.status !== 'queued') return;
+    if (!run || run.status !== RunStatus.QUEUED) return;
     const definition = storage.automationVersion(run.automationId, run.version);
     const timer = setTimeout(() => controller.abort(new Model.AutomationError('TIMEOUT', `took longer than its ${definition.limits.timeoutMinutes}-minute limit`)), definition.limits.timeoutMinutes * 60000);
     timer.unref?.(); // never what keeps the app (or a test) alive
     try {
-      run = move(run, 'running', { startedAt: run.startedAt || now() });
+      run = move(run, RunStatus.RUNNING, { startedAt: run.startedAt || now() });
       for (let index = run.cursor; index < definition.steps.length; index++) {
         run = authorize(runId);
         const step = definition.steps[index];
         const payload = payloadOf(run, definition, step, index);
-        if (step.optional && emptyPayload(payload)) { run = saveRun(run, { cursor: index + 1, steps: stepPatch(run, index, { status: 'skipped', note: 'Nothing to do' }) }); continue; }
+        if (step.optional && emptyPayload(step, payload)) { run = saveRun(run, { cursor: index + 1, steps: stepPatch(run, index, { status: StepStatus.SKIPPED, note: 'Nothing to do' }) }); continue; }
         // approval: bound to the version and the exact payload; anything different asks again
         const hash = Json.hash(payload);
         if (Model.needsApproval(definition, step) && !run.test) {
           const approval = run.approvals[index];
           if (!(approval?.decision === 'approved' && approval.payloadHash === hash && approval.version === run.version)) {
             if (approval?.decision === 'approved') audit(run.id, 'approval:stale', { step: index, why: 'what it would send changed since you approved it' });
-            run = move(run, 'awaiting_approval', { cursor: index, approvals: { ...run.approvals, [index]: { step: index, type: step.type, payload, payloadHash: hash, version: run.version, requestedAt: now(), decision: null } } }, `step ${index + 1} waits for your approval`);
+            run = move(run, RunStatus.AWAITING_APPROVAL, { cursor: index, approvals: { ...run.approvals, [index]: { step: index, type: step.type, payload, payloadHash: hash, version: run.version, requestedAt: now(), decision: null } } }, `step ${index + 1} waits for your approval`);
             storage.checkpoint();
             return;
           }
         }
-        run = saveRun(run, { cursor: index, steps: stepPatch(run, index, { status: 'running', startedAt: now(), payload }) });
+        run = saveRun(run, { cursor: index, steps: stepPatch(run, index, { status: StepStatus.RUNNING, startedAt: now(), payload }) });
         const outcome = await runStep(run, definition, step, index, payload, controller);
         run = fresh(runId);
-        if (run.status !== 'running') return; // stopped while the step ran; its write (if any) is settled in its record
+        if (run.status !== RunStatus.RUNNING) return; // stopped while the step ran; its write (if any) is settled in its record
         run = saveRun(run, { cursor: index + 1, ...(outcome.answer ? { answer: outcome.answer } : {}), steps: stepPatch(run, index, { status: outcome.status, finishedAt: now(), output: outcome.output, attempts: outcome.attempts || [], ...(run.test && Model.needsApproval(definition, step) ? { note: 'Would wait for your approval' } : {}) }) });
       }
-      run = move(run, 'succeeded', { finishedAt: now() });
+      run = move(run, RunStatus.SUCCEEDED, { finishedAt: now() });
       // its completion record: now, or when the handoff it started comes back
       if (!run.test) {
         const handoffStep = definition.steps.findIndex((step) => step.type === 'handoff.start');
@@ -270,12 +254,12 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
       }
     } catch (error) {
       run = fresh(runId);
-      if (!run || Model.isFinished(run) || run.status !== 'running') return;
+      if (!run || Model.isFinished(run) || run.status !== RunStatus.RUNNING) return;
       const reason = controller.signal.aborted ? controller.signal.reason : error;
-      const patch = { finishedAt: now(), error: reason.message, steps: stepPatch(run, run.cursor, { status: 'failed', finishedAt: now(), error: reason.message, ...(reason.attempts ? { attempts: reason.attempts } : {}) }) };
-      if (reason.code === 'UNCERTAIN') move(run, 'needs_reconciliation', { error: reason.message }, reason.message);
-      else if (['CANCELLED', 'FORBIDDEN', 'PAUSED'].includes(reason.code)) move(run, 'cancelled', patch, reason.message);
-      else move(run, 'failed', patch, reason.message);
+      const patch = { finishedAt: now(), error: reason.message, steps: stepPatch(run, run.cursor, { status: StepStatus.FAILED, finishedAt: now(), error: reason.message, ...(reason.attempts ? { attempts: reason.attempts } : {}) }) };
+      if (reason.code === 'UNCERTAIN') move(run, RunStatus.NEEDS_RECONCILIATION, { error: reason.message }, reason.message);
+      else if (['CANCELLED', 'FORBIDDEN', 'PAUSED'].includes(reason.code)) move(run, RunStatus.CANCELLED, patch, reason.message);
+      else move(run, RunStatus.FAILED, patch, reason.message);
     } finally {
       clearTimeout(timer);
       storage.checkpoint();
@@ -283,34 +267,34 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   }
   const stepPatch = (run, index, patch) => run.steps.map((step, position) => (position === index ? { ...step, ...patch } : step));
 
-  async function runStep(run, definition, step, index, payload, controller) {
+  // runs one step: the kind of step decides what happens, with what the engine lets it use
+  function runStep(run, definition, step, index, payload, controller) {
+    return kindOf(step).run({
+      run, definition, step, index, payload,
+      engine: { ask: () => askAssistant(run, definition, step, index, controller), notify: (shown) => actions.notify?.run(shown), perform: (write) => perform(run, definition, index, write) },
+    });
+  }
+
+  // an ask step: the assistant routing picks, built right before each one tries, every request kept for you to see
+  async function askAssistant(run, definition, step, index, controller) {
     const { signal } = controller;
-    if (step.type === 'ask') {
-      if (run.test && !run.runAi) return { status: 'simulated', output: { note: 'Test without asking the assistant' }, answer: { schema: Model.ANSWER_SCHEMA_ID, summary: '(test: the assistant was not asked)', points: [], comment: '' } };
-      const shown = [];
-      try {
-        const answered = await ai.ask(definition.ai.activity, {
-          signal, taskId: firstTask(run, definition), choice: choiceOf(definition), data: dataOf(definition), timeoutMilliseconds: Math.min(definition.limits.timeoutMinutes * 60000, 10 * 60000),
-          // built for the assistant actually tried, right before it gets anything: the run must still be allowed
-          // a run that may no longer go on stops here (it isn't the assistant's failure, so no fallback and no rest)
-          request: (candidate) => { try { authorize(run.id); } catch (error) { controller.abort(error); throw error; } const built = askRequest(run, definition, step, candidate.provider); const snapshot = { at: now(), provider: candidate.provider, model: candidate.model || 'default', share: built.share, contextRevision: built.contextRevision, system: built.request.system, prompt: built.request.prompt, jsonSchema: built.request.jsonSchema };
-            shown.push(snapshot);
-            const current = fresh(run.id);
-            saveRun(current, { steps: stepPatch(current, index, { requests: [...(current.steps[index].requests || []), snapshot] }) });
-            storage.checkpoint();
-            return built.request; },
-        });
-        const attempts = [...answered.attempts, { provider: answered.provider, outcome: 'answered', model: answered.model || 'default' }];
-        return { status: 'done', answer: answered.result, attempts, output: { by: answered.provider, model: answered.model || 'default', reason: answered.reason, answer: answered.result, shown: shown.at(-1) } };
-      } catch (error) { error.attempts = shown.map((entry) => ({ provider: entry.provider, outcome: 'failed' })); throw error; }
-    }
-    if (step.type === 'notify') {
-      if (run.test) return { status: 'simulated', output: { payload } };
-      await actions.notify?.run(payload);
-      return { status: 'done', output: { shown: payload.text } };
-    }
-    const result = await perform(run, definition, index, payload);
-    return { status: result.simulated ? 'simulated' : 'done', output: result };
+    if (run.test && !run.runAi) return { status: StepStatus.SIMULATED, output: { note: 'Test without asking the assistant' }, answer: { schema: Model.ANSWER_SCHEMA_ID, summary: '(test: the assistant was not asked)', points: [], comment: '' } };
+    const shown = [];
+    try {
+      const answered = await ai.ask(definition.ai.activity, {
+        signal, taskId: firstTask(run, definition), choice: choiceOf(definition), data: dataOf(definition), timeoutMilliseconds: Math.min(definition.limits.timeoutMinutes * 60000, 10 * 60000),
+        // built for the assistant actually tried, right before it gets anything: the run must still be allowed
+        // a run that may no longer go on stops here (it isn't the assistant's failure, so no fallback and no rest)
+        request: (candidate) => { try { authorize(run.id); } catch (error) { controller.abort(error); throw error; } const built = askRequest(run, definition, step, candidate.provider); const snapshot = { at: now(), provider: candidate.provider, model: candidate.model || 'default', share: built.share, contextRevision: built.contextRevision, system: built.request.system, prompt: built.request.prompt, jsonSchema: built.request.jsonSchema };
+          shown.push(snapshot);
+          const current = fresh(run.id);
+          saveRun(current, { steps: stepPatch(current, index, { requests: [...(current.steps[index].requests || []), snapshot] }) });
+          storage.checkpoint();
+          return built.request; },
+      });
+      const attempts = [...answered.attempts, { provider: answered.provider, outcome: 'answered', model: answered.model || 'default' }];
+      return { status: StepStatus.DONE, answer: answered.result, attempts, output: { by: answered.provider, model: answered.model || 'default', reason: answered.reason, answer: answered.result, shown: shown.at(-1) } };
+    } catch (error) { error.attempts = shown.map((entry) => ({ provider: entry.provider, outcome: 'failed' })); throw error; }
   }
 
   // ---------- external writes ----------
@@ -320,36 +304,36 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
     const key = `${run.id}:${index}`, hash = Json.hash(payload), action = actions[payload.type];
     if (!action) throw new Model.AutomationError('UNSUPPORTED', `${Model.STEP_TYPES[payload.type]?.label || payload.type} isn't available`);
     let intent = storage.actionIntent(key);
-    if (intent && ['confirmed', 'simulated'].includes(intent.state)) return { ...intent.result, intent: intent.state };
-    if (intent && ['attempted', 'uncertain'].includes(intent.state)) throw new Model.AutomationError('UNCERTAIN', `${action.label}: it may already have happened. Check it before trying again`);
+    if (intent && [IntentState.CONFIRMED, IntentState.SIMULATED].includes(intent.state)) return { ...intent.result, intent: intent.state };
+    if (intent && [IntentState.ATTEMPTED, IntentState.UNCERTAIN].includes(intent.state)) throw new Model.AutomationError('UNCERTAIN', `${action.label}: it may already have happened. Check it before trying again`);
     const record = (patch) => { intent = { ...intent, ...patch, updatedAt: now() }; storage.saveActionIntent(intent); return intent; };
     // the definition (never the content) says which tasks it may touch
     if (!payload.task) throw new Model.AutomationError('NO_TARGET', 'No task to act on');
     if (!Model.targetAllowed(definition.targets, payload.task)) throw new Model.AutomationError('NOT_A_TARGET', `Task ${payload.task} isn't one of this automation's targets`);
     intent = { key, runId: run.id, step: index, type: payload.type, payload, payloadHash: hash, createdAt: intent?.createdAt || now(), retries: intent?.retries || 0 };
-    if (run.test) { record({ state: 'simulated', result: { simulated: true, payload } }); return { simulated: true, payload }; }
-    record({ state: 'pending' });
+    if (run.test) { record({ state: IntentState.SIMULATED, result: { simulated: true, payload } }); return { simulated: true, payload }; }
+    record({ state: IntentState.PENDING });
     audit(run.id, 'write:pending', { step: index, type: payload.type, payloadHash: hash });
     storage.checkpoint();
     authorize(run.id); // the last check, right before it leaves this computer
-    record({ state: 'attempted', attemptedAt: now() });
+    record({ state: IntentState.ATTEMPTED, attemptedAt: now() });
     storage.checkpoint();
     try {
       const result = await action.run(payload, { signal: AbortSignal.timeout(WRITE_TIMEOUT), intent });
-      record({ state: 'confirmed', result: result || {}, settledAt: now(), how: 'answer' });
+      record({ state: IntentState.CONFIRMED, result: result || {}, settledAt: now(), how: 'answer' });
       audit(run.id, 'write:confirmed', { step: index, type: payload.type });
       return result || {};
     } catch (error) {
       if (error.definitive) {
-        record({ state: 'failed', error: error.message, settledAt: now() });
+        record({ state: IntentState.FAILED, error: error.message, settledAt: now() });
         audit(run.id, 'write:failed', { step: index, type: payload.type, why: error.message });
         throw error;
       }
-      record({ state: 'uncertain', error: error.message || 'no answer' });
+      record({ state: IntentState.UNCERTAIN, error: error.message || 'no answer' });
       audit(run.id, 'write:uncertain', { step: index, type: payload.type, why: error.message });
       storage.checkpoint();
       const checked = await check(intent);
-      if (checked.state === 'confirmed') return checked.result || {};
+      if (checked.state === IntentState.CONFIRMED) return checked.result || {};
       throw new Model.AutomationError('UNCERTAIN', `${action.label}: no clear answer (${error.message || 'no answer'}). ${checked.note}`);
     }
   }
@@ -361,7 +345,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
     if (!action?.reconcile) return { ...save({ checks: [...(intent.checks || []), { at: now(), found: null }] }), note: 'It can\'t be checked automatically: look at the task, then mark it done or send it again' };
     try {
       const found = await action.reconcile(intent);
-      if (found.found) { audit(intent.runId, 'write:confirmed', { step: intent.step, type: intent.type, how: 'checked with the service' }); return save({ state: 'confirmed', result: found.result || {}, settledAt: now(), how: 'reconciled' }); }
+      if (found.found) { audit(intent.runId, 'write:confirmed', { step: intent.step, type: intent.type, how: 'checked with the service' }); return save({ state: IntentState.CONFIRMED, result: found.result || {}, settledAt: now(), how: 'reconciled' }); }
       return { ...save({ checks: [...(intent.checks || []), { at: now(), found: false }] }), note: 'It isn\'t there. Send it again if you still want it' };
     } catch (error) {
       return { ...save({ checks: [...(intent.checks || []), { at: now(), found: null, error: error.message }] }), note: `Checking failed (${error.message})` };
@@ -380,22 +364,22 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   }
   async function reconcileNow(runId, decision) {
     let run = fresh(runId);
-    if (run?.status !== 'needs_reconciliation') throw new Model.AutomationError('BAD_STATE', 'This run has nothing to reconcile');
+    if (run?.status !== RunStatus.NEEDS_RECONCILIATION) throw new Model.AutomationError('BAD_STATE', 'This run has nothing to reconcile');
     if (decision === 'cancel') return cancelRun(run, 'You cancelled it while a write was uncertain');
     if (decision === 'retry' && (paused() || !authorizeQueued(run))) return cancelRun(run, 'Not sent again: the automation was turned off, changed or paused');
-    const open = storage.actionIntentsFor(runId).filter((intent) => ['attempted', 'uncertain'].includes(intent.state));
+    const open = storage.actionIntentsFor(runId).filter((intent) => [IntentState.ATTEMPTED, IntentState.UNCERTAIN].includes(intent.state));
     for (let intent of open) {
-      if (decision === 'confirmed') { intent = { ...intent, state: 'confirmed', settledAt: now(), how: 'you confirmed it', updatedAt: now() }; storage.saveActionIntent(intent); audit(runId, 'write:confirmed', { step: intent.step, how: 'you' }); continue; }
-      if (decision === 'retry') { storage.saveActionIntent({ ...intent, state: 'pending', retries: (intent.retries || 0) + 1, updatedAt: now() }); audit(runId, 'write:retry', { step: intent.step, by: 'you' }); continue; }
+      if (decision === 'confirmed') { intent = { ...intent, state: IntentState.CONFIRMED, settledAt: now(), how: 'you confirmed it', updatedAt: now() }; storage.saveActionIntent(intent); audit(runId, 'write:confirmed', { step: intent.step, how: 'you' }); continue; }
+      if (decision === 'retry') { storage.saveActionIntent({ ...intent, state: IntentState.PENDING, retries: (intent.retries || 0) + 1, updatedAt: now() }); audit(runId, 'write:retry', { step: intent.step, by: 'you' }); continue; }
       const checked = await check(intent);
-      if (checked.state !== 'confirmed' && actions[intent.type]?.idempotent && checked.checks?.at(-1)?.found === false) {
-        storage.saveActionIntent({ ...checked, state: 'pending', retries: (intent.retries || 0) + 1, updatedAt: now() }); // harmless to send again
+      if (checked.state !== IntentState.CONFIRMED && actions[intent.type]?.idempotent && checked.checks?.at(-1)?.found === false) {
+        storage.saveActionIntent({ ...checked, state: IntentState.PENDING, retries: (intent.retries || 0) + 1, updatedAt: now() }); // harmless to send again
         audit(runId, 'write:retry', { step: intent.step, by: 'engine', why: 'not there, and sending it again does no harm' });
       }
     }
     storage.checkpoint();
     run = fresh(runId);
-    const stillOpen = storage.actionIntentsFor(runId).filter((intent) => ['attempted', 'uncertain'].includes(intent.state));
+    const stillOpen = storage.actionIntentsFor(runId).filter((intent) => [IntentState.ATTEMPTED, IntentState.UNCERTAIN].includes(intent.state));
     if (stillOpen.length) return saveRun(run, { note: 'Still uncertain: check the task, then mark it done or send it again' });
     return requeue(run, 'reconciled');
   }
@@ -407,7 +391,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   }
   function requeue(run, why) {
     if (!authorizeQueued(run)) return cancelRun(run, 'The automation was turned off or changed meanwhile');
-    const next = move(run, 'queued', { error: null }, why);
+    const next = move(run, RunStatus.QUEUED, { error: null }, why);
     storage.checkpoint();
     pump();
     return next;
@@ -417,7 +401,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   // payloadHash: the hash of the payload you were shown. It must match what is waiting, or nothing is approved.
   function approve(runId, { step, payloadHash }) {
     const run = fresh(runId);
-    if (run?.status !== 'awaiting_approval') throw new Model.AutomationError('BAD_STATE', 'Nothing in this run is waiting for your approval');
+    if (run?.status !== RunStatus.AWAITING_APPROVAL) throw new Model.AutomationError('BAD_STATE', 'Nothing in this run is waiting for your approval');
     const waiting = run.approvals[step];
     if (!waiting || waiting.decision) throw new Model.AutomationError('BAD_STATE', 'That step isn\'t waiting for your approval');
     if (waiting.payloadHash !== payloadHash) throw new Model.AutomationError('STALE', 'What it would send changed since you looked. Look again');
@@ -431,12 +415,12 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   // whose automation was changed, turned off or paused since can't be retried: start a new one instead.
   function retry(runId) {
     const run = fresh(runId);
-    if (run?.status !== 'failed') throw new Model.AutomationError('BAD_STATE', run ? `Only a failed run can be retried (this one is ${run.status.replace('_', ' ')})` : 'No such run');
+    if (run?.status !== RunStatus.FAILED) throw new Model.AutomationError('BAD_STATE', run ? `Only a failed run can be retried (this one is ${run.status.replace('_', ' ')})` : 'No such run');
     if (run.test) throw new Model.AutomationError('BAD_STATE', 'Run the test again instead');
     if (paused()) throw new Model.AutomationError('PAUSED', 'Automations are stopped. Resume them first');
     if (!authorizeQueued(run)) throw new Model.AutomationError('FORBIDDEN', 'The automation was turned off or changed since: start a new run');
-    for (const intent of storage.actionIntentsFor(runId).filter((entry) => entry.step === run.cursor && entry.state === 'failed')) storage.saveActionIntent({ ...intent, state: 'pending', retries: (intent.retries || 0) + 1, updatedAt: now() });
-    const next = move(run, 'queued', { error: null, finishedAt: null, retries: (run.retries || 0) + 1, acknowledged: false, steps: stepPatch(run, run.cursor, { status: 'pending', error: null, note: `Retried (${(run.retries || 0) + 1})` }) }, `you retried it from step ${run.cursor + 1}`);
+    for (const intent of storage.actionIntentsFor(runId).filter((entry) => entry.step === run.cursor && entry.state === IntentState.FAILED)) storage.saveActionIntent({ ...intent, state: IntentState.PENDING, retries: (intent.retries || 0) + 1, updatedAt: now() });
+    const next = move(run, RunStatus.QUEUED, { error: null, finishedAt: null, retries: (run.retries || 0) + 1, acknowledged: false, steps: stepPatch(run, run.cursor, { status: StepStatus.PENDING, error: null, note: `Retried (${(run.retries || 0) + 1})` }) }, `you retried it from step ${run.cursor + 1}`);
     storage.checkpoint();
     pump();
     return next;
@@ -445,8 +429,8 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   function acknowledge(runId) { const run = fresh(runId); if (!run) throw new Model.AutomationError('NOT_FOUND', 'No such run'); audit(runId, 'run:acknowledged'); return saveRun(run, { acknowledged: true }); }
   // what needs you: approvals, uncertain writes, failures you haven't dismissed, and recent refusals with no run
   function attention() {
-    const runs = storage.automationRuns({ statuses: ['awaiting_approval', 'needs_reconciliation', 'failed', 'cancelled'], limit: 300 })
-      .filter((run) => !run.test && !run.acknowledged && (['awaiting_approval', 'needs_reconciliation', 'failed'].includes(run.status) || !/^You /.test(run.error || '')));
+    const runs = storage.automationRuns({ statuses: [RunStatus.AWAITING_APPROVAL, RunStatus.NEEDS_RECONCILIATION, RunStatus.FAILED, RunStatus.CANCELLED], limit: 300 })
+      .filter((run) => !run.test && !run.acknowledged && ([RunStatus.AWAITING_APPROVAL, RunStatus.NEEDS_RECONCILIATION, RunStatus.FAILED].includes(run.status) || !/^You /.test(run.error || '')));
     const seenAt = getSettings().problemsSeenAt || 0;
     const problems = storage.recentAudit(300).filter((entry) => /:refused$/.test(entry.kind) && entry.at > seenAt && entry.code !== 'CONDITIONS').slice(0, 50);
     return { runs, problems };
@@ -455,15 +439,15 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
 
   function decline(runId, { step }) {
     const run = fresh(runId);
-    if (run?.status !== 'awaiting_approval') throw new Model.AutomationError('BAD_STATE', 'Nothing in this run is waiting for your approval');
+    if (run?.status !== RunStatus.AWAITING_APPROVAL) throw new Model.AutomationError('BAD_STATE', 'Nothing in this run is waiting for your approval');
     const next = saveRun(run, { approvals: { ...run.approvals, [step]: { ...run.approvals[step], decision: 'declined', decidedAt: now(), by: 'you' } } });
     audit(runId, 'approval:declined', { step });
-    return move(next, 'cancelled', { finishedAt: now(), error: `You declined step ${step + 1}` });
+    return move(next, RunStatus.CANCELLED, { finishedAt: now(), error: `You declined step ${step + 1}` });
   }
   function cancelRun(run, why) {
     if (Model.isFinished(run)) return run;
-    active.get(run.id)?.controller.abort(new Model.AutomationError('CANCELLED', why));
-    const next = move(run, 'cancelled', { finishedAt: now(), error: why }, why);
+    scheduler.abort(run.id, new Model.AutomationError('CANCELLED', why));
+    const next = move(run, RunStatus.CANCELLED, { finishedAt: now(), error: why }, why);
     storage.checkpoint();
     return next;
   }
@@ -478,7 +462,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   function stopAll() {
     setSettings({ paused: true });
     let stopped = 0;
-    for (const run of storage.automationRuns({ statuses: ['queued', 'awaiting_approval', 'running'], limit: 10000 })) { cancelRun(run, 'You stopped all automations'); stopped++; }
+    for (const run of storage.automationRuns({ statuses: [RunStatus.QUEUED, RunStatus.AWAITING_APPROVAL, RunStatus.RUNNING], limit: 10000 })) { cancelRun(run, 'You stopped all automations'); stopped++; }
     audit(null, 'automations:stopped', { stopped });
     storage.checkpoint();
     notify({ kind: 'settings' });
@@ -496,14 +480,14 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
     let recipient = null, blockedBy = null;
     try { recipient = ai.explain(definition.ai.activity, { taskId: firstTask(run, definition), choice: choiceOf(definition), data: dataOf(definition) }); } catch (error) { blockedBy = error.message; }
     const steps = definition.steps.map((step, index) => {
-      const shown = { index, type: step.type, label: Model.STEP_TYPES[step.type].label, approval: Model.needsApproval(definition, step), external: Model.STEP_TYPES[step.type].external };
-      if (step.type === 'ask') {
+      const shown = { index, type: step.type, label: kindOf(step).label, approval: Model.needsApproval(definition, step), external: kindOf(step).external };
+      const askPreview = () => {
         if (!recipient) return { ...shown, blockedBy };
         const built = askRequest(run, definition, step, recipient.provider);
         const withheld = Model.CONTEXT_KINDS.filter((kind) => definition.context[kind] && !built.share[kind]);
         return { ...shown, recipient: recipient.by, model: recipient.model, reason: recipient.reason, fallbacks: recipient.fallbacks, share: built.share, withheld, system: built.request.system, prompt: built.request.prompt };
-      }
-      return { ...shown, payload: payloadOf({ ...run, id: '(preview)' }, definition, step, index) };
+      };
+      return kindOf(step).preview({ askPreview, payload: () => payloadOf({ ...run, id: '(preview)' }, definition, step, index) }, shown);
     });
     return { automation: { id: definition.id, version: definition.version, name: definition.name, enabled: definition.enabled }, inputs: clean, conditions, recipient, blockedBy, steps };
   }
@@ -522,17 +506,17 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   // working on a step with no external effect start that step again; queued runs simply continue.
   function resume() {
     ensureSystem();
-    for (const intent of storage.actionIntentsWithState(['attempted'])) {
-      storage.saveActionIntent({ ...intent, state: 'uncertain', error: 'Workmate Desk stopped while it was being sent', updatedAt: now() });
+    for (const intent of storage.actionIntentsWithState([IntentState.ATTEMPTED])) {
+      storage.saveActionIntent({ ...intent, state: IntentState.UNCERTAIN, error: 'Workmate Desk stopped while it was being sent', updatedAt: now() });
       audit(intent.runId, 'write:uncertain', { step: intent.step, type: intent.type, why: 'interrupted' });
     }
-    for (const run of storage.automationRuns({ statuses: ['running'], limit: 10000 })) {
-      const uncertain = storage.actionIntentsFor(run.id).some((intent) => intent.state === 'uncertain');
-      if (uncertain) move(run, 'needs_reconciliation', { error: 'Workmate Desk stopped while a change was being sent: it may or may not have happened' }, 'interrupted during a write');
-      else move(run, 'queued', { steps: stepPatch(run, run.cursor, { status: 'pending', note: 'Interrupted: started again' }) }, 'interrupted: its current step had no external effect, so it starts again');
+    for (const run of storage.automationRuns({ statuses: [RunStatus.RUNNING], limit: 10000 })) {
+      const uncertain = storage.actionIntentsFor(run.id).some((intent) => intent.state === IntentState.UNCERTAIN);
+      if (uncertain) move(run, RunStatus.NEEDS_RECONCILIATION, { error: 'Workmate Desk stopped while a change was being sent: it may or may not have happened' }, 'interrupted during a write');
+      else move(run, RunStatus.QUEUED, { steps: stepPatch(run, run.cursor, { status: StepStatus.PENDING, note: 'Interrupted: started again' }) }, 'interrupted: its current step had no external effect, so it starts again');
     }
     storage.checkpoint();
-    const reconciling = storage.automationRuns({ statuses: ['needs_reconciliation'], limit: 100 }).map((run) => reconcile(run.id, 'check').catch(() => null));
+    const reconciling = storage.automationRuns({ statuses: [RunStatus.NEEDS_RECONCILIATION], limit: 100 }).map((run) => reconcile(run.id, 'check').catch(() => null));
     pump();
     return Promise.all(reconciling);
   }
@@ -552,13 +536,13 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
     if (!handoff?.automationRunId) return null;
     const run = fresh(handoff.automationRunId);
     if (!run) { problem(null, 'completion:refused', { handoffId: handoff.id, why: `A handoff result named a run that doesn't exist (${handoff.id}); nothing was started` }); return null; }
-    const ours = storage.actionIntentsFor(run.id).some((intent) => intent.type === 'handoff.start' && intent.state === 'confirmed' && intent.result?.handoffId === handoff.id);
+    const ours = storage.actionIntentsFor(run.id).some((intent) => intent.type === 'handoff.start' && intent.state === IntentState.CONFIRMED && intent.result?.handoffId === handoff.id);
     if (!ours) { problem(run.id, 'completion:refused', { handoffId: handoff.id, automationId: run.automationId, why: `A handoff result claimed to belong to "${run.name}", which didn't start it; nothing was started` }); return null; }
-    if (!['returned', 'accepted', 'rejected', 'conflict', 'invalid', 'failed', 'cancelled'].includes(handoff.status)) return null;
+    if (![HandoffStatus.RETURNED, HandoffStatus.ACCEPTED, HandoffStatus.REJECTED, HandoffStatus.CONFLICT, HandoffStatus.INVALID, HandoffStatus.FAILED, HandoffStatus.CANCELLED].includes(handoff.status)) return null;
     const record = await Completion.fromHandoff(run, handoff, { checks, now: now() });
     const saved = complete(run, record);
     // you rejected its result after a follow-up started without you: that follow-up stops
-    if (record.status === 'rejected') for (const child of storage.automationRuns({ parentRunId: run.id, statuses: ['queued', 'awaiting_approval', 'running'], limit: 50 })) cancelRun(child, 'You rejected the result it followed');
+    if (record.status === HandoffStatus.REJECTED) for (const child of storage.automationRuns({ parentRunId: run.id, statuses: [RunStatus.QUEUED, RunStatus.AWAITING_APPROVAL, RunStatus.RUNNING], limit: 50 })) cancelRun(child, 'You rejected the result it followed');
     if (saved.completion.verdict.verified) followUp(saved);
     return saved.completion;
   }
@@ -607,18 +591,18 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
     ensureSystem, list, get, versions: (id) => storage.automationVersions(id), save, setEnabled, remove,
     start, preview, test, approve, decline, cancel, reconcile, retry, acknowledge, attention, dismissProblems, problem, stopAll, resumeAll, resume, onHandoff, startAfter, followers,
     runs: (filter = {}) => storage.automationRuns({ limit: 100, ...filter }), run: detail, paused,
-    waiting: () => storage.automationRuns({ statuses: ['awaiting_approval', 'needs_reconciliation'], limit: 200 }),
-    settled: async (runId) => { await active.get(runId)?.promise; return fresh(runId); },
+    waiting: () => storage.automationRuns({ statuses: [RunStatus.AWAITING_APPROVAL, RunStatus.NEEDS_RECONCILIATION], limit: 200 }),
+    settled: async (runId) => { await scheduler.settled(runId); return fresh(runId); },
     // until the run finishes or stops for you (approval, reconciliation), or the time is up
     async waitFor(runId, timeoutMilliseconds = 120000) {
       const end = now() + timeoutMilliseconds;
       for (;;) {
         const run = fresh(runId);
-        if (!run || ['succeeded', 'failed', 'cancelled', 'awaiting_approval', 'needs_reconciliation'].includes(run.status) || now() > end) return run;
-        await (active.get(runId)?.promise || new Promise((resolve) => setTimeout(resolve, 100)));
+        if (!run || [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.AWAITING_APPROVAL, RunStatus.NEEDS_RECONCILIATION].includes(run.status) || now() > end) return run;
+        await (scheduler.isRunning(runId) ? scheduler.settled(runId) : new Promise((resolve) => setTimeout(resolve, 100)));
       }
     },
-    async whenIdle() { while (active.size) await Promise.allSettled([...active.values()].map((entry) => entry.promise)); },
+    whenIdle: () => scheduler.whenIdle(),
   };
 }
 

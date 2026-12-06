@@ -17,20 +17,23 @@ const Text = require('../util/Text');
 const Schedule = require('./Schedule');
 const Events = require('./AutomationEvent');
 
-const RUN_STATES = ['queued', 'awaiting_approval', 'running', 'succeeded', 'failed', 'cancelled', 'needs_reconciliation'];
-const FINISHED = ['succeeded', 'failed', 'cancelled'];
+const { RunStatus: Run, IntentState } = require('../../../ui/models/statuses');
+const { STEPS, HANDOFF_STAGES } = require('./AutomationSteps');
+
+const RUN_STATES = Object.values(Run);
+const FINISHED = [Run.SUCCEEDED, Run.FAILED, Run.CANCELLED];
 const TRANSITIONS = {
-  queued: ['running', 'awaiting_approval', 'cancelled', 'failed'],
-  awaiting_approval: ['queued', 'cancelled', 'failed'],
-  running: ['succeeded', 'failed', 'cancelled', 'awaiting_approval', 'needs_reconciliation', 'queued'],
-  needs_reconciliation: ['queued', 'running', 'succeeded', 'failed', 'cancelled'],
-  succeeded: [], failed: ['queued'], cancelled: [], // a failed run goes on only through retry(): same run, confirmed writes never resent
+  [Run.QUEUED]: [Run.RUNNING, Run.AWAITING_APPROVAL, Run.CANCELLED, Run.FAILED],
+  [Run.AWAITING_APPROVAL]: [Run.QUEUED, Run.CANCELLED, Run.FAILED],
+  [Run.RUNNING]: [Run.SUCCEEDED, Run.FAILED, Run.CANCELLED, Run.AWAITING_APPROVAL, Run.NEEDS_RECONCILIATION, Run.QUEUED],
+  [Run.NEEDS_RECONCILIATION]: [Run.QUEUED, Run.RUNNING, Run.SUCCEEDED, Run.FAILED, Run.CANCELLED],
+  [Run.SUCCEEDED]: [], [Run.FAILED]: [Run.QUEUED], [Run.CANCELLED]: [], // a failed run goes on only through retry(): same run, confirmed writes never resent
 };
 
 // An external write is recorded before it is sent (pending), marked just before the request leaves (attempted), and
 // settled from the answer: confirmed, failed (the service refused it, so it didn't happen) or uncertain (no answer:
 // timeout, network error, crash). Uncertain writes are reconciled with the service before any retry.
-const INTENT_STATES = ['pending', 'attempted', 'confirmed', 'failed', 'uncertain', 'simulated'];
+const INTENT_STATES = Object.values(IntentState);
 
 // Who may start an automation. Each automation lists the entry points it accepts; everything else is refused.
 const ENTRY_POINTS = {
@@ -44,15 +47,9 @@ const ENTRY_POINTS = {
 const ENTRY_POINT_IDS = Object.keys(ENTRY_POINTS);
 
 // What a step can do. external: writes to another service (Asana, Jira); local ones only touch Workmate Desk.
-const STEP_TYPES = {
-  ask: { label: 'Ask an assistant', external: false },
-  notify: { label: 'Notify me', external: false },
-  'task.comment': { label: 'Comment on the task', external: true },
-  'task.move': { label: 'Move the task', external: true },
-  'handoff.start': { label: 'Start a handoff stage', external: false },
-};
+// the kinds of step, each a class in AutomationSteps.js; this is what the builder and the window are told about them
+const STEP_TYPES = Object.fromEntries(Object.values(STEPS).map((step) => [step.type, step.describe()]));
 const STEP_TYPE_IDS = Object.keys(STEP_TYPES);
-const HANDOFF_STAGES = ['plan', 'implement', 'review'];
 const ACTIVITIES = ['planning', 'triage']; // answer-only activities an ask step may use; terminal work goes through handoffs
 const CONTEXT_KINDS = ['email', 'tasks', 'code'];
 const INPUT_TYPES = ['task', 'text', 'number', 'boolean', 'choice'];
@@ -210,7 +207,7 @@ class Automation {
     // (jira:OPS-*). Empty means any task, which only an automation you start yourself may have.
     const targets = [...new Set((Array.isArray(raw?.targets) ? raw.targets : []).map((target) => String(target).trim()).filter(Boolean))].slice(0, 50);
     for (const target of targets) if (!TARGET.test(target)) problems.push(`"${Text.clip(target, 40)}" isn't a task id, jira:KEY-1 or jira:KEY-*`);
-    const acts = steps.some((step) => STEP_TYPES[step.type]?.external || step.type === 'handoff.start');
+    const acts = steps.some((step) => STEPS[step.type]?.acts);
     if (acts && !targets.length && !system && entryPoints.some((entry) => entry !== 'manual')) problems.push('An automation that something other than you can start must list the tasks it may change (Targets)');
 
     // when it starts on its own: a schedule (with the inputs each scheduled run gets) and the events it listens for
@@ -272,12 +269,7 @@ class Automation {
 
   // ---------- approval ----------
   // Which steps wait for you. Terminal work (an implement handoff) always does, whatever the definition says.
-  static needsApproval(definition, step) {
-    if (step.type === 'handoff.start' && step.stage === 'implement') return true;
-    if (definition.approval === 'always') return true;
-    if (definition.approval === 'none') return false;
-    return !!STEP_TYPES[step.type]?.external;
-  }
+  static needsApproval(definition, step) { return !!STEPS[step.type]?.needsApproval(definition, step); }
 
   // A stable hash of exactly what a step will send. Approval is bound to it: if the payload differs when the step
   // runs, the approval doesn't count.
@@ -304,32 +296,7 @@ class Automation {
   static checkIdempotencyKey(key) { if (!IDEMPOTENCY_KEY.test(String(key || ''))) throw new AutomationError('BAD_INPUT', 'The idempotency key must be 8 to 240 letters, digits or : . | @ / # - _'); return String(key); }
 
   // the fields one kind of step has, checked (problems are added to the list)
-  static stepFields(type, step, where, problems) {
-    switch (type) {
-      case 'ask': {
-        const instructions = Text.clip(step.instructions, 4000).trim();
-        if (!instructions) problems.push(`${where}: tell the assistant what to do`);
-        return { instructions };
-      }
-      case 'notify': return { text: Text.clip(step.text, 500).trim() || '{answer.summary}' };
-      case 'task.comment': {
-        const text = Text.clip(step.text, 4000).trim();
-        if (!text) problems.push(`${where}: write the comment (it may use {answer.comment})`);
-        return { text };
-      }
-      case 'task.move': {
-        const to = Text.clip(step.to, 80).trim();
-        if (!to) problems.push(`${where}: name the column or status to move the task to`);
-        return { to };
-      }
-      case 'handoff.start': {
-        const stage = String(step.stage || '');
-        if (!HANDOFF_STAGES.includes(stage)) problems.push(`${where}: hand off to plan, implement or review`);
-        return { stage };
-      }
-      default: return {};
-    }
-  }
+  static stepFields(type, step, where, problems) { return STEPS[type]?.fields(step, where, problems) || {}; }
 
   // one input's value against its declared type: { value } or { problem }
   static inputValue(input, value) {

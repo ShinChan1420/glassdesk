@@ -25,6 +25,23 @@ class ConfigStore {
   encrypt(plainText) { return this.#safeStorage.encryptString(plainText).toString('base64'); }
   decrypt(encryptedText) { return encryptedText ? this.#safeStorage.decryptString(Buffer.from(encryptedText, 'base64')) : ''; }
 
+  // the app's key changed (the rename from glassdesk): every token the old key reads is encrypted again with the new
+  // one. Returns how many. Anything else, including text the current key already reads, is left alone.
+  reencrypt(decryptOld) {
+    let changed = 0;
+    const looksEncrypted = (text) => text.length >= 24 && /^[A-Za-z0-9+/]+=*$/.test(text) && text.startsWith('djEw'); // base64 of "v10"
+    const visit = (holder) => {
+      for (const [name, value] of Object.entries(holder)) {
+        if (value && typeof value === 'object') { visit(value); continue; }
+        if (typeof value !== 'string' || !looksEncrypted(value)) continue;
+        try { this.decrypt(value); continue; } catch {}
+        try { holder[name] = this.encrypt(decryptOld(Buffer.from(value, 'base64'))); changed++; } catch {}
+      }
+    };
+    visit(this.data);
+    return changed;
+  }
+
   // the assistants that are connected, by provider
   providers() { return Object.fromEntries(PROVIDERS.filter((provider) => this.data.ai?.[provider]).map((provider) => [provider, this.data.ai[provider]])); }
 

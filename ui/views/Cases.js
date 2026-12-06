@@ -15,7 +15,7 @@ export default function Cases() {
     <div className="pane glass list-pane">
       <div className="pane-head">
         <div className="ph-row"><h2>Cases</h2><button className="btn tiny primary" onClick={newCase}>New case</button></div>
-        <input className="field search" type="search" placeholder="Search subject or case number" value={cases.query} onChange={(changeEvent) => { cases.query = changeEvent.target.value; render(); searchCasesSoon(); }} />
+        <input aria-label="Search cases" className="field search" type="search" placeholder="Search subject or case number" value={cases.query} onChange={(changeEvent) => { cases.query = changeEvent.target.value; render(); searchCasesSoon(); }} />
         <div className="seg small">{CASE_SCOPES.map(([scope, label]) => <button key={scope} className={cases.scope === scope ? 'on' : ''} onClick={() => { cases.scope = scope; loadCases(); }}>{label}</button>)}</div>
       </div>
       <div className="scroll" id="cases-list">{cases.error ? <div className="empty">{cases.error}</div> : !cases.loaded ? <div className="empty">Loading cases…</div>
@@ -62,7 +62,7 @@ function CaseDetail() {
       {pick('Priority', cases.meta.priority)}
       <label className="lbl inline"><span className="st-label">Owner</span><span className="grow">{caseRecord.Owner?.Name || ''}</span>
         {caseRecord.OwnerId !== state.config.salesforce.user?.id && <BusyButton className="btn tiny ghost" busy="Assigning…" onClick={() => patchCase({ OwnerId: state.config.salesforce.user.id }, 'Case assigned to you')}>Assign to me</BusyButton>}</label>
-      <input className="field search wide" type="search" placeholder="Reassign: search people by name" value={cases.ownerQuery} onChange={(changeEvent) => { cases.ownerQuery = changeEvent.target.value; render(); searchOwnersSoon(); }} />
+      <input aria-label="Reassign to" className="field search wide" type="search" placeholder="Reassign: search people by name" value={cases.ownerQuery} onChange={(changeEvent) => { cases.ownerQuery = changeEvent.target.value; render(); searchOwnersSoon(); }} />
       <div className="search-results wide">{cases.owners.map((owner) => <div key={owner.Id} className="task-row"><span className="tr-main">{owner.Name}</span>
         <BusyButton className="btn tiny" busy="Assigning…" onClick={() => patchCase({ OwnerId: owner.Id }, `Case assigned to ${owner.Name}`)}>Assign</BusyButton></div>)}
         {!cases.owners.length && cases.ownerQuery.trim() && <p className="muted">Nobody matches</p>}</div>

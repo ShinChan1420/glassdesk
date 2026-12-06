@@ -1,38 +1,36 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSelector } from 'react-redux';
+import { produce } from 'immer';
+import { store as reduxStore, readField, writeFields, redraw, fieldNames, refreshRequested } from './store';
 import Urgency from './urgency';
 // window.api comes from preload.js; in a plain browser (npm run dev:ui) a fake one with sample data stands in, never in a build
 export const api = window.api || (process.env.NODE_ENV !== 'production' ? require('../api/devApi').default : undefined);
 
 export const DAY = 86400000;
+// an email's AI read is kept per account + thread + newest message: a new reply means a fresh read
+export const aiKey = (email) => `${email.key}:${email.id}`;
 
-const rawState = {
-  config: null, ui: {}, view: 'mail', fromSettings: false,
-  emails: [], tasks: [], events: [], links: {}, urgencyOverrides: { threads: {}, senders: {} }, muted: [], mailNext: {}, accountFilter: '', mailDays: 14, mailMax: 100,
-  jira: [], code: { view: 'pr', items: [], sources: {}, unread: new Set(), selection: null, detail: null, query: '', loaded: false }, cases: { list: [], query: '', scope: 'mine', selection: null, detail: null, form: null, meta: null, ownerQuery: '', owners: [] },
-  timer: null, everhourTime: {}, sections: {}, attachments: {}, files: [], drafts: {}, completing: new Set(), taskQuery: '', boardOpened: false, defaultBoard: null, userTaskList: null, mySections: [], boards: [], boardSource: 'my', board: null, taskSelection: null, taskDetail: null, lastLoad: 0, teamView: false, doneView: false, done: null,
-  selection: null, bodies: {}, ai: {}, aiPending: new Set(), aiErrors: {},
-  filter: 'all', query: '', showNoise: false, loading: false,
-  calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-  calendarDay: null, calendarItem: null, showRoutine: true, showHidden: false, hiddenEvents: { ids: [], series: [] },
-  toast: '', toastOn: false, closeAsk: false, lightbox: null,
-};
-
-// state is mutable, like the old renderer: change it, then render() redraws from the top.
-// Two safety nets: assigning any top-level field (state.view = …) schedules a redraw by itself, so a forgotten
-// render() can't leave the screen stale, and many changes in one tick still draw once. Changes inside a field
-// (state.code.items.push(…)) still need render(), as before.
-let version = 0, redrawQueued = false;
-const subscribers = new Set();
-export function render() { version++; subscribers.forEach((subscriber) => subscriber()); }
-function queueRedraw() {
-  if (redrawQueued) return;
-  redrawQueued = true;
-  const drawnAt = version;
-  queueMicrotask(() => { redrawQueued = false; if (version === drawnAt) render(); }); // skip it when render() already ran since
-}
-export const state = new Proxy(rawState, {
-  set(target, field, value) { if (target[field] !== value) { target[field] = value; queueRedraw(); } return true; },
+// The window's state is a Redux store (store.js). `state` reads and writes it field by field, so the views and
+// controllers keep saying state.view or state.view = 'mail': every write is a `<slice>/set` action (many in one tick
+// notify once), and writing the same value again does nothing. To change part of a field, use update(), which hands
+// a draft to change and dispatches the result:
+//   update('code', (code) => { code.unread.delete(id); });
+// render() is a `redraw` action, for code that still changes objects in place; new code shouldn't need it.
+export const state = new Proxy({}, {
+  get: (_target, field) => (typeof field === 'string' ? readField(field) : undefined),
+  set: (_target, field, value) => { if (readField(field) !== value) writeFields({ [field]: value }); return true; },
+  deleteProperty: (_target, field) => { writeFields({ [field]: undefined }); return true; },
+  has: (_target, field) => fieldNames().includes(field),
+  ownKeys: () => fieldNames(),
+  getOwnPropertyDescriptor: (_target, field) => ({ enumerable: true, configurable: true, writable: true, value: readField(field) }),
 });
+export function update(field, recipe) { state[field] = produce(state[field], recipe); }
+// one entry of an object field; the value is worked out before the store is read, so an awaited value can't undo
+// changes made while it was awaited
+export const setKey = (field, entry, value) => update(field, (draft) => { draft[entry] = value; });
+export const dropKey = (field, entry) => update(field, (draft) => { delete draft[entry]; });
+export function render() { redraw(); }
+export { reduxStore };
 
 // Overlapping requests: only the newest one for a slot may write its answer. Call it when a request starts and
 // check the returned function when it ends: false means a newer request for the same slot began meanwhile.
@@ -42,10 +40,9 @@ export function latest(slot) {
   newestRequest.set(slot, token);
   return () => newestRequest.get(slot) === token;
 }
-const subscribe = (subscriber) => { subscribers.add(subscriber); return () => subscribers.delete(subscriber); };
-const snapshot = () => version;
-export const useRender = () => useSyncExternalStore(subscribe, snapshot, snapshot);
-export const onRender = subscribe; // for tests and non-React listeners
+// the app root redraws whenever the store changes (react-redux; App.js puts the store in a Provider)
+export const useRender = () => useSelector((root) => root, { devModeChecks: { identityFunctionCheck: 'never' } }); // on purpose: the root redraws on any change
+export const onRender = (listener) => reduxStore.subscribe(listener); // for tests and non-React listeners
 
 // remembered choices live in the app's encrypted database; this is the copy loaded at start-up (loadStore), written through on every change
 let saved = {};
@@ -75,7 +72,8 @@ export async function loadStore() {
 let toastTimer;
 export function toast(message) {
   state.toast = message; state.toastOn = true; render();
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { state.toastOn = false; render(); }, 5000);
+  // long messages stay longer: 5 s, plus time to read, up to 15 s
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { state.toastOn = false; render(); }, Math.min(15000, 5000 + String(message).length * 30));
 }
 
 // a Windows notification; clicking it brings the window forward and runs onClick
@@ -85,10 +83,8 @@ export function notify(title, body, onClick) {
   notification.onclick = () => { api.showWindow(); onClick(); };
 }
 
-// reload every source. boot.js says what that means (setRefreshAll), so a feature can ask for it without importing boot.js
-let refreshEverything = () => {};
-export const setRefreshAll = (reload) => { refreshEverything = reload; };
-export const refreshAll = () => refreshEverything();
+// reload every source: an action, which boot.js listens for, so a feature can ask without importing boot.js
+export const refreshAll = () => reduxStore.dispatch(refreshRequested());
 
 export const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -102,6 +98,52 @@ export function BusyButton({ busy, onClick, children, disabled, ...buttonProps }
     setIsRunning(false);
   };
   return <button {...buttonProps} disabled={isRunning || disabled} onClick={click}>{isRunning ? busy : children}</button>;
+}
+
+// A setup step that waits on something outside the app: the browser, a service, a command-line tool. It counts down
+// 30 seconds, with Cancel; then asks `question`, with Try again and Cancel. An answer that comes late still counts.
+// cancel() also stops the wait in the main process, where there is one to stop (a browser sign-in).
+const WAIT_SECONDS = 30;
+export const isCancelledSignIn = (error) => errorText(error) === 'Sign-in cancelled';
+export function WaitButton({ busy, question = 'Still no answer. Check your connection and the details above.', cancel, onClick, children, disabled, ...buttonProps }) {
+  const [secondsLeft, setSecondsLeft] = useState(null); // null: not waiting; 0: asking
+  const attempt = useRef(0); // a cancelled or replaced attempt failing late shows nothing
+  useEffect(() => {
+    if (!secondsLeft) return undefined;
+    const timer = setTimeout(() => setSecondsLeft((left) => (left ? left - 1 : left)), 1000);
+    return () => clearTimeout(timer);
+  }, [secondsLeft]);
+  const start = async () => {
+    const mine = ++attempt.current;
+    setSecondsLeft(WAIT_SECONDS);
+    try { await onClick(); } catch (error) { if (mine === attempt.current && !isCancelledSignIn(error)) toast(errorText(error)); }
+    if (mine === attempt.current) setSecondsLeft(null);
+  };
+  const stop = async () => { attempt.current++; setSecondsLeft(null); await cancel?.(); };
+  const again = async () => { await stop(); start(); };
+  if (secondsLeft === null) return <button {...buttonProps} disabled={disabled} onClick={start}>{children}</button>;
+  const tiny = /\btiny\b/.test(buttonProps.className || '') ? ' tiny' : '';
+  return <span className="signin-wait">{secondsLeft
+    ? <><button {...buttonProps} disabled>{busy} {secondsLeft}s</button><button className={`btn ghost${tiny}`} onClick={stop}>Cancel</button></>
+    : <><span className="muted">{question}</span>
+      <button className={`btn primary${tiny}`} onClick={again}>Try again</button><button className={`btn ghost${tiny}`} onClick={stop}>Cancel</button></>}</span>;
+}
+
+// a sign-in that finishes in the browser
+export const SignInButton = (props) => <WaitButton busy="Waiting for browser…" question="Did you finish signing in in the browser?" cancel={() => api.signInCancel()} {...props} />;
+
+// A command or value you'll paste somewhere else (a terminal, a form): one click copies it, and it says so.
+// block: shown as its own box (a long command, a key) instead of inline.
+export function Copy({ text, children, block = false }) {
+  const [copied, setCopied] = useState(false);
+  const value = text ?? children;
+  const copy = async () => {
+    try { await api.copyText(String(value)); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch (error) { toast(errorText(error)); }
+  };
+  const Tag = block ? 'pre' : 'code';
+  return <Tag className={classNames('copyable', block && 'ctx-pre', copied && 'copied')} role="button" tabIndex={0} title="Click to copy" onClick={copy}
+    onKeyDown={(keyEvent) => { if (keyEvent.key === 'Enter' || keyEvent.key === ' ') { keyEvent.preventDefault(); copy(); } }}>
+    {children ?? value}<span className="copy-tag" aria-live="polite">{copied ? 'Copied' : 'Copy'}</span></Tag>;
 }
 
 // ---------- helpers ----------
@@ -127,9 +169,21 @@ export const taskById = (gid) => {
 };
 export const isJira = (gid) => String(gid || '').startsWith('jira:');
 export const tasksOn = () => state.config.asana.connected || state.config.jira.connected;
+// which kinds of service you've connected: options about one you haven't are left out (no pull request settings
+// without a code host, no email settings without a mail account…)
+export const connectedKinds = () => ({
+  email: (state.config.accounts || []).length > 0,
+  tasks: tasksOn(),
+  code: ['github', 'bitbucket', 'azure'].some((host) => state.config[host]?.connected),
+  calendar: (state.config.accounts || []).some((account) => account.canReadCalendar !== false),
+});
+export const hasKind = (kind) => !!connectedKinds()[kind];
 export const accountOf = (id) => state.config.accounts.find((account) => account.id === id);
 export const primaryGoogle = () => state.config.accounts.find((account) => account.provider === 'google'); // the calendar comes from here
 export const providerName = (provider) => (provider === 'microsoft' ? 'Outlook' : 'Gmail');
+// An address as people know it. Microsoft names a guest of a work directory after the real address with its "@" made
+// "_" (name_outlook.com#EXT#@tenant.onmicrosoft.com); that shows as name@outlook.com.
+export const shownAddress = (address) => { const guest = /^(.*)_([^_]+)#EXT#@/i.exec(String(address || '')); return guest ? `${guest[1]}@${guest[2]}` : String(address || ''); };
 export const dueLabel = (task) => {
   const daysUntilDue = Urgency.daysUntil(task, new Date());
   if (daysUntilDue === null) return 'No due date';
@@ -176,4 +230,20 @@ export const icons = {
   flag: <svg viewBox="0 0 24 24"><path d="M5 21V4m0 0h11l-2 4 2 4H5" /></svg>,
   eye: <svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>,
   forward: <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>,
+  // drawn icons for what used to be emoji or symbol characters (they render differently on Windows and macOS)
+  lock: <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>,
+  pencil: <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" /></svg>,
+  mapPin: <svg viewBox="0 0 24 24"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z" /><circle cx="12" cy="10" r="2.2" /></svg>,
+  filter: <svg viewBox="0 0 24 24"><path d="M4 5h16l-6 7v6l-4 2v-8z" /></svg>,
+  bell: <svg viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0" /></svg>,
+  swap: <svg viewBox="0 0 24 24"><path d="M4 8h14l-3-3M20 16H6l3 3" /></svg>,
+  route: <svg viewBox="0 0 24 24"><path d="M6 4v8a4 4 0 0 0 4 4h9M15 12l4 4-4 4" /></svg>,
+  list: <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8 9h8M8 12h8M8 15h5" /></svg>,
+  key: <svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4" /><path d="M11 12l8-8M16 7l2 2M14 9l2 2" /></svg>,
+  alert: <svg viewBox="0 0 24 24"><path d="M12 4 2.5 20h19zM12 10v4M12 17v.5" /></svg>,
+  history: <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4M12 8v4l3 2" /></svg>,
+  mail: <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="m4 7 8 6 8-6" /></svg>,
+  cloud: <svg viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18z" /></svg>,
+  milestone: <svg viewBox="0 0 24 24"><path d="M12 3 20 12l-8 9-8-9z" /></svg>,
+  team: <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.2a3 3 0 0 1 0 5.6M17.5 14.5A5 5 0 0 1 20.5 19" /></svg>
 };

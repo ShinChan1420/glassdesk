@@ -1,6 +1,6 @@
 // Everhour: the running timer and time logged per task.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
-import { state, api, render, toast, errorText } from '../models/core';
+import { state, api, render, toast, errorText, setKey } from '../models/core';
 
 // ---------- Everhour timer ----------
 // Asana tasks are known to Everhour as "as:<asana gid>"
@@ -20,7 +20,7 @@ export async function loadTimer() {
 
 export async function loadTaskTime(gid) {
   if (!state.config.everhour?.connected) return;
-  try { state.everhourTime[gid] = (await api.everhour(`/tasks/as:${gid}`)).time?.total || 0; } catch { state.everhourTime[gid] = null; }
+  try { setKey('everhourTime', gid, (await api.everhour(`/tasks/as:${gid}`)).time?.total || 0); } catch { setKey('everhourTime', gid, null); }
   render();
 }
 

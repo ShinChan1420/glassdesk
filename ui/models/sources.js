@@ -14,7 +14,7 @@
   function gmailEmail(account, message, decode = (text) => text) {
     return email(account, {
       id: message.id, threadId: message.threadId, from: header(message, 'From'), subject: header(message, 'Subject') || '(no subject)',
-      date: new Date(+message.internalDate), snippet: decode(message.snippet), labelIds: message.labelIds || [],
+      date: new Date(+message.internalDate), snippet: decode(message.snippet), labelIds: message.labelIds || [], unsubscribe: !!header(message, 'List-Unsubscribe'),
       webUrl: `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(account.email)}#all/${message.threadId}`,
     });
   }
@@ -123,6 +123,7 @@
     (node.reviewRequests?.nodes || []).forEach((request) => { const who = request.requestedReviewer; const name = who?.login || who?.name; if (name && !reviewed.has(name)) reviewed.set(name, 'pending'); });
     return codeItem({
       id: `github:pr:${repo}#${node.number}`, host: 'github', kind: 'pr', number: node.number, title: node.title, repo, url: node.url, updated: node.updatedAt, mine: !!login && lower(node.author?.login) === lower(login),
+      reviewedByMe: !!login && (node.latestReviews?.nodes || []).some((review) => lower(review.author?.login) === lower(login)),
       created: node.createdAt, target: node.baseRefName || '', reviewers: [...reviewed].filter(([name]) => name).map(([name, reviewState]) => ({ name, state: reviewState })), checks: CHECKS[checks] || null,
       author: node.author?.login || '', branch: node.headRefName || '', text: node.body || '', comments: (node.comments?.totalCount || 0) + (node.reviews?.totalCount || 0),
       status: pullRequestStatus({ merged: node.merged, closed: lower(node.state) === 'closed', reviewRequested, draft: node.isDraft, changesRequested: decision === 'changes_requested', checksFailing: checks === 'failure' || checks === 'error', approved: decision === 'approved' }),
@@ -157,6 +158,7 @@
       id: `bitbucket:pr:${repo}#${pullRequest.id}`, host: 'bitbucket', kind: 'pr', number: pullRequest.id, title: pullRequest.title, repo, url: pullRequest.links?.html?.href || '',
       updated: pullRequest.updated_on, author: pullRequest.author?.display_name || '', branch: pullRequest.source?.branch?.name || '', text: pullRequest.description || '', comments: pullRequest.comment_count ?? null,
       created: pullRequest.created_on || null, target: pullRequest.destination?.branch?.name || '', checks, mine: !!userUuid && pullRequest.author?.uuid === userUuid,
+      reviewedByMe: !!me && (!!me.approved || !!me.state),
       reviewers: participants.filter((participant) => lower(participant.role) === 'reviewer').map((participant) => ({ name: participant.user?.display_name || '', state: participant.approved ? 'approved' : lower(participant.state) === 'changes_requested' ? 'changes' : 'pending' })),
       status: pullRequestStatus({
         merged: state === 'merged', closed: state === 'declined' || state === 'superseded', reviewRequested: lower(me?.role) === 'reviewer' && !me.approved && !me.state, draft: pullRequest.draft, checksFailing: checks === 'failed',
@@ -186,6 +188,7 @@
       url: `https://dev.azure.com/${org}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repoName)}/pullrequest/${pullRequest.pullRequestId}`,
       updated: pullRequest.closedDate || pullRequest.creationDate, author: pullRequest.createdBy?.displayName || '', branch: withoutRefsHeads(pullRequest.sourceRefName), text: pullRequest.description || '',
       created: pullRequest.creationDate || null, target: withoutRefsHeads(pullRequest.targetRefName), comments, mine: lower(pullRequest.createdBy?.id) === lower(userId),
+      reviewedByMe: !!me && !!me.vote,
       reviewers: reviewers.map((reviewer) => ({ name: reviewer.displayName || '', state: reviewer.vote > 0 ? 'approved' : reviewer.vote < 0 ? 'changes' : 'pending' })),
       status: pullRequestStatus({
         merged: status === 'completed', closed: status === 'abandoned', reviewRequested: !!me && !me.vote, draft: pullRequest.isDraft,
@@ -203,6 +206,34 @@
       url: build._links?.web?.href || '', updated: build.finishTime || build.startTime || build.queueTime, author: build.requestedFor?.displayName || '', branch: withoutRefsHeads(build.sourceBranch),
       status: lower(build.status) === 'completed' ? AZURE_RESULT[lower(build.result)] || 'Failed' : AZURE_BUILD[lower(build.status)] || 'Running',
     });
+  }
+
+  // A pipeline run's jobs and their steps, the same shape for every host:
+  //   [{ name, status, started, finished, url, steps: [{ name, status, started, finished }] }]
+  // status: Succeeded, Failed, Cancelled, Skipped, Running or Queued
+  const STEP_STATUS = { success: 'Succeeded', successful: 'Succeeded', succeeded: 'Succeeded', succeededwithissues: 'Succeeded', partiallysucceeded: 'Succeeded', neutral: 'Succeeded',
+    failure: 'Failed', failed: 'Failed', error: 'Failed', timed_out: 'Failed', startup_failure: 'Failed', action_required: 'Failed',
+    cancelled: 'Cancelled', canceled: 'Cancelled', stopped: 'Cancelled', abandoned: 'Cancelled', skipped: 'Skipped', not_run: 'Skipped',
+    in_progress: 'Running', inprogress: 'Running', running: 'Running', queued: 'Queued', pending: 'Queued', waiting: 'Queued', notstarted: 'Queued', ready: 'Queued' };
+  const stepStatus = (done, result, progress) => (done ? STEP_STATUS[lower(result)] || 'Failed' : STEP_STATUS[lower(progress)] || 'Running');
+  function githubJobs(response) {
+    return (response?.jobs || []).map((job) => ({
+      name: job.name || 'Job', status: stepStatus(lower(job.status) === 'completed', job.conclusion, job.status), started: job.started_at || null, finished: job.completed_at || null, url: job.html_url || '',
+      steps: (job.steps || []).map((step) => ({ name: step.name || `Step ${step.number}`, status: stepStatus(lower(step.status) === 'completed', step.conclusion, step.status), started: step.started_at || null, finished: step.completed_at || null })),
+    }));
+  }
+  function bitbucketSteps(response) {
+    const steps = (response?.values || []).map((step) => ({ name: step.name || 'Step', status: stepStatus(lower(step.state?.name) === 'completed', step.state?.result?.name, step.state?.name), started: step.started_on || null, finished: step.completed_on || null }));
+    return steps.length ? [{ name: 'Pipeline', status: steps.some((step) => step.status === 'Failed') ? 'Failed' : steps.every((step) => step.status === 'Succeeded' || step.status === 'Skipped') ? 'Succeeded' : steps.find((step) => step.status !== 'Succeeded')?.status || 'Running', started: steps[0].started, finished: steps.at(-1).finished, url: '', steps }] : [];
+  }
+  // Azure's timeline: stages, jobs and tasks in one flat list; jobs carry their tasks (in order) as steps
+  function azureTimeline(response) {
+    const records = response?.records || [];
+    const ofRecord = (record) => ({ name: record.name || '', status: stepStatus(lower(record.state) === 'completed', record.result, record.state), started: record.startTime || null, finished: record.finishTime || null });
+    return records.filter((record) => lower(record.type) === 'job').sort((first, second) => (first.order || 0) - (second.order || 0)).map((job) => ({
+      ...ofRecord(job), url: '',
+      steps: records.filter((record) => lower(record.type) === 'task' && record.parentId === job.id).sort((first, second) => (first.order || 0) - (second.order || 0)).map(ofRecord),
+    }));
   }
 
   function azureWorkItem(workItem, org) {
@@ -243,7 +274,7 @@
   const api = {
     needsRelist, nextBatch, fillTemplate, asanaHtml, atlassianWithLinks,
     mailKey, gmailEmail, outlookEmail, outlookLabels, outlookEvent, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
-    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
+    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, githubJobs, bitbucketSteps, azureTimeline, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
   };
   if (typeof module !== 'undefined') module.exports = api; else root.Sources = api;
 })(this);

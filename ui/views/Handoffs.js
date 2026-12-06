@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { state, BusyButton, classNames } from '../models/core';
 import { STAGES, loadHandoffs, previewStage, chooseReviewFolder, startStage, checkResult, approveNext, declineNext, resolveConflict, inspectHandoff, cancelHandoff, openHandoffFolder } from '../controllers/handoffs';
+import { HandoffStatus, NextStatus, ChecksStatus, ResultStatus } from '../models/statuses';
 
 const when = (time) => new Date(time).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const STATUS = {
@@ -31,29 +32,29 @@ function Handoff({ gid, record }) {
       <span className="muted small">{when(record.createdAt)} · {record.createdBy === 'you' ? 'you started it' : `started by ${record.createdBy.replace('rule:', 'rule ')}`} · context rev {record.context.revision}</span>
     </div>
     <p className="muted small" title={record.explanation}>{record.explanation}</p>
-    {result && <p className="ctx-text"><span className={classNames('chip', result.status === 'done' ? 'green' : result.status === 'partial' ? 'orange' : 'red')}>{result.status}</span> {result.summary}</p>}
+    {result && <p className="ctx-text"><span className={classNames('chip', result.status === ResultStatus.DONE ? 'green' : result.status === ResultStatus.PARTIAL ? 'orange' : 'red')}>{result.status}</span> {result.summary}</p>}
     {record.problems?.length > 0 && <ul className="ctx-notes stale">{record.problems.map((problem, index) => <li key={index} className="warn">{problem}</li>)}</ul>}
     {record.ignored?.length > 0 && <p className="muted small">Ignored fields an agent can't set: {record.ignored.join(', ')}</p>}
     {record.error && <p className="muted small">{record.error}</p>}
     {record.note && <p className="muted small">{record.note}</p>}
-    {record.status === 'conflict' && <div className="ctx-box"><b>The context changed while it worked</b>, so its result wasn't added:
+    {record.status === HandoffStatus.CONFLICT && <div className="ctx-box"><b>The context changed while it worked</b>, so its result wasn't added:
       <ul className="steps">{record.conflict.changes.map((change, index) => <li key={index}>{change.change} {change.origin === 'human' ? 'by you' : 'by an assistant'}: {change.text}</li>)}</ul>
       <div className="row end"><button className="btn tiny ghost" onClick={() => resolveConflict(gid, record.id, 'reject')}>Drop it</button><button className="btn tiny" onClick={() => resolveConflict(gid, record.id, 'apply')}>Add it beside the changes</button></div></div>}
-    {record.appChecks && <div className="ctx-box"><span className="muted small">{record.appChecks.status === 'running' ? 'Workmate Desk is running your checks…' : 'Workmate Desk ran your checks:'}</span>
+    {record.appChecks && <div className="ctx-box"><span className="muted small">{record.appChecks.status === ChecksStatus.RUNNING ? 'Workmate Desk is running your checks…' : 'Workmate Desk ran your checks:'}</span>
       {record.appChecks.results.map((check, index) => <div key={index} className="row" style={{ marginTop: 2 }} title={check.output || ''}>
         <span><span className={classNames('chip', check.result === 'passed' ? 'green' : 'red')}>{check.result === 'passed' ? 'passed' : check.timedOut ? 'timed out' : `failed · exit ${check.exitCode}`}</span> {check.name} <code className="muted small">{check.command}</code></span></div>)}</div>}
-    {next && <div className={classNames('ctx-box', next.status === 'blocked' && 'warn')}>
+    {next && <div className={classNames('ctx-box', next.status === NextStatus.BLOCKED && 'warn')}>
       <span className="muted small">{next.explanation}</span>
-      {next.status === 'waiting-approval' && <div className="row"><span>Next: <b>{next.stage}</b>{next.recipient ? ` by ${next.recipient}` : ''}{next.note ? ` (${next.note})` : ''}</span>
+      {next.status === NextStatus.WAITING_APPROVAL && <div className="row"><span>Next: <b>{next.stage}</b>{next.recipient ? ` by ${next.recipient}` : ''}{next.note ? ` (${next.note})` : ''}</span>
         <button className="btn tiny ghost" onClick={() => declineNext(gid, record.id)}>Not now</button><BusyButton className="btn tiny primary" busy="Starting…" onClick={() => approveNext(gid, record.id)}>Approve</BusyButton></div>}
-      {next.status === 'blocked' && <p className="muted small">Next step blocked: {next.blockedBy}</p>}
-      {next.status === 'started' && <p className="muted small">Next step started.</p>}
-      {next.status === 'declined' && <p className="muted small">You stopped here.</p>}
+      {next.status === NextStatus.BLOCKED && <p className="muted small">Next step blocked: {next.blockedBy}</p>}
+      {next.status === NextStatus.STARTED && <p className="muted small">Next step started.</p>}
+      {next.status === NextStatus.DECLINED && <p className="muted small">You stopped here.</p>}
     </div>}
     <div className="row">
-      {record.status === 'waiting' && <button className="btn tiny" onClick={() => checkResult(gid, record.id)}>Check for result</button>}
-      {['running', 'waiting'].includes(record.status) && <button className="btn tiny ghost" onClick={() => cancelHandoff(gid, record.id)}>Cancel</button>}
-      {record.status === 'returned' && <><button className="btn tiny" onClick={() => inspectHandoff(gid, record.id, 'accepted')}>Accept</button><button className="btn tiny ghost" onClick={() => inspectHandoff(gid, record.id, 'rejected')}>Reject</button></>}
+      {record.status === HandoffStatus.WAITING && <button className="btn tiny" onClick={() => checkResult(gid, record.id)}>Check for result</button>}
+      {[HandoffStatus.RUNNING, HandoffStatus.WAITING].includes(record.status) && <button className="btn tiny ghost" onClick={() => cancelHandoff(gid, record.id)}>Cancel</button>}
+      {record.status === HandoffStatus.RETURNED && <><button className="btn tiny" onClick={() => inspectHandoff(gid, record.id, 'accepted')}>Accept</button><button className="btn tiny ghost" onClick={() => inspectHandoff(gid, record.id, 'rejected')}>Reject</button></>}
       <button className="link-btn" onClick={() => openHandoffFolder(record.id)}>Open folder</button>
     </div>
   </div>;

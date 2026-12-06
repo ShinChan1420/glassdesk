@@ -1,7 +1,8 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { state, api, render, useRender, classNames, formatTime, formatShortDate, sameDay, DAY, icons, Avatar, tasksOn, openLink } from '../models/core';
+import { Provider } from 'react-redux';
+import { state, api, render, useRender, reduxStore, classNames, formatTime, formatShortDate, sameDay, DAY, icons, Avatar, tasksOn, openLink } from '../models/core';
 import {
-  boot, loadAll, leaveSetup, closeTask, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, aiKey, groupUnread, visibleEmails, openMail,
+  boot, loadAll, leaveSetup, closeTask, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, priorityItems, groupOf, aiKey, groupUnread, visibleEmails, openMail,
   timerGid, stopTimer, eventStart, eventEnd, declined, isHiddenEvent,
 } from '../controllers/data';
 import Mail from './Mail';
@@ -12,11 +13,18 @@ import Code from './Code';
 import { codeOn, showCode, closeCodeItem } from '../controllers/code';
 import Setup from './Setup';
 import SetupWizard from './SetupWizard';
-import { Clock, Check, FocusItem, LevelChip, LevelSelect } from './shared';
+import { Clock, Check, FocusItem, LevelChip, LevelSelect, HoverCardLayer, useDialog } from './shared';
+import { useWindowEvent } from '../models/hooks';
+import { aiReadOf } from '../controllers/categories';
 
 let booted = false; // React runs effects twice in development; start once
 
+// the whole window, inside the Redux store's Provider
 export default function App() {
+  return <Provider store={reduxStore}><Shell /></Provider>;
+}
+
+function Shell() {
   useRender();
   useEffect(() => { if (!booted) { booted = true; boot(); } }, []);
   useEffect(() => {
@@ -54,6 +62,7 @@ export default function App() {
     <header className="titlebar"><Titlebar /></header>
     <main id="app"><Guard key={widget ? 'widget' : state.view}>{widget ? <Widget /> : <View />}</Guard></main>
     <div id="toast" className={state.toastOn ? 'show' : ''} role="status" aria-live="polite">{state.toast}</div>
+    <HoverCardLayer />
     {state.closeAsk && <CloseDialog />}
     {state.lightbox && <div className="lightbox" onClick={() => { state.lightbox = null; render(); }}><img src={state.lightbox.source} alt={state.lightbox.name} /><span className="lb-name">{state.lightbox.name}</span></div>}
   </>;
@@ -100,27 +109,29 @@ function Titlebar() {
 }
 
 // ---------- Priority: what to do today and which mail needs you ----------
+// One list of what needs you: tasks and email conversations together, Now first, then Soon
 function Priority() {
-  const ranked = rankedTasks(3);
-  const today = ranked.filter((rankedTask) => rankedTask.signal.rank <= 2), week = ranked.filter((rankedTask) => rankedTask.signal.rank === 3); // overdue, due by tomorrow, linked to mail
-  const mails = attentionMail();
+  const items = priorityItems();
+  const now = items.filter((item) => item.tier === 0), soon = items.filter((item) => item.tier === 1);
   const loading = state.loading && !state.emails.length;
-  const renderRow = (rankedTask) => <div key={rankedTask.task.gid} className={classNames('pri-row', state.completing.has(rankedTask.task.gid) && 'done')}><Check task={rankedTask.task} /><FocusItem {...rankedTask} /><LevelSelect kind="tasks" itemKey={rankedTask.task.gid} /></div>;
-  return <section className="prio">
-    <div className="pane glass"><div className="pane-head"><div className="ph-row"><h2>Focus today</h2><span className="muted">{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</span></div></div>
-      <div className="scroll">{!tasksOn() ? <div className="empty">Connect Asana or Jira in Settings to see tasks here.</div>
-        : loading && !ranked.length ? <div className="empty">Loading tasks…</div>
-        : <>{today.length ? today.map(renderRow) : <div className="empty">Nothing due today. All clear.</div>}
-          {!!week.length && <><div className="sub">Later this week {week.length}</div>{week.map(renderRow)}</>}</>}</div></div>
-    <div className="pane glass"><div className="pane-head"><div className="ph-row"><h2>Emails that need you</h2><span className="muted">{mails.length || ''}</span></div></div>
-      <div className="scroll">{loading ? <div className="empty">Loading mail…</div> : mails.length ? mails.map((email) => <PriorityMail key={email.key} email={email} />) : <div className="empty">No email needs you right now.</div>}</div></div>
+  const renderItem = (item) => (item.kind === 'task'
+    ? <div key={item.key} className={classNames('pri-row', state.completing.has(item.ranked.task.gid) && 'done')}><span className="chip blue pri-kind">Task</span><Check task={item.ranked.task} /><FocusItem {...item.ranked} /><LevelSelect kind="tasks" itemKey={item.ranked.task.gid} /></div>
+    : <PriorityMail key={item.key} email={item.email} />);
+  const counts = (list) => { const tasks = list.filter((item) => item.kind === 'task').length, mails = list.length - tasks; return [tasks && `${tasks} task${tasks > 1 ? 's' : ''}`, mails && `${mails} conversation${mails > 1 ? 's' : ''}`].filter(Boolean).join(' · '); };
+  return <section className="prio one">
+    <div className="pane glass"><div className="pane-head"><div className="ph-row"><h2>Priority</h2><span className="muted">{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
+      <p className="muted small" style={{ margin: '2px 0 0' }}>Tasks and email conversations that need you, most pressing first.{!tasksOn() && ' Connect Asana or Jira in Settings to see tasks here too.'}</p></div>
+      <div className="scroll">{loading && !items.length ? <div className="empty">Loading…</div> : <>
+        <div className="sub">Now{now.length ? ` · ${counts(now)}` : ''}</div>
+        {now.length ? now.map(renderItem) : <div className="empty">Nothing pressing right now. All clear.</div>}
+        {!!soon.length && <><div className="sub">Soon · {counts(soon)}</div>{soon.map(renderItem)}</>}</>}</div></div>
   </section>;
 }
 
 function PriorityMail({ email }) {
-  const aiAnalysis = state.ai[aiKey(email)];
+  const aiAnalysis = aiReadOf(email);
   const next = aiAnalysis?.action_needed && aiAnalysis.action_needed !== 'None' ? aiAnalysis.action_needed : '';
-  return <div className="pri-row"><button className={classNames('pri-mail', `lv-${email.urgency.level}`, groupUnread(email) && 'unread')} onClick={() => gotoMail(email.key)}>
+  return <div className="pri-row"><span className="chip gray pri-kind" title={groupOf(email).length > 1 ? `${groupOf(email).length} copies` : 'Email conversation'}>Conversation</span><button className={classNames('pri-mail', `lv-${email.urgency.level}`, groupUnread(email) && 'unread')} onClick={() => gotoMail(email.key)}>
     <Avatar name={email.fromName} seed={email.fromAddress} className="sm" />
     <span className="pm-main"><span className="mi-top"><span className="mi-from">{email.fromName}</span><span className="mi-time">{formatShortDate(email.date)}</span></span>
       <span className="mi-subj">{email.subject}</span>
@@ -162,7 +173,7 @@ function Widget() {
     markMore();
   };
   useLayoutEffect(fitListHeights);
-  useEffect(() => { window.addEventListener('resize', fitListHeights); return () => window.removeEventListener('resize', fitListHeights); }, []);
+  useWindowEvent('resize', fitListHeights);
   const onScroll = (scrollEvent) => { if (scrollEvent.target.classList.contains('w-list')) scrollEvent.target.classList.toggle('at-end', atEnd(scrollEvent.target)); markMore(); };
   return <section className="widget" ref={widgetRef} onScrollCapture={onScroll}>
     {state.timer && <div className="glass w-card"><h3><span className="rec" />Tracking</h3><div className="w-next"><span className="w-when"><Clock /></span><b>{state.timer.task?.name || 'Timer'}</b>
@@ -172,7 +183,7 @@ function Widget() {
         {calendarEvent.hangoutLink && <button className="btn tiny" onClick={openLink(calendarEvent.hangoutLink)}>Join</button>}</div>} /></div>
     <div className="glass w-card"><h3>Needs attention <span className="count">{urgent.length || ''}</span></h3>
       <WList items={urgent} empty="Inbox is calm" row={(email) => <button key={email.key} className={classNames('w-mail', `lv-${email.urgency.level}`)} onClick={() => gotoMail(email.key)}><Avatar name={email.fromName} seed={email.fromAddress} className="sm" />
-        <span><b>{email.fromName}</b><span className="muted">{state.ai[aiKey(email)]?.summary || email.subject}</span></span></button>} /></div>
+        <span><b>{email.fromName}</b><span className="muted">{aiReadOf(email)?.summary || email.subject}</span></span></button>} /></div>
     {tasksOn() && <div className="glass w-card"><h3>Due soon <span className="count orange">{dueTasks.length || ''}</span></h3>
       <WList items={dueTasks} empty="Nothing due" row={(rankedTask) => <FocusItem key={rankedTask.task.gid} {...rankedTask} />} /></div>}
     <div className="w-more">{icons.down}<span>More below</span></div>
@@ -188,7 +199,8 @@ function CloseDialog() {
     if (remember) state.ui = await api.setCloseAction(choice);
     if (choice === 'quit') api.quit(); else { state.ui = await api.widget(true); render(); }
   };
-  return <div className="modal-back"><div className="modal glass" role="dialog" aria-modal="true" aria-labelledby="close-title">
+  const dialogRef = useDialog(() => choose('cancel'));
+  return <div className="modal-back"><div ref={dialogRef} className="modal glass" role="dialog" aria-modal="true" aria-labelledby="close-title">
     <div className="app-icon sm">{icons.spark}</div>
     <h2 id="close-title">Close Workmate Desk?</h2>
     <p>Keep it on your desktop as a widget, or quit it completely. You won't get notifications while it's closed.</p>

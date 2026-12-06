@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('api', {
   asanaDisconnect: call('asana:disconnect'),
   aiConnect: call('ai:connect'), // (provider, { mode, key })
   aiPlatform: call('ai:platform'),
+  signInCancel: call('signin:cancel'),
   aiDetect: call('ai:detect'),
   aiRecheck: call('ai:recheck'),
   aiDisconnect: call('ai:disconnect'),
@@ -46,9 +47,13 @@ contextBridge.exposeInMainWorld('api', {
   urgency: call('urgency:get'),
   filters: call('filters:get'),
   setFilters: call('filters:set'),
+  categories: call('categories:get'),
+  setCategories: call('categories:set'), // (setup) -> { setup, problems }
+  suggestCategories: call('categories:suggest'), // ({ words, current, sample }) -> a proposal with questions
   setUrgency: call('urgency:set'),
   setLinks: call('links:set'),
   open: call('open:external'),
+  copyText: call('clipboard:write'),
   pin: call('ui:pin'),
   widget: call('ui:widget'),
   openAtLogin: call('ui:openAtLogin'),

@@ -45,7 +45,7 @@ internal static class GlassDeskClient
             }
         }
 
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "glassdesk", "config.json");
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Workmate Desk", "config.json");
         if (!File.Exists(path))
         {
             return null;

@@ -24,6 +24,22 @@ class AiErrors {
   static AiError = AiError;
   static toAiError = toAiError;
   static rests = (code) => RESTS.has(code);
+  // When an out-of-usage message says the limit resets: "resets 3pm", "reset at 17:30", "try again in 2h 13m",
+  // "in 45 minutes". Null when it doesn't say.
+  static resetAt(text, now = Date.now()) {
+    const message = String(text || '');
+    const after = message.match(/\bin\s+(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?\b/i);
+    if (after && (after[1] || after[2])) return now + ((Number(after[1] || 0) * 60) + Number(after[2] || 0)) * 60000;
+    const clock = message.match(/\breset[s]?\b(?:\s+at)?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+    if (clock) {
+      let hour = Number(clock[1]) % 12 + (/pm/i.test(clock[3] || '') ? 12 : 0);
+      if (!clock[3] && Number(clock[1]) >= 12) hour = Number(clock[1]);
+      const at = new Date(now); at.setHours(hour, Number(clock[2] || 0), 0, 0);
+      if (at.getTime() <= now) at.setDate(at.getDate() + 1);
+      return at.getTime();
+    }
+    return null;
+  }
   static fallsBack = (code) => FALLS_BACK.has(code);
 
   // CLI output and API errors in words -> a code. Order matters: "401 unauthorized" is a sign-in problem, not a crash.

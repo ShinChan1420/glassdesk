@@ -1,7 +1,7 @@
 // The Code tab: pull requests, pipeline runs and issues from GitHub, Bitbucket and Azure DevOps.
 import Sources from '../models/sources';
 import Urgency from '../models/urgency';
-import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira, notify } from '../models/core';
+import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira, notify, update } from '../models/core';
 import { gotoTask } from './asana';
 import { htmlLines } from './jira';
 import { escapeHtml } from '../api/endpoints';
@@ -129,7 +129,7 @@ async function reviewSources(host, allSources, hasPullRequestForMe) {
 }
 
 const GITHUB_PR = 'number title url state isDraft merged createdAt updatedAt body headRefName baseRefName reviewDecision repository { nameWithOwner } author { login } comments { totalCount } reviews { totalCount } '
-  + 'latestReviews(first: 20) { nodes { author { login } state } } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }';
+  + 'latestReviews(first: 20) { nodes { author { login } state } } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } ... on Bot { login } ... on Mannequin { login } } } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }';
 const GITHUB_ISSUE = 'number title url state updatedAt body repository { nameWithOwner } author { login } comments { totalCount }';
 const githubSearchQuery = (fields) => `query($search: String!, $after: String) { search(query: $search, type: ISSUE, first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } }`;
 // GitHub's search itself stops at 1,000 results
@@ -156,7 +156,7 @@ async function loadGithub() {
     reposPromise.then((repoNames) => pool(repoNames, 4, async (repo) => (await api.code('github', `/repos/${repo}/actions/runs?actor=${encodeURIComponent(login)}&created=>=${sinceDate()}&per_page=${runsPerSource()}`)).workflow_runs || [])),
     reposPromise,
   ]);
-  state.code.sources.github = repos;
+  update('code', (code) => { code.sources.github = repos; });
   const pullRequests = new Map();
   [...mineOpen, ...mine].forEach((node) => pullRequests.set(node.url, Sources.githubPullRequest(node, false, login)));
   reviewed.forEach((node) => pullRequests.set(node.url, Sources.githubPullRequest(node, false, login)));
@@ -169,7 +169,7 @@ const BITBUCKET_PR_FIELDS = ['id', 'title', 'state', 'draft', 'updated_on', 'com
 async function loadBitbucket() {
   const uuid = state.config.bitbucket.user?.uuid;
   const repos = await watchedIds('bitbucket', () => bitbucketRepos(AUTO_COUNT));
-  state.code.sources.bitbucket = repos;
+  update('code', (code) => { code.sources.bitbucket = repos; });
   const openOrRecent = `(state="OPEN" OR updated_on > ${sinceDate()})`;
   const pullRequestList = (apiPath, query) => bitbucketAll(`${apiPath}?state=OPEN&state=MERGED&state=DECLINED&pagelen=50&q=${encodeURIComponent(query)}&fields=${BITBUCKET_PR_FIELDS}`);
   const [authored, reviewing, pipelines] = await Promise.all([
@@ -217,7 +217,7 @@ const azureTextComments = async (project, repoId, id) => (await azure(`${inProje
 async function loadAzure() {
   const { org, user } = state.config.azure;
   const projects = await watchedIds('azure', async () => (await azure(`/_apis/projects?$top=${AUTO_COUNT}&api-version=7.1`)).value.map((project) => project.name));
-  state.code.sources.azure = projects;
+  update('code', (code) => { code.sources.azure = projects; });
   const [pullRequests, builds, workItems] = await Promise.all([
     reviewSources('azure', async () => (await azureAll('/_apis/projects?api-version=7.1')).map((project) => project.name),
       async (project) => (await Promise.all(['reviewerId', 'creatorId'].flatMap((role) => [
@@ -242,7 +242,7 @@ let loadingCode = null;
 export const loadCode = () => (loadingCode ||= loadCodeNow().finally(() => { loadingCode = null; }));
 async function loadCodeNow() {
   const hosts = connectedHosts(), items = [];
-  if (!hosts.length) { state.code.items = []; return; }
+  if (!hosts.length) { update('code', (code) => { code.items = []; }); return; }
   const loaded = [];
   (await Promise.allSettled(hosts.map((host) => LOADERS[host]()))).forEach((result, hostIndex) => {
     if (result.status === 'fulfilled') { items.push(...result.value); loaded.push(hosts[hostIndex]); return; }
@@ -252,8 +252,8 @@ async function loadCodeNow() {
   const stillConnected = new Set(connectedHosts()); // a host disconnected while this load ran stays gone
   items.splice(0, items.length, ...items.filter((item) => stillConnected.has(item.host)));
   loaded.splice(0, loaded.length, ...loaded.filter((host) => stillConnected.has(host)));
-  state.code.items = items.sort((firstItem, secondItem) => (new Date(secondItem.updated) || 0) - (new Date(firstItem.updated) || 0));
-  state.code.loaded = true;
+  const sorted = items.sort((firstItem, secondItem) => (new Date(secondItem.updated) || 0) - (new Date(firstItem.updated) || 0));
+  update('code', (code) => { code.items = sorted; code.loaded = true; });
   noticeChanges(loaded, items);
 }
 
@@ -353,8 +353,8 @@ export function showCode() {
   render();
 }
 export function markAllRead(view) {
-  state.code.items.filter((item) => item.kind === view).forEach((item) => state.code.unread.delete(item.id));
-  store.set('codeUnread', [...state.code.unread]); render();
+  update('code', (code) => { code.items.filter((item) => item.kind === view).forEach((item) => code.unread.delete(item.id)); });
+  store.set('codeUnread', [...state.code.unread]);
 }
 export function openCodeSettings() { state.backTo = 'code'; state.view = 'setup'; state.fromSettings = true; state.setupTab = 'code'; render(); }
 export function forgetHost(host) {
@@ -364,7 +364,7 @@ export function forgetHost(host) {
   const seen = store.get('codeSeen') || {};
   store.set('codeSeen', Object.fromEntries(Object.entries(seen).filter(([seenKey]) => seenKey !== `@${host}` && !seenKey.startsWith(`${host}:`))));
 }
-export function closeCodeItem() { state.code.selection = null; state.code.detail = null; render(); }
+export function closeCodeItem() { update('code', (code) => { code.selection = null; code.detail = null; }); }
 export function gotoCode(id) { state.view = 'code'; openCodeItem(id); }
 export const selectedCodeItem = () => codeById(state.code.selection);
 
@@ -426,6 +426,17 @@ async function fetchComments(item) {
   }
 }
 
+// a pipeline run's jobs and steps (Sources.githubJobs / bitbucketSteps / azureTimeline: one shape for all three)
+async function fetchRunSteps(item) {
+  const [, , rest] = item.id.split(':');
+  switch (item.host) {
+    case 'github': return Sources.githubJobs(await api.code('github', `/repos/${item.repo}/actions/runs/${rest}/jobs?per_page=100`));
+    case 'bitbucket': return Sources.bitbucketSteps(await api.code('bitbucket', `/repositories/${item.repo}/pipelines/${item.number}/steps/?pagelen=100`));
+    case 'azure': return Sources.azureTimeline(await azure(`${inProject(item.repo)}/build/builds/${item.number}/timeline?api-version=7.1`));
+    default: return [];
+  }
+}
+
 async function fetchIssueExtras(item) {
   if (item.kind !== 'issue') return {};
   if (item.host === 'github') return { states: ['Open', 'Closed'] };
@@ -442,9 +453,13 @@ export async function openCodeItem(id) {
   if (!item) { render(); return; }
   code.selection = id; code.view = item.kind;
   if (code.unread.delete(id)) store.set('codeUnread', [...code.unread]);
-  code.detail = { id, loading: item.kind !== 'run' };
+  code.detail = { id, loading: true };
   render();
-  if (item.kind === 'run') return;
+  if (item.kind === 'run') {
+    try { const jobs = await fetchRunSteps(item); if (isNewest()) code.detail = { id, jobs }; } catch (error) { if (isNewest()) code.detail = { id, error: errorText(error) }; }
+    render();
+    return;
+  }
   try {
     const [comments, extras] = await Promise.all([fetchComments(item), fetchIssueExtras(item)]);
     if (isNewest()) code.detail = { id, comments, ...extras };

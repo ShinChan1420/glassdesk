@@ -13,7 +13,7 @@ npm run install-app
 
 This builds `dist\Workmate Desk Setup <version>.exe`, installs it for the current user (desktop shortcut, Start menu entry, uninstaller in Windows Settings → Apps), adds it to Windows start-up and starts it. Run the same command again to update. To give Workmate Desk to a colleague, send them the Setup exe: it's a normal installer wizard.
 
-The app was called GlassDesk before. The installer removes the old copy and keeps its data (sign-ins, links, settings) in `%APPDATA%\glassdesk`.
+The app was called GlassDesk before. The installer removes the old copy, and the first start moves its data (sign-ins, links, settings) from `%APPDATA%\glassdesk` to `%APPDATA%\Workmate Desk`.
 
 To try it without installing:
 
@@ -103,7 +103,7 @@ What each assistant may see and do is a separate setting under "What each assist
 
 The AI reads an email when you open it, plus up to 8 new unread emails per refresh. For each one it returns a one-line summary, an urgency level, the next step, and the open tasks or Jira issues the email probably relates to, with a reason for each. Results are saved in Workmate Desk's database (see below), so an email is only read again when its thread gets a new message, when you click "Analyse again", or when the saved read is out of date. A read is out of date when the due dates of the tasks it concerns have changed, or, for an email that asks something of you, when it was read on an earlier day. Out-of-date reads are read again when you open the email; the AI card says so until then. While an email is being read, Stop cancels it. Saved results older than 90 days are dropped. Nothing gets linked until you click Link.
 
-Everything Workmate Desk keeps (settings, tokens, links, saved AI reads, automations and their run history, and the choices it remembers) is in one SQLite database, `%APPDATA%\glassdesk\workmate-desk.db`. The whole file is encrypted with Windows DPAPI (Keychain on macOS, the keyring on Linux), so only Workmate Desk running under your account can open it. Tokens and keys inside it are encrypted a second time. The first start after the update moves the old `config.json`, `ai-cache.json` and the window's saved settings into the database and deletes the old files.
+Everything Workmate Desk keeps (settings, tokens, links, saved AI reads, automations and their run history, and the choices it remembers) is in one SQLite database, `%APPDATA%\Workmate Desk\workmate-desk.db` (`~/Library/Application Support/Workmate Desk/workmate-desk.db` on a Mac). The whole file is encrypted with Windows DPAPI (Keychain on macOS, the keyring on Linux), so only Workmate Desk running under your account can open it. Tokens and keys inside it are encrypted a second time. The first start after the update moves the old `config.json`, `ai-cache.json` and the window's saved settings into the database and deletes the old files. On a Mac, data from before the rename was encrypted with the Keychain item "glassdesk Safe Storage": the first start asks you once to allow reading it, saves everything again under "Workmate Desk Safe Storage", and keeps the file as it was as `workmate-desk.db.before-rename`. Once Workmate Desk works with your data, you can delete that file and the old Keychain item.
 
 ## What's in it
 

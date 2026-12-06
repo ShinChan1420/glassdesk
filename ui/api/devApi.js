@@ -1,5 +1,7 @@
 // Stand-in for window.api when the UI runs in a plain browser (npm run dev:ui): sample data, no network,
 // so screens can be checked without signing in. Electron always has the real window.api from preload.js.
+import Categories from '../models/categories';
+
 const daysFromToday = (dayOffset) => new Date(Date.now() + dayOffset * 864e5).toISOString().slice(0, 10);
 const currentUser = { gid: 'u1', name: 'Sam Lee' };
 // sample AI state in the shape main.js's publicState() returns (lib/ai-service.js)
@@ -96,6 +98,10 @@ const mails = [
   ['m2', 'Ben Ortiz <ben@acme.com>', 'Homepage copy review', 'I left comments on the hero section, take a look when you can.', ['INBOX', 'UNREAD'], 3],
   ['m3', 'Asana <no-reply@asana.com>', 'Ben commented on Fix contact form', 'Ben Ortiz commented...', ['INBOX'], 5],
   ['m4', 'Lena Park <lena@partner.io>', 'Launch event dates', 'Here are three options for the venue.', ['INBOX'], 26],
+  // an ad (Promotions go to Ad, so it stays out of the inbox), a suspected ad (two signs) and a scam (the saved AI reading below)
+  ['m5', 'Northwind Store <offers@northwind.example.com>', 'Weekend sale starts now', 'Savings across the whole store.', ['INBOX', 'UNREAD', 'CATEGORY_PROMOTIONS'], 8],
+  ['m6', 'Contoso Weekly <news@contoso.example.com>', 'Thanks for being with us', 'New this season, 30% off this week. If you no longer wish to receive these emails, unsubscribe.', ['INBOX', 'UNREAD'], 10],
+  ['m7', 'Fabrikam Bank Security <alerts@fabrikam-verify.example.net>', 'Your account is suspended', 'Confirm your card details within 24 hours to restore access.', ['INBOX', 'UNREAD', 'IMPORTANT'], 2],
 ].map(([id, from, subject, snippet, labelIds, hoursAgo]) => ({ id, threadId: 'th' + id, from, subject, snippet, labelIds, at: Date.now() - hoursAgo * 36e5 }));
 const meta = (email) => ({ id: email.id, threadId: email.threadId, snippet: email.snippet, labelIds: email.labelIds, internalDate: String(email.at), payload: { headers: [{ name: 'From', value: email.from }, { name: 'Subject', value: email.subject }] } });
 const base64UrlEncode = (text) => btoa(unescape(encodeURIComponent(text))).replace(/\+/g, '-').replace(/\//g, '_');
@@ -151,6 +157,7 @@ function code(host, path, requestOptions) {
   return ok({});
 }
 
+let sampleCategories = Categories.DEFAULTS;
 const noop = () => {};
 const known = {
   reviewOptions: () => ok([{ kind: 'skill', name: 'code-review', invoke: 'code-review', description: 'Review code against the team standards.' }, { kind: 'agent', name: 'innomate-review-tooling:independent-reviewer', invoke: 'innomate-review-tooling:independent-reviewer', description: 'Fresh, independent reviewer for a PR.' }]),
@@ -160,7 +167,15 @@ const known = {
   config: () => ok(config), uiState: () => ok({ ...localStorage }),
   setUiState: (entries) => { Object.entries(entries).forEach(([entryKey, value]) => (value === null ? localStorage.removeItem(entryKey) : localStorage.setItem(entryKey, value))); return ok(); },
   links: () => ok({}), urgency: () => ok({ threads: {}, senders: {} }), filters: () => ok(['asana.com', 'everhour.com']),
-  wallpaper: () => ok(null), aiCached: () => ok({}), attachments: () => ok([]), mail, asana, code,
+  wallpaper: () => ok(null), aiCached: (keys) => ok(Object.fromEntries(keys.filter((key) => key.endsWith(':m7')).map((key) => [key, { summary: 'Asks for card details to restore an account', urgency: 'urgent', urgency_reason: 'Threatens suspension', action_needed: 'None', suggestions: [], new_task: { suggested: false, name: '' }, category: '', category_reason: '', looks_like: 'scam', looks_like_reason: 'Sender domain is not the bank\'s and it asks for card details', by: 'Claude', provider: 'claude', model: 'sonnet', readOn: new Date().toDateString() }]))), attachments: () => ok([]), mail, asana, code,
+  categories: () => ok(Categories.clean(sampleCategories).setup),
+  setCategories: (setup) => { const cleaned = Categories.clean(setup); sampleCategories = cleaned.setup; return ok(cleaned); },
+  suggestCategories: () => new Promise((resolve) => setTimeout(() => resolve({
+    by: 'Claude', model: 'default', notes: 'Sample proposal', defaultCategory: 'main',
+    categories: [{ id: 'focus', name: 'Focus', description: 'Clients and anything urgent' }, { id: 'main', name: 'Main', description: 'Everything else' }, { id: 'reading', name: 'Reading', description: 'Newsletters' }, { id: 'ad', name: 'Ad', description: 'Promotions' }],
+    rules: [{ name: 'Newsletters go to Reading', category: 'reading', when: [{ field: 'subject', op: 'contains', value: 'newsletter' }] }, { name: 'Promotions go to Ad', category: 'ad', when: [{ field: 'label', op: 'is', value: 'CATEGORY_PROMOTIONS' }] }],
+    questions: [{ id: 'q1', rule: 'Newsletters go to Reading', category: 'reading', also: 'focus', question: 'Newsletters from your clients go to Reading. Should they also show in Focus?', why: 'A client newsletter can carry news you need to act on' }],
+  }), 700)),
   setLinks: (linkKey, gids) => ok({ [linkKey]: gids }), setFilters: (filters) => ok(filters), setUrgency: (kind, targetKey, level) => ok({ threads: {}, senders: {}, [kind]: { [targetKey]: level } }),
   pin: (pinned) => ok({ ...config.ui, pinned: pinned }), widget: (widgetEnabled) => ok({ ...(config.ui = { ...config.ui, widget: widgetEnabled }) }), setTheme: (themePatch) => ok({ ...(config.ui = { ...config.ui, theme: { ...config.ui.theme, ...themePatch } }) }),
   open: (url) => { window.open(url, '_blank', 'noopener'); return ok(); },
@@ -200,6 +215,9 @@ const known = {
   handoffApprove: (id) => { const from = sampleHandoffs.find((record) => record.id === id); from.next.status = 'started'; const record = sampleHandoff(from.taskGid, from.next.stage); sampleHandoffs.unshift(record); return ok(record); },
   handoffDecline: (id) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.next.status = 'declined'; return ok(record); },
   handoffInspect: (id, decision) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.status = decision; return ok(record); },
+  signInCancel: () => ok(),
+  automationUpcoming: () => ok([]),
+  copyText: (text) => navigator.clipboard.writeText(text),
   handoffCancel: (id) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.status = 'cancelled'; return ok(record); },
   handoffCheck: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffResolve: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffOpen: () => ok(null), handoffPickFolder: () => ok('C:/code/web'),
   handoffRules: () => ok({ rules: sampleRules, defaults: sampleRules, maxAutomatic: 4, checks: sampleChecks, maxChecks: 10 }), handoffSetRules: (rules) => { sampleRules = rules; return ok({ rules }); },
@@ -219,7 +237,7 @@ const known = {
   contextExport: (gid) => { const record = sampleContexts[gid].record; return ok({ exportId: 'ctx-3f9a1c0d2b7e4a6f8c11', fileName: `context-asana-${gid}-r${sampleContexts[gid].revision}-3f9a1c0d2b7e.json`, json: JSON.stringify(record, null, 2), markdown: `# Context: ${record.title}\n\n(sample preview: the real Markdown comes from lib/context-model.js)\n\n${record.items.map((item) => `- [${item.id}] ${item.text}`).join('\n')}` }); },
   teamExport: () => ok('C:/Users/you/Documents/Workmate Desk team setup.json'),
   teamImport: () => ok({ ...config, teamFilled: ['google', 'microsoft'] }),
-  analyze: () => new Promise((resolve) => setTimeout(() => resolve({ summary: 'Sample read', urgency: 'high', urgency_reason: 'Due soon', action_needed: 'Reply today', suggestions: [], new_task: { suggested: false, name: '' }, by: 'Claude', provider: 'claude', model: 'sonnet', reason: 'Default for email triage', readOn: new Date().toDateString() }), 900)),
+  analyze: () => new Promise((resolve) => setTimeout(() => resolve({ summary: 'Sample read', urgency: 'high', urgency_reason: 'Due soon', action_needed: 'Reply today', suggestions: [], new_task: { suggested: false, name: '' }, category: '', category_reason: '', by: 'Claude', provider: 'claude', model: 'sonnet', reason: 'Default for email triage', readOn: new Date().toDateString() }), 900)),
   onUi: noop, onLinks: noop, onTimerChanged: noop, onOpenTask: noop, onCloseRequest: noop,
 };
 export default new Proxy(known, { get: (target, methodName) => target[methodName] || (() => ok({})) });

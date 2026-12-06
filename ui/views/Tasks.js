@@ -48,7 +48,7 @@ function BoardHead({ count }) {
     {/* leaving the picker (click elsewhere, Tab, Escape) closes it */}
     <div className="bpick" onBlur={(focusEvent) => { if (!focusEvent.currentTarget.contains(focusEvent.relatedTarget)) setMenu(false); }}>
       <button className="field board-pick" onClick={() => { setMenu(!menu); setBoardQuery(''); }}>{boardName(state.boardSource)} <span className="caret">▾</span></button>
-      {menu && <div className="bmenu"><input className="field search" type="search" autoFocus placeholder={`Search ${allBoards().length} boards`} value={boardQuery}
+      {menu && <div className="bmenu"><input aria-label="Search boards" className="field search" type="search" autoFocus placeholder={`Search ${allBoards().length} boards`} value={boardQuery}
         onChange={(changeEvent) => setBoardQuery(changeEvent.target.value)} onKeyDown={(keyEvent) => { if (keyEvent.key === 'Enter' && rows[0]) pick(rows[0].gid); if (keyEvent.key === 'Escape') setMenu(false); }} />
         <div className="bm-list" tabIndex={-1}>{rows.length ? rows.map((board) => <div key={board.gid} className={classNames('bm-row', board.gid === state.boardSource && 'cur')} onClick={() => pick(board.gid)}>
           <span className="bm-name">{board.name}</span><span className="muted">{board.taskCount}</span>
@@ -63,7 +63,7 @@ function BoardHead({ count }) {
       <button className={state.doneView ? '' : 'on'} onClick={() => setDoneView(false)} title="Tasks still to do">Open</button>
       <button className={state.doneView ? 'on' : ''} onClick={() => setDoneView(true)} title="Completed in the last 30 days: tick one to reopen it">Completed</button></div>
     <span className="muted">{count}</span>
-    <input className="field search" type="search" placeholder="Search tasks" value={state.taskQuery} onChange={(changeEvent) => { state.taskQuery = changeEvent.target.value; render(); }} />
+    <input aria-label="Search tasks" className="field search" type="search" placeholder="Search tasks" value={state.taskQuery} onChange={(changeEvent) => { state.taskQuery = changeEvent.target.value; render(); }} />
   </div>;
 }
 
@@ -214,7 +214,7 @@ function Comment({ comment }) {
     meta={`${formatShortDate(new Date(comment.created_at))}${comment.is_edited ? ' · edited' : ''}`}
     action={mine && draft === null && <button className="link-btn" onClick={() => setDraft(comment.text)}>Edit</button>}>
     {draft === null ? <p>{comment.text}</p> : <>
-      <textarea className="field" rows={3} autoFocus value={draft} onChange={(changeEvent) => setDraft(changeEvent.target.value)} onKeyDown={keys}
+      <textarea aria-label="Edit comment" className="field" rows={3} autoFocus value={draft} onChange={(changeEvent) => setDraft(changeEvent.target.value)} onKeyDown={keys}
         onFocus={(focusEvent) => focusEvent.target.setSelectionRange(focusEvent.target.value.length, focusEvent.target.value.length)} />
       <div className="row end"><button className="btn tiny ghost" onClick={() => setDraft(null)}>Cancel</button><BusyButton className="btn tiny primary" busy="Saving…" onClick={save}>Save</BusyButton></div>
     </>}
