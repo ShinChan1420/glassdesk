@@ -1,21 +1,15 @@
 // Jira Cloud: your Atlassian email and an API token. Comments and status changes show up under your name.
 const ServiceConnector = require('../../interfaces/ServiceConnector');
+const HttpConnector = require('../../interfaces/HttpConnector');
 
 const JIRA_SITE = /^https:\/\/[a-z0-9-]+\.atlassian\.net$/i;
 
-class JiraConnector extends ServiceConnector {
-  // a 4xx/5xx is thrown with its status, so an automation knows the service answered (and refused)
-  async request(apiPath, options = {}, jira = this.config.jira) {
-    if (!jira?.token) throw new Error('Jira is not connected');
-    ServiceConnector.checkPath(apiPath, 'Jira');
-    const response = await fetch(`${jira.site}/rest/api/3${apiPath}`, {
-      ...options,
-      headers: { ...options.headers, Authorization: 'Basic ' + Buffer.from(`${jira.email}:${this.decrypt(jira.token)}`).toString('base64'), Accept: 'application/json', 'Content-Type': 'application/json' },
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(body.errorMessages?.[0] || Object.values(body.errors || {})[0] || `Jira API ${response.status}`), { status: response.status });
-    return body;
-  }
+class JiraConnector extends HttpConnector {
+  get name() { return 'Jira'; }
+  settings() { return this.config.jira; }
+  baseUrl(jira) { return `${jira.site}/rest/api/3`; }
+  authHeaders(jira) { return { Authorization: 'Basic ' + Buffer.from(`${jira.email}:${this.decrypt(jira.token)}`).toString('base64') }; }
+  errorMessage(body) { return body.errorMessages?.[0] || Object.values(body.errors || {})[0]; }
 
   async connect(siteInput, emailInput, tokenInput) {
     let site = ServiceConnector.trimmed(siteInput).replace(/^(?!https?:\/\/)/i, 'https://');

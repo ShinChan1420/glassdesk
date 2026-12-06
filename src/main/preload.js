@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('api', {
   asanaDisconnect: call('asana:disconnect'),
   aiConnect: call('ai:connect'), // (provider, { mode, key })
   aiPlatform: call('ai:platform'),
+  signInCancel: call('signin:cancel'),
   aiDetect: call('ai:detect'),
   aiRecheck: call('ai:recheck'),
   aiDisconnect: call('ai:disconnect'),
@@ -46,9 +47,13 @@ contextBridge.exposeInMainWorld('api', {
   urgency: call('urgency:get'),
   filters: call('filters:get'),
   setFilters: call('filters:set'),
+  categories: call('categories:get'),
+  setCategories: call('categories:set'), // (setup) -> { setup, problems }
+  suggestCategories: call('categories:suggest'), // ({ words, current, sample }) -> a proposal with questions
   setUrgency: call('urgency:set'),
   setLinks: call('links:set'),
   open: call('open:external'),
+  copyText: call('clipboard:write'),
   pin: call('ui:pin'),
   widget: call('ui:widget'),
   openAtLogin: call('ui:openAtLogin'),
@@ -113,6 +118,9 @@ contextBridge.exposeInMainWorld('api', {
   automationKeys: call('automation:keys'),
   automationKeyCreate: call('automation:keyCreate'), // (name, [automationIds]) -> { token (shown once), credential }
   automationKeyRevoke: call('automation:keyRevoke'),
+  automationSecrets: call('automation:secrets'), // -> [{ name, savedAt }]: the keys themselves never come to the window
+  automationSecretSet: call('automation:secretSet'), // (name, value) -> the list
+  automationSecretRemove: call('automation:secretRemove'),
   automationFollowers: call('automation:followers'),
   automationStartAfter: call('automation:startAfter'), // (runId, automationId): you hand a finished run's task to another automation
   automationRetry: call('automation:retry'),

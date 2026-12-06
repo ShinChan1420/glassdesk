@@ -1,5 +1,5 @@
 // The window itself: settings it shows, pin, widget, start at sign-in, what closing does, theme and wallpaper.
-const { dialog, shell } = require('electron');
+const { dialog, shell, clipboard } = require('electron');
 const IpcController = require('../interfaces/IpcController');
 
 class WindowController extends IpcController {
@@ -29,6 +29,7 @@ class WindowController extends IpcController {
       'win:quit': () => this.#window.quit(),
       'win:show': () => this.#window.bringForward(),
       'open:external': (url) => { if (/^https:\/\//i.test(url)) shell.openExternal(url); },
+      'clipboard:write': (text) => { clipboard.writeText(String(text ?? '').slice(0, 100000)); }, // a command or value you clicked to copy
     };
   }
 }

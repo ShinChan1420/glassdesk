@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { state, BusyButton, classNames, icons, openLink } from '../models/core';
 import { SECTIONS, WITH_STATUS, loadContext, refreshContext, editContext, toggleHistory, restoreRevision, togglePreview } from '../controllers/context';
+import { ConfirmButton } from './shared';
 
 const when = (time) => new Date(time).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const AUTHOR = { you: 'you', refresh: 'a refresh', handoff: 'a handoff' };
@@ -21,14 +22,14 @@ function Item({ gid, item, sources }) {
   const human = item.origin === 'human';
   return <div className={classNames('ctx-item', item.origin)}>
     {human && WITH_STATUS.has(item.section) ? <input type="checkbox" checked={item.status === 'done'} title="Done" onChange={() => editContext(gid, [{ op: 'edit', id: item.id, status: item.status === 'done' ? 'open' : 'done' }])} /> : <span className="ctx-dot" />}
-    {editing ? <textarea className="field" autoFocus defaultValue={item.text} rows={Math.min(6, item.text.split('\n').length + 1)}
+    {editing ? <textarea aria-label="Edit note" className="field" autoFocus defaultValue={item.text} rows={Math.min(6, item.text.split('\n').length + 1)}
       onKeyDown={async (keyEvent) => {
         if (keyEvent.key === 'Escape') setEditing(false);
         if (keyEvent.key === 'Enter' && (keyEvent.ctrlKey || keyEvent.metaKey) && await editContext(gid, [{ op: 'edit', id: item.id, text: keyEvent.target.value }])) setEditing(false);
       }} onBlur={async (blurEvent) => { if (blurEvent.target.value !== item.text) await editContext(gid, [{ op: 'edit', id: item.id, text: blurEvent.target.value }]); setEditing(false); }} />
       : <span className={classNames('ctx-text', item.status === 'done' && 'done')}>{item.text}{item.truncated && <span className="muted"> (cut)</span>}</span>}
     <span className="ctx-meta"><Origin item={item} sources={sources} />
-      {human && !editing && <><button className="link-btn" onClick={() => setEditing(true)}>Edit</button><button className="link-btn" onClick={() => editContext(gid, [{ op: 'remove', id: item.id }])}>Remove</button></>}
+      {human && !editing && <><button className="link-btn" onClick={() => setEditing(true)}>Edit</button><ConfirmButton className="link-btn" confirm="Remove this note?" busy="Removing…" onConfirm={() => editContext(gid, [{ op: 'remove', id: item.id }])}>Remove</ConfirmButton></>}
       {item.origin === 'ai' && <><button className="link-btn" onClick={() => editContext(gid, [{ op: 'confirm', id: item.id }])}>Confirm</button><button className="link-btn" onClick={() => editContext(gid, [{ op: 'remove', id: item.id }])}>Dismiss</button></>}
     </span>
   </div>;
@@ -40,7 +41,7 @@ function AddItem({ gid }) {
   const add = async () => { if (text.trim() && await editContext(gid, [{ op: 'add', section, text }])) setText(''); };
   return <div className="row ctx-add">
     <select className="field" value={section} onChange={(changeEvent) => setSection(changeEvent.target.value)} aria-label="Section">{SECTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
-    <input className="field" value={text} placeholder="Add a goal, decision, constraint…" onChange={(changeEvent) => setText(changeEvent.target.value)} onKeyDown={(keyEvent) => keyEvent.key === 'Enter' && add()} />
+    <input aria-label="New note" className="field" value={text} placeholder="Add a goal, decision, constraint…" onChange={(changeEvent) => setText(changeEvent.target.value)} onKeyDown={(keyEvent) => keyEvent.key === 'Enter' && add()} />
     <button className="btn tiny" disabled={!text.trim()} onClick={add}>Add</button>
   </div>;
 }

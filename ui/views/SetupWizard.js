@@ -3,7 +3,7 @@
 // shows only that one's setup, and once it's connected asks whether you'd like to add another. Only mail is
 // required; every other step can be skipped and done later in Settings. The step you reached is remembered.
 import { useEffect, useRef, useState } from 'react';
-import { state, store, render, classNames, icons } from '../models/core';
+import { state, shownAddress, store, render, classNames, icons } from '../models/core';
 import { leaveSetup } from '../controllers/data';
 import { AiAssistants } from './AiSettings';
 import { Accounts, Asana, Jira, Salesforce, GitHub, Bitbucket, AzureDevOps, Everhour, McpConnection, importTeamSetup } from './Setup';
@@ -14,8 +14,8 @@ const assistant = (provider) => config().ai?.providers?.[provider];
 
 // What each option is, how many of it are connected, who it's connected as, and the card that sets it up
 const OPTIONS = {
-  gmail: { label: 'Gmail', badge: 'G', blurb: 'Google Workspace or a personal Gmail', count: () => mailboxes('google').length, who: () => mailboxes('google').map((account) => account.email), card: () => <Accounts only="google" /> },
-  outlook: { label: 'Outlook', badge: 'O', blurb: 'Outlook or Microsoft 365', count: () => mailboxes('microsoft').length, who: () => mailboxes('microsoft').map((account) => account.email), card: () => <Accounts only="microsoft" /> },
+  gmail: { label: 'Gmail', badge: 'G', blurb: 'Google Workspace or a personal Gmail', count: () => mailboxes('google').length, who: () => mailboxes('google').map((account) => shownAddress(account.email)), card: () => <Accounts only="google" /> },
+  outlook: { label: 'Outlook', badge: 'O', blurb: 'Outlook or Microsoft 365', count: () => mailboxes('microsoft').length, who: () => mailboxes('microsoft').map((account) => shownAddress(account.email)), card: () => <Accounts only="microsoft" /> },
   asana: { label: 'Asana', badge: 'A', blurb: 'Tasks and boards', count: () => +!!config().asana?.connected, who: () => [config().asana?.user?.name].filter(Boolean), card: () => <Asana /> },
   jira: { label: 'Jira', badge: 'J', blurb: 'Jira Cloud issues', count: () => +!!config().jira?.connected, who: () => [config().jira?.site].filter(Boolean), card: () => <Jira /> },
   salesforce: { label: 'Salesforce', badge: 'SF', blurb: 'Your open cases', count: () => +!!config().salesforce?.connected, who: () => [config().salesforce?.user?.name].filter(Boolean), card: () => <Salesforce /> },

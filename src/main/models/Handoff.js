@@ -11,6 +11,7 @@
 // project. Nothing in a result (or in the context it was given) can choose the next assistant, widen what it may
 // see or do, or skip a checkpoint: those come only from your rules, routing and permissions.
 const { z: zod } = require('zod');
+const { ResultStatus } = require('../../../ui/models/statuses');
 
 const RESULT_SCHEMA_ID = 'workmate.handoff-result/1';
 const STAGES = {
@@ -123,9 +124,9 @@ class Handoff {
     if (result.handoffId !== assignment.id) problems.push(`It answers handoff ${result.handoffId}, not ${assignment.id}`);
     if (result.stage !== assignment.stage) problems.push(`It's a ${result.stage} result, but this handoff is ${assignment.stage}`);
     const failed = result.verification.filter((check) => check.result === 'failed');
-    if (result.status === 'done' && failed.length) problems.push(`It says done, but ${failed.length} check${failed.length > 1 ? 's' : ''} failed`);
-    if (result.status === 'done' && assignment.stage === 'plan' && !result.planSteps.length) problems.push('It says the plan is done but lists no steps');
-    if (result.status === 'done' && assignment.stage === 'implement' && (!result.completedWork.length || !result.verification.length)) problems.push('It says done but lists no finished work or no checks');
+    if (result.status === ResultStatus.DONE && failed.length) problems.push(`It says done, but ${failed.length} check${failed.length > 1 ? 's' : ''} failed`);
+    if (result.status === ResultStatus.DONE && assignment.stage === 'plan' && !result.planSteps.length) problems.push('It says the plan is done but lists no steps');
+    if (result.status === ResultStatus.DONE && assignment.stage === 'implement' && (!result.completedWork.length || !result.verification.length)) problems.push('It says done but lists no finished work or no checks');
     for (const artifact of result.artifacts) if (/[\r\n]/.test(artifact.ref)) problems.push('An artifact reference spans several lines');
     return { ok: !problems.length, result, problems, ignored };
   }

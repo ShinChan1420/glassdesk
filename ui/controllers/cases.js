@@ -1,7 +1,7 @@
 // Salesforce Cases: lists, details, editing and new cases from email.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Sources from '../models/sources';
-import { state, api, render, latest, toast, errorText } from '../models/core';
+import { state, api, render, latest, toast, errorText, update } from '../models/core';
 import { baseSubject, mailNotes } from './mail';
 
 // ---------- Salesforce Cases ----------
@@ -34,7 +34,8 @@ export async function caseMeta() {
     const description = await api.salesforce('/sobjects/Case/describe');
     const values = (fieldName) => description.fields.find((field) => field.name === fieldName)?.picklistValues || [];
     const pick = (fieldName) => values(fieldName).filter((picklistValue) => picklistValue.active).map((picklistValue) => picklistValue.value);
-    state.cases.meta = { status: pick('Status'), priority: pick('Priority'), defaultPriority: values('Priority').find((picklistValue) => picklistValue.defaultValue)?.value || '' };
+    const meta = { status: pick('Status'), priority: pick('Priority'), defaultPriority: values('Priority').find((picklistValue) => picklistValue.defaultValue)?.value || '' };
+    update('cases', (cases) => { cases.meta = meta; });
   }
   return state.cases.meta;
 }
@@ -77,7 +78,7 @@ export async function createCase() {
   const form = state.cases.form;
   if (!form.Subject.trim()) throw new Error('Give the case a subject');
   const response = await api.salesforce('/sobjects/Case', { method: 'POST', body: JSON.stringify({ Subject: form.Subject.trim(), Description: form.Description, Priority: form.Priority || undefined }) });
-  state.cases.form = null;
+  update('cases', (cases) => { cases.form = null; });
   toast('Case created in Salesforce');
   loadCases(); openCase(response.id);
 }
@@ -95,10 +96,11 @@ export async function caseFromMail(email) {
   let meta;
   try { meta = await caseMeta(); } catch (error) { toast(errorText(error)); return; }
   const urgent = email.urgency?.level === 'urgent' && meta.priority.find((priority) => /critical|urgent|high/i.test(priority));
-  state.cases.form = {
+  const form = {
     Subject: baseSubject(email), fromMail: email.subject, Priority: urgent || meta.defaultPriority,
     Description: mailNotes(email, `Received: ${email.date.toLocaleString()} in ${email.mailbox}`),
   };
+  update('cases', (cases) => { cases.form = form; });
   state.view = 'cases'; render();
   if (!state.cases.loaded) loadCases();
 }

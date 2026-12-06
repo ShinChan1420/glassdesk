@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
-import { state, api, render, store, toast, errorText, BusyButton, Avatar, classNames, icons, formatShortDate, openLink, allTasks, taskById } from '../models/core';
+import { useState } from 'react';
+import Markdown from './Markdown';
+import { state, api, render, store, toast, BusyButton, Avatar, classNames, icons, formatShortDate, openLink, allTasks, taskById } from '../models/core';
 import {
   HOST_NAME, CODE_VIEWS, interest, statusesOf, toggleInterest, shownStatuses, isShown, toggleShown, showAllStatuses, openCodeItem, gotoCode, selectedCodeItem, linkedOf, codeForTask, postCodeComment, setIssueStatus,
   setCodeLinks, manualLinks, suggestedTasks, statusComment, commentOnTask, CLOSED_PR, mailForCode, codeForMail, openCodeSettings, markAllRead, starredRepos, toggleStar, closeCodeItem,
 } from '../controllers/code';
 import { matchesQuery } from '../controllers/data';
-import { Resizer, CommentRow, Composer, TaskRow, RelatedMail } from './shared';
+import { Resizer, CommentRow, Composer, TaskRow, RelatedMail, useDialog } from './shared';
+import { useLoad } from '../models/hooks';
 
 // red: needs you now · orange: soon or waiting on you · green: done · gray: everything else
 const STATUS_TONE = {
@@ -38,8 +40,9 @@ function readsLabel(host, names) {
 }
 
 // a pull request's part for you: 0 waits for your review, 1 you made it, 2 you're on it some other way
-const prRole = (item) => (item.status === 'Review requested' && !item.mine ? 0 : item.mine ? 1 : 2);
-const ROLE_TAG = [['orange', 'Your review'], ['blue', 'Yours'], null];
+// your part in a pull request: a review is waiting for you, you opened it, you've reviewed it, or none
+const prRole = (item) => (item.status === 'Review requested' && !item.mine ? 0 : item.mine ? 1 : item.reviewedByMe ? 2 : 3);
+const ROLE_TAG = [['orange', 'Your review'], ['blue', 'Yours'], ['gray', 'You reviewed'], null];
 const updatedAt = (item) => +new Date(item.updated || item.created) || 0;
 
 function groupsFor(view, items) {
@@ -75,7 +78,7 @@ export default function Code() {
           Filter{filtered ? ` · ${ofView.length - ofView.filter(isShown).length} hidden` : ''} <span className="caret">{code.filterOpen ? '▴' : '▾'}</span></button></div>
         {code.filterOpen && <FilterPanel view={view} ofView={ofView} />}
         <div className="seg small">{CODE_VIEWS.map(([kind, label]) => <button key={kind} className={view === kind ? 'on' : ''} onClick={() => { code.view = kind; render(); }}>{label}{unreadIn(kind) ? <span className="count blue">{unreadIn(kind)}</span> : null}</button>)}</div>
-        <input className="field search" type="search" placeholder="Search title, repository or branch" value={code.query} onChange={(changeEvent) => { code.query = changeEvent.target.value; render(); }} />
+        <input aria-label="Search code" className="field search" type="search" placeholder="Search title, repository or branch" value={code.query} onChange={(changeEvent) => { code.query = changeEvent.target.value; render(); }} />
         {!!unreadIn(view) && <div className="ph-row code-unread"><span className="muted">{unreadIn(view)} changed since you last looked</span><button className="link-btn" onClick={() => markAllRead(view)}>Mark all read</button></div>}
       </div>
       <div className="scroll code-list">{!code.loaded ? <div className="empty">Loading…</div>
@@ -115,7 +118,7 @@ const commentIcon = <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" /></sv
 
 // inside a repository group the repository name is in the header, so the row shows whose it is and where it goes
 function PullRequestRow({ item, inRepo }) {
-  const build = BUILD[item.checks], role = inRepo && ROLE_TAG[prRole(item)];
+  const build = BUILD[item.checks], role = ROLE_TAG[prRole(item)];
   return <button className={classNames('mail-item code-row pr-row pr-cols', state.code.selection === item.id && 'sel', state.code.unread.has(item.id) && 'unread')} onClick={() => openCodeItem(item.id)}>
     <span className="pr-main">
       <span className="mi-subj">{role && <span className={classNames('chip', role[0])}>{role[1]}</span>} {item.status === 'Draft' && <span className="chip gray">Draft</span>} {item.title}</span>
@@ -177,13 +180,35 @@ function CodeDetail() {
       <select className="field" value={item.status} onChange={(changeEvent) => setIssueStatus(changeEvent.target.value)}>{[...new Set([item.status, ...detail.states])].map((status) => <option key={status}>{status}</option>)}</select></label></div>}
     <LinkedTasks item={item} />
     <RelatedMail mails={mailForCode(item)} />
-    {description && <><div className="sub">Description</div><p className="t-notes">{description}</p></>}
-    {item.kind !== 'run' && <Comments item={item} detail={detail} />}
+    {description && <><div className="sub">Description</div>{item.host === 'azure' && item.kind === 'issue' ? <p className="t-notes">{description}</p> : <Markdown text={description} />}</>}
+    {item.kind === 'run' ? <RunSteps detail={detail} /> : <Comments item={item} detail={detail} />}
   </>;
 }
 
+// a pipeline run's jobs and their steps; a job that failed opens by itself, so the failing step is the first thing you see
+const STEP_ICON = { Succeeded: '✓', Failed: '✕', Cancelled: '–', Skipped: '↷', Running: '●', Queued: '○' };
+const took = (started, finished) => {
+  if (!started || !finished) return '';
+  const seconds = Math.max(0, Math.round((new Date(finished) - new Date(started)) / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+};
+function RunSteps({ detail }) {
+  if (!detail || detail.loading) return <div className="shimmer-lines"><i /><i /><i /></div>;
+  if (detail.error) return <div className="empty">Couldn't read its steps: {detail.error}</div>;
+  if (!detail.jobs?.length) return <p className="muted">No steps reported for this run.</p>;
+  return <><div className="sub">Jobs and steps</div>
+    {detail.jobs.map((job, index) => <details key={index} className="run-job" open={job.status !== 'Succeeded' || detail.jobs.length === 1}>
+      <summary><span className={classNames('step-icon', job.status.toLowerCase())}>{STEP_ICON[job.status] || '•'}</span><b>{job.name}</b><StatusChip status={job.status} /><span className="muted small">{took(job.started, job.finished)}</span>
+        {job.url && <button className="btn tiny ghost" onClick={openLink(job.url)}>Log</button>}</summary>
+      <ol className="run-steps">{job.steps.map((step, stepIndex) => <li key={stepIndex} className={step.status.toLowerCase()}>
+        <span className={classNames('step-icon', step.status.toLowerCase())}>{STEP_ICON[step.status] || '•'}</span>{step.name}<span className="muted small">{step.status !== 'Succeeded' ? step.status : ''} {took(step.started, step.finished)}</span></li>)}</ol>
+    </details>)}</>;
+}
+
+const YOUR_PART = ['A review is waiting for you', 'You opened it', "You've reviewed it", 'Not yours, no review asked of you'];
 function PullRequestFacts({ item }) {
   return <div className="status-grid">
+    <label className="lbl inline"><span className="st-label">Your part</span><span>{YOUR_PART[prRole(item)]}</span></label>
     <label className="lbl inline"><span className="st-label">Created</span><span>{ago(item.created) || 'unknown'}</span></label>
     <label className="lbl inline"><span className="st-label">Reviewers</span><span className="rv-list">{item.reviewers.length ? item.reviewers.map((reviewer) => <span key={reviewer.name} className={classNames('rv-name', reviewer.state)}>{reviewer.name} · {REVIEW_LABEL[reviewer.state]}</span>) : 'No reviewers'}</span></label>
     <label className="lbl inline"><span className="st-label">Builds</span><span>{BUILD[item.checks]?.[1] || 'No builds reported'}</span></label>
@@ -212,13 +237,12 @@ function ReviewWithClaude({ item }) {
 
 function ReviewSetup({ item, onClose, onStart }) {
   const saved = reviewSetupFor(item.repo) || store.get('claudeReviewDefault') || {};
-  const [options, setOptions] = useState(null);
+  const [options] = useLoad(() => api.reviewOptions().then((list) => (Array.isArray(list) ? list : [])), { empty: [] });
   const [choice, setChoice] = useState(saved.invoke ? `${saved.kind}:${saved.invoke}` : '');
   const [instructions, setInstructions] = useState(saved.instructions || '');
   const [repoPath, setRepoPath] = useState(saved.repoPath || '');
   const [remember, setRemember] = useState(true);
   const [asDefault, setAsDefault] = useState(!store.get('claudeReviewDefault'));
-  useEffect(() => { api.reviewOptions().then((list) => setOptions(Array.isArray(list) ? list : [])).catch((error) => { toast(errorText(error)); setOptions([]); }); }, []);
   const chosen = () => { const [kind, ...rest] = choice.split(':'); return { kind: choice ? kind : '', invoke: choice ? rest.join(':') : '', instructions: instructions.trim(), repoPath: repoPath.trim() }; };
   const start = async () => {
     const setup = chosen();
@@ -227,7 +251,8 @@ function ReviewSetup({ item, onClose, onStart }) {
     if (asDefault) store.set('claudeReviewDefault', { ...setup, repoPath: '' });
     onClose();
   };
-  return <div className="modal-back" onClick={onClose}><div className="modal glass review-setup" role="dialog" aria-modal="true" aria-labelledby="review-title" onClick={(clickEvent) => clickEvent.stopPropagation()}>
+  const dialogRef = useDialog(onClose);
+  return <div className="modal-back" onClick={onClose}><div ref={dialogRef} className="modal glass review-setup" role="dialog" aria-modal="true" aria-labelledby="review-title" onClick={(clickEvent) => clickEvent.stopPropagation()}>
     <h2 id="review-title">How should Claude review {repoName(item.repo)}?</h2>
     <p className="muted">Claude Code opens in a terminal with this pull request. It won't comment, approve or push unless your instructions say so.</p>
     <label className="lbl">Skill or agent<select className="field" value={choice} onChange={(changeEvent) => setChoice(changeEvent.target.value)}>
@@ -257,14 +282,14 @@ function LinkedTasks({ item }) {
       {manual.includes(target.id) ? <button className="link-btn" onClick={() => setCodeLinks(item, manual.filter((gid) => gid !== target.id))}>Unlink</button> : <span className="muted">named in the text</span>}</div>)}
     {draft && <div className="status-post glass-inner">
       <div className="row"><b>Comment on {taskById(draft.gid)?.name}</b><span className="seg mini">{[['review', 'Under review'], ['merged', 'Merged']].map(([which, label]) => <button key={which} className={draft.which === which ? 'on' : ''} onClick={() => startDraft(draft.gid, which)}>{label}</button>)}</span></div>
-      <textarea className="field" rows={3} value={draft.text} onChange={(changeEvent) => setDraft({ ...draft, text: changeEvent.target.value })} />
+      <textarea aria-label="Comment" className="field" rows={3} value={draft.text} onChange={(changeEvent) => setDraft({ ...draft, text: changeEvent.target.value })} />
       <p className="hint">[text](link) becomes a link. Change the templates in Settings → Code → Pull requests and tasks.</p>
       <div className="row end"><button className="btn ghost tiny" onClick={() => setDraft(null)}>Cancel</button>
         <BusyButton className="btn primary tiny" busy="Posting…" onClick={async () => { await commentOnTask(draft.gid, draft.text); toast(`Status posted on ${taskById(draft.gid)?.name}`); setDraft(null); }}>Post comment</BusyButton></div>
     </div>}
     {!!suggestions.length && <><p className="muted suggest-head">Suggested, from words in its title, branch and description</p>
       {suggestions.map((task) => <TaskRow key={task.gid} task={task}><button className="btn tiny" onClick={() => setCodeLinks(item, [...manual, task.gid])}>Link</button></TaskRow>)}</>}
-    <input className="field search" type="search" placeholder="Link a task: type part of its name" value={query} onChange={(changeEvent) => setQuery(changeEvent.target.value)} />
+    <input aria-label="Link a task" className="field search" type="search" placeholder="Link a task: type part of its name" value={query} onChange={(changeEvent) => setQuery(changeEvent.target.value)} />
     {!!hits.length && <div className="search-results">{hits.map((task) => <TaskRow key={task.gid} task={task}><button className="btn tiny" onClick={() => { setQuery(''); setCodeLinks(item, [...manual, task.gid]); }}>Link</button></TaskRow>)}</div>}
     {query.trim() && !hits.length && <p className="muted">No matching task</p>}</>;
 }
@@ -274,7 +299,7 @@ function Comments({ item, detail }) {
   if (detail.error) return <div className="empty">{detail.error}</div>;
   const user = state.config[item.host]?.user;
   return <><div className="sub">Comments {detail.comments.length || ''}</div>
-    {detail.comments.length ? detail.comments.map((comment) => <CommentRow key={comment.id} name={comment.author || HOST_NAME[item.host]} meta={comment.date ? formatShortDate(new Date(comment.date)) : ''}><p>{comment.text}</p></CommentRow>)
+    {detail.comments.length ? detail.comments.map((comment) => <CommentRow key={comment.id} name={comment.author || HOST_NAME[item.host]} meta={comment.date ? formatShortDate(new Date(comment.date)) : ''}><Markdown text={comment.text} /></CommentRow>)
       : <p className="muted">No comments yet.</p>}
     <Composer id={'code:' + item.id} onPost={postCodeComment} placeholder={`Comment as ${user?.name || user?.login || 'you'}… (Ctrl+Enter to post)`} /></>;
 }

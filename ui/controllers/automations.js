@@ -2,15 +2,16 @@
 // in the main process does the work and checks everything again).
 // state.automations = { list, settings, meta, editing, form, preview, runs, detail, filter }
 import { state, api, render, toast, errorText } from '../models/core';
+import { RunStatus } from '../models/statuses';
 
 const current = () => state.automations || {};
 const keep = (patch) => { state.automations = { ...current(), ...patch }; render(); };
 const attempt = async (work, success) => { try { const result = await work(); if (success) toast(typeof success === 'function' ? success(result) : success); return result; } catch (error) { toast(errorText(error)); return null; } };
 
 export async function loadAutomations() {
-  const [loaded, runs, triggers, keys, upcoming, attention] = await Promise.all([attempt(() => api.automations()), attempt(() => api.automationRuns({ automationId: current().filter || null, limit: 60 })),
-    attempt(() => api.automationTriggerInfo()), attempt(() => api.automationKeys()), attempt(() => api.automationUpcoming()), attempt(() => api.automationAttention())]);
-  if (loaded) keep({ list: loaded.automations, settings: loaded.settings, meta: { ...loaded, triggers: triggers || {} }, runs: runs || [], keys: keys || [], upcoming: upcoming || [], attention: attention || { runs: [], problems: [] } });
+  const [loaded, runs, triggers, keys, upcoming, attention, secrets] = await Promise.all([attempt(() => api.automations()), attempt(() => api.automationRuns({ automationId: current().filter || null, limit: 60 })),
+    attempt(() => api.automationTriggerInfo()), attempt(() => api.automationKeys()), attempt(() => api.automationUpcoming()), attempt(() => api.automationAttention()), attempt(() => api.automationSecrets())]);
+  if (loaded) keep({ list: loaded.automations, settings: loaded.settings, meta: { ...loaded, triggers: triggers || {} }, runs: Array.isArray(runs) ? runs : [], keys: Array.isArray(keys) ? keys : [], secrets: Array.isArray(secrets) ? secrets : [], upcoming: Array.isArray(upcoming) ? upcoming : [], attention: attention || { runs: [], problems: [] } });
   if (current().detail?.id) openRun(current().detail.id);
 }
 
@@ -20,7 +21,7 @@ if (typeof window !== 'undefined' && api?.onAutomationChanged) {
   api.onAutomationChanged((change) => {
     // a failure or a refusal is said out loud wherever you are in the app, not only on the Automations page
     if (change.kind === 'problem') toast(`Automation didn't start: ${change.why}`);
-    if (change.kind === 'run' && !change.test && (change.status === 'failed' || (change.status === 'cancelled' && !change.byYou))) toast(`${change.name}: ${change.status === 'failed' ? 'failed' : 'stopped'}. ${change.error || ''} (Settings → Automations)`);
+    if (change.kind === 'run' && !change.test && (change.status === RunStatus.FAILED || (change.status === RunStatus.CANCELLED && !change.byYou))) toast(`${change.name}: ${change.status === RunStatus.FAILED ? 'failed' : 'stopped'}. ${change.error || ''} (Settings → Automations)`);
     if (state.automations && !queued) queued = setTimeout(() => { queued = null; loadAutomations(); }, 150);
   });
 }
@@ -103,6 +104,16 @@ export async function createKey(name, automationIds) {
   if (made) { keep({ newToken: made.token }); loadAutomations(); }
 }
 export const forgetToken = () => keep({ newToken: null });
+// keys for API steps: only their names come back to the window
+export async function saveSecret(name, value) {
+  const secrets = await attempt(() => api.automationSecretSet(name, value), `Key ${name} saved`);
+  if (secrets) keep({ secrets });
+  return !!secrets;
+}
+export async function removeSecret(name) {
+  const secrets = await attempt(() => api.automationSecretRemove(name), `Key ${name} removed`);
+  if (secrets) keep({ secrets });
+}
 export const revokeKey = (id) => attempt(() => api.automationKeyRevoke(id), 'Key revoked: its runs that haven\'t finished stop').then(loadAutomations);
 
 // ---------- failures ----------

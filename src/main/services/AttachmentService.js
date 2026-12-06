@@ -3,6 +3,7 @@
 // comment are uploaded to the task.
 const fs = require('fs');
 const path = require('path');
+const Http = require('../util/Http');
 
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
@@ -50,7 +51,7 @@ class AttachmentService {
   // from the cache, or downloaded once (Asana's download link is short-lived and signed: no auth header needed)
   static async #preview(file, downloadUrl, extension) {
     if (!fs.existsSync(file)) {
-      const response = await fetch(downloadUrl);
+      const response = await Http.send(downloadUrl, {}, { name: 'Asana', timeoutMilliseconds: 60 * 1000 });
       if (!response.ok) throw new Error(String(response.status));
       fs.writeFileSync(file, Buffer.from(await response.arrayBuffer()));
     }
@@ -65,7 +66,7 @@ class AttachmentService {
     const form = new FormData();
     form.append('parent', gid);
     form.append('file', new Blob([bytes], { type: type || 'application/octet-stream' }), name);
-    const response = await fetch(`${this.#api}/attachments?opt_fields=name,permanent_url`, { method: 'POST', headers: { Authorization: `Bearer ${this.#token()}` }, body: form });
+    const response = await Http.send(`${this.#api}/attachments?opt_fields=name,permanent_url`, { method: 'POST', headers: { Authorization: `Bearer ${this.#token()}` }, body: form }, { name: 'Asana', timeoutMilliseconds: 2 * 60 * 1000 });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.errors?.[0]?.message || `Upload failed (${response.status})`);
     // cache our own picture straight away so it shows without downloading it back

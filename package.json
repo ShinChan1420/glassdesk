@@ -1,5 +1,6 @@
 {
-  "name": "glassdesk",
+  "name": "workmate-desk",
+  "productName": "Workmate Desk",
   "version": "0.1.0",
   "description": "Workmate Desk: Gmail, Outlook, Google Calendar, Asana, Jira, Salesforce Cases and Everhour in one window",
   "main": "src/main/main.js",
@@ -8,10 +9,11 @@
     "dev": "node scripts/electron.js . --dev",
     "dev:ui": "next dev ui",
     "build:ui": "next build ui",
-    "test": "node ui/models/urgency.test.js && node ui/models/sources.test.js && node test/services.test.js && node test/storage.test.js && node --test test/ai.test.js test/ui-data.test.mjs test/launcher.test.js test/safety.test.js test/team-setup.test.js test/context.test.js test/handoff.test.js test/automation.test.js test/automation-triggers.test.js test/automation-chain.test.js test/automation-failures.test.js test/automation-builder.test.js",
-    "dist": "npm run build:ui && electron-builder --win nsis --publish never",
-    "dist:mac": "npm run build:ui && electron-builder --mac dmg --publish never",
-    "dist:linux": "npm run build:ui && electron-builder --linux AppImage --publish never",
+    "test": "node ui/models/urgency.test.js && node ui/models/sources.test.js && node test/services.test.js && node test/storage.test.js && node --test test/ai.test.js test/ui-data.test.mjs test/launcher.test.js test/safety.test.js test/team-setup.test.js test/context.test.js test/rename.test.js test/signin.test.js test/http.test.js test/automation-steps.test.js test/categories.test.js test/markdown.test.mjs test/handoff.test.js test/automation.test.js test/automation-triggers.test.js test/automation-chain.test.js test/automation-failures.test.js test/automation-builder.test.js",
+    "dist": "npm run build:ui && electron-builder --win --publish never",
+    "dist:mac": "npm run build:ui && electron-builder --mac --publish never",
+    "dist:linux": "npm run build:ui && electron-builder --linux --publish never",
+    "installers": "npm run build:ui && electron-builder --mac --win --publish never",
     "install-app": "powershell -ExecutionPolicy Bypass -File install.ps1"
   },
   "build": {
@@ -21,20 +23,51 @@
       "package.json",
       "src/**",
       "ui/models/sources.js",
+      "ui/models/statuses.js",
+      "ui/models/categories.js",
       "ui/out/**"
     ],
+    "publish": null,
+    "afterAllArtifactBuild": "scripts/collect-installers.js",
     "win": {
-      "target": "nsis",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "build/icon.ico"
     },
     "mac": {
-      "target": "dmg",
-      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.icns",
       "category": "public.app-category.productivity",
       "artifactName": "Workmate Desk ${version} ${arch}.${ext}"
     },
+    "dmg": {
+      "icon": "build/icon.icns",
+      "title": "Workmate Desk ${version}",
+      "writeUpdateInfo": false
+    },
     "linux": {
-      "target": "AppImage",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "build/icon.png",
       "category": "Office",
       "artifactName": "Workmate-Desk-${version}-${arch}.${ext}"
@@ -50,15 +83,18 @@
       "runAfterFinish": true,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "artifactName": "Workmate Desk Setup ${version}.${ext}"
+      "artifactName": "Workmate Desk Setup ${version}.${ext}",
+      "differentialPackage": false
     }
   },
   "devDependencies": {
+    "@reduxjs/toolkit": "^2.5.0",
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
     "next": "^15.5.29",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-redux": "^9.2.0",
     "typescript": "^5.9.3"
   },
   "dependencies": {

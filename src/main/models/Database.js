@@ -155,13 +155,13 @@ async function open({ file, legacy = {}, encryptBytes, decryptBytes, writeDelay 
   }
   const automationRun = (id) => rows('SELECT record FROM automation_runs WHERE id = ?', [id]).map(json)[0] || null;
   const automationRunByKey = (key) => rows('SELECT record FROM automation_runs WHERE idempotency_key = ?', [key]).map(json)[0] || null;
-  function automationRuns({ automationId = null, statuses = null, parentRunId = null, since = null, limit = 100 } = {}) {
+  function automationRuns({ automationId = null, statuses = null, parentRunId = null, since = null, limit = 100, oldestFirst = false } = {}) {
     const where = [], parameters = [];
     if (automationId) { where.push('automation_id = ?'); parameters.push(automationId); }
     if (statuses) { where.push(`status IN (${placeholders(statuses)})`); parameters.push(...statuses); }
     if (parentRunId) { where.push('parent_run_id = ?'); parameters.push(parentRunId); }
     if (since !== null) { where.push('created_at >= ?'); parameters.push(since); }
-    return rows(`SELECT record FROM automation_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`, [...parameters, limit]).map(json);
+    return rows(`SELECT record FROM automation_runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at ${oldestFirst ? 'ASC' : 'DESC'} LIMIT ?`, [...parameters, limit]).map(json);
   }
 
   // events from mail, pull requests, the API...: the same source item at the same revision is stored once

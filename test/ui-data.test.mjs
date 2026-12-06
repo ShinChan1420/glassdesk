@@ -58,11 +58,16 @@ test('an account whose sign-in expired keeps the others working, says so, and co
   expired.add(home.id);
   await data.loadEmails();
   assert.deepStrictEqual(state.emails.map((email) => email.accountId), [work.id, work.id], 'work mail still loads');
-  assert.match(state.toast, /ann@home.net: .*needs to sign in again/);
+  assert.match(state.toast, /Couldn't load mail from ann@home.net/);
+  assert.match(state.accountProblems[home.id].mail, /needs to sign in again/, 'the reason stays on the account, not only in a toast');
   assert.strictEqual(state.mailNext[home.id], '', 'the failed account is retried from the start next time');
+  state.toast = '';
+  await data.loadEmails();
+  assert.strictEqual(state.toast, '', 'the same problem again is not toasted on every refresh');
   expired.delete(home.id);
   await data.loadEmails();
   assert.strictEqual(state.emails.length, 3);
+  assert.strictEqual(state.accountProblems[home.id].mail, undefined, 'cleared once it loads');
 });
 
 test('a task move the server refuses goes back to its column, with a message', async () => {
@@ -124,4 +129,77 @@ test('latest(): only the newest request for a slot may write', () => {
   const second = core.latest('panel');
   const other = core.latest('another');
   assert.deepStrictEqual([first(), second(), other()], [false, true, true]);
+});
+
+test('categories: each email shows in its one category; a rule that says so also shows it in another', async () => {
+  freshState();
+  Object.assign(state, { query: '', filter: 'all', accountFilter: '' }); // earlier tests leave a search and a filter
+  handlers.aiCached = async () => ({});
+  await data.loadEmails();
+  const Categories = (await import('../ui/models/categories.js')).default;
+  const rules = [{ id: 'home', name: 'Home mail', when: [{ field: 'account', op: 'is', value: home.id }], category: 'ad', alsoIn: [] }];
+  state.categories = Categories.clean({ ...Categories.DEFAULTS, rules }).setup;
+  const inCategory = (categoryId) => { state.category = categoryId; return data.visibleEmails().list.map((email) => email.subject); };
+  assert.deepStrictEqual(inCategory('ad'), ['Home one']);
+  assert.deepStrictEqual(inCategory('main'), ['Work one', 'Work two'], 'not in Main: it is in Ad');
+  assert.deepStrictEqual(inCategory(''), ['Work one', 'Work two'], 'All shows everything but ads');
+  state.categories = Categories.clean({ ...Categories.DEFAULTS, rules: [{ ...rules[0], alsoIn: ['main'] }] }).setup;
+  assert.deepStrictEqual(inCategory('main'), ['Work one', 'Home one', 'Work two'], 'the rule also shows it in Main');
+  state.category = '';
+  state.categories = null;
+});
+
+test('ads and scams: Ad mail stays out of All, Unread, Urgent and Muted; a scam stays out of every list; unsure is labelled', async () => {
+  freshState();
+  Object.assign(state, { query: '', filter: 'all', accountFilter: '', category: '', categories: null, ai: {}, aiErrors: {} });
+  handlers.aiCached = async () => ({});
+  await data.loadEmails();
+  const subjects = (filter) => data.visibleEmails(filter).list.map((email) => email.subject);
+  const byName = (subject) => state.emails.find((email) => email.subject === subject);
+  byName('Home one').labelIds.push('CATEGORY_PROMOTIONS'); // Promotions go to Ad
+  const Categories = (await import('../ui/models/categories.js')).default, { suspicionOf } = await import('../ui/controllers/categories.js');
+  state.categories = Categories.clean(structuredClone(Categories.DEFAULTS)).setup;
+  assert.deepStrictEqual(subjects('all'), ['Work one', 'Work two'], 'the ad is out of All');
+  assert.deepStrictEqual(subjects('unread'), ['Work one', 'Work two'], 'and out of Unread');
+  state.category = 'ad';
+  assert.deepStrictEqual(subjects('all'), ['Home one'], 'it shows when you pick Ad');
+  state.category = '';
+  state.ai = { [data.aiKey(byName('Work two'))]: { summary: 'Pay now', urgency: 'urgent', suggestions: [], looks_like: 'scam', looks_like_reason: 'Fake bank domain' } };
+  assert.deepStrictEqual(subjects('all'), ['Work one'], 'a scam is out of the inbox');
+  assert.ok(!data.attentionMail().some((email) => email.subject === 'Work two'), 'and out of Priority');
+  state.category = data.HIDDEN_SCAMS;
+  assert.deepStrictEqual(subjects('all'), ['Work two'], 'Hidden scams shows it');
+  state.category = '';
+  state.ai = { [data.aiKey(byName('Work two'))]: { summary: 's', urgency: 'normal', suggestions: [], looks_like: 'maybe_ad', looks_like_reason: 'Product newsletter' } };
+  assert.deepStrictEqual(subjects('all'), ['Work one', 'Work two'], 'a suspected ad still shows');
+  assert.strictEqual(suspicionOf(byName('Work two')).kind, 'ad');
+  Object.assign(state, { category: '', categories: null, ai: {} });
+});
+
+test('No AI: opening an Ad email or reading in the background spends no tokens; a read you ask for still happens', async () => {
+  freshState();
+  Object.assign(state, { query: '', filter: 'all', accountFilter: '', categories: null, ai: {}, aiErrors: {} });
+  state.config = { ...state.config, ai: { connected: true, autoTriage: true } };
+  handlers.aiCached = async () => ({});
+  await data.loadEmails();
+  const promo = state.emails.find((email) => email.subject === 'Home one');
+  promo.labelIds = [...promo.labelIds, 'CATEGORY_PROMOTIONS']; // Promotions go to Ad, which starts with No AI
+  const asked = () => calls.filter(([method]) => method === 'analyze').length;
+  const before = asked();
+  await data.analyze(promo, false, 'auto');
+  data.backgroundAnalyze();
+  await tick();
+  assert.strictEqual(calls.filter(([method, input]) => method === 'analyze' && input.email.subject === 'Home one').length, 0, 'never read on its own');
+  handlers.mail = ((original) => async (accountId, url) => (url.includes('/threads/') ? { messages: [{ id: 'h1', internalDate: '2000', snippet: 'hi', payload: { headers: [], mimeType: 'text/plain', body: { data: 'aGk' } } }] } : original(accountId, url)))(handlers.mail);
+  handlers.analyze = async () => ({ summary: 'Sale', urgency: 'low', urgency_reason: 'Ad', action_needed: 'None', suggestions: [], new_task: { suggested: false, name: '' }, category: 'ad', category_reason: 'Promotion' });
+  await data.analyze(promo, true); // you clicked "Read with AI anyway"
+  assert.ok(asked() > before, 'a read you ask for still happens');
+  state.config = { ...state.config, ai: { connected: false } };
+});
+
+test('options follow what you connected: no code options without a code host, no task options without tasks', () => {
+  state.config = { accounts: [work], asana: { connected: false }, jira: { connected: false }, github: { connected: false }, ai: { connected: false } };
+  assert.deepStrictEqual(core.connectedKinds(), { email: true, tasks: false, code: false, calendar: true });
+  state.config = { ...state.config, github: { connected: true }, jira: { connected: true } };
+  assert.strictEqual(core.hasKind('code') && core.hasKind('tasks'), true);
 });

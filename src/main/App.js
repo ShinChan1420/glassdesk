@@ -1,9 +1,11 @@
 // Workmate Desk's main process, put together: every model, connector, service, controller and view is created here
 // with what it depends on, and nothing else happens here. Start-up order is in #ready().
 const { app, ipcMain, shell, safeStorage, nativeTheme, dialog, powerMonitor } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const Environment = require('./util/Environment');
 const Lazy = require('./util/Lazy');
+const LegacyKeychain = require('./util/LegacyKeychain');
 const Database = require('./models/Database');
 const ConfigStore = require('./models/ConfigStore');
 const Handoff = require('./models/Handoff');
@@ -12,6 +14,7 @@ const AsanaConnector = require('./connector/AsanaConnector');
 const EverhourConnector = require('./connector/EverhourConnector');
 const AiConnectors = require('./connector/ai/AiConnectors');
 const { createTaskActions } = require('./connector/TaskActions');
+const { createApiActions } = require('./connector/ApiActions');
 const { createAiService } = require('./services/AiService');
 const TerminalLauncher = require('./services/TerminalLauncher');
 const AttachmentService = require('./services/AttachmentService');
@@ -49,6 +52,7 @@ const contextIdOf = (gid) => (String(gid).startsWith('jira:') ? String(gid) : `a
 
 class App {
   #database = null;
+  #decryptOld = null; // set only while data from before the rename is being moved to the new key
 
   constructor() {
     const userData = () => app.getPath('userData');
@@ -64,9 +68,10 @@ class App {
     const approvals = new ApprovalDialog({ window: this.window });
 
     // connectors to outside services
-    this.accounts = AccountConnectors.create({ getConfig: () => config.data, saveConfig: () => config.save(), encrypt, decrypt, open: (url) => shell.openExternal(url) });
-    this.asana = new AsanaConnector({ config });
-    this.everhour = new EverhourConnector({ config });
+    const signIns = { getConfig: () => config.data, saveConfig: () => config.save(), encrypt, decrypt };
+    this.accounts = AccountConnectors.create({ ...signIns, open: (url) => shell.openExternal(url) });
+    this.asana = new AsanaConnector(signIns);
+    this.everhour = new EverhourConnector(signIns);
     const asana = (apiPath, options) => this.asana.request(apiPath, options), jira = (apiPath, options) => this.accounts.jiraFetch(apiPath, options);
 
     // assistants, context and handoffs
@@ -140,6 +145,7 @@ class App {
       storage: database, ai: this.ai, context: this.context, contextIdOf,
       actions: {
         ...createTaskActions({ asana, jira, me: () => ({ asanaGid: config.data.asana?.user?.gid, jiraAccountId: config.data.jira?.user?.accountId }), Sources }),
+        ...createApiActions({ secret: (name) => config.apiSecret(name) }),
         notify: { label: 'Notify me', run: async ({ title, text }) => this.notifier.show(title, text) },
         'handoff.start': { label: 'Start a handoff stage', idempotent: false,
           run: async ({ task, stage, runId }) => { const record = await this.handoffs.start(String(task), stage, { createdBy: `automation:${runId}`, why: 'Started by an automation', automationRunId: runId }); return { handoffId: record.id }; },
@@ -169,12 +175,30 @@ class App {
     app.whenReady().then(() => this.#ready());
   }
 
+  // Before the rename the app was "glassdesk" inside, and on a Mac its data was encrypted with that name's Keychain key.
+  // While this Mac's data still is, it's read with the old key (macOS asks you once to allow that) and saved again with
+  // Workmate Desk's own; the file as it was is kept beside it. Null when there's nothing to move.
+  async #oldKeyFor(file) {
+    if (process.platform !== 'darwin' || !fs.existsSync(file)) return null;
+    const bytes = fs.readFileSync(file);
+    const isDatabase = (text) => Buffer.from(text, 'base64').subarray(0, 15).toString() === 'SQLite format 3';
+    try { if (isDatabase(safeStorage.decryptString(bytes))) return null; } catch {}
+    const password = await LegacyKeychain.password();
+    if (!password) return null;
+    const decryptOld = LegacyKeychain.decrypter(password);
+    try { if (!isDatabase(decryptOld(bytes))) return null; } catch { return null; }
+    fs.copyFileSync(file, `${file}.before-rename`);
+    return decryptOld;
+  }
+
   async #openDatabase() {
     const userData = app.getPath('userData'), file = path.join(userData, 'workmate-desk.db');
+    this.#decryptOld = await this.#oldKeyFor(file);
+    const decrypt = (encrypted) => (this.#decryptOld ? this.#decryptOld(encrypted) : safeStorage.decryptString(encrypted));
     try {
       return await Database.open({
         file, legacy: { config: path.join(userData, 'config.json'), aiCache: path.join(userData, 'ai-cache.json') }, // before SQLite; imported once, then deleted
-        encryptBytes: (bytes) => safeStorage.encryptString(bytes.toString('base64')), decryptBytes: (encrypted) => Buffer.from(safeStorage.decryptString(encrypted), 'base64'),
+        encryptBytes: (bytes) => safeStorage.encryptString(bytes.toString('base64')), decryptBytes: (encrypted) => Buffer.from(decrypt(encrypted), 'base64'),
       });
     } catch (error) {
       dialog.showErrorBox('Workmate Desk can\'t open its data', error.path && error.path !== file
@@ -188,9 +212,17 @@ class App {
   #safely(what, work) { try { const result = work(); if (result?.catch) result.catch((error) => console.error(`${what}:`, error.message)); } catch (error) { console.error(`${what}:`, error.message); } }
 
   async #ready() {
+    // a packaged Mac app takes its Dock icon from build/icon.icns; run from source it would show Electron's
+    if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(path.join(__dirname, '..', '..', 'build', 'icon-mac.png'));
     this.#database = await this.#openDatabase();
     if (!this.#database) { app.quit(); return; }
     this.config.attach(this.#database);
+    if (this.#decryptOld) { // saved again now, all of it under the new key
+      this.config.reencrypt(this.#decryptOld);
+      this.#decryptOld = null;
+      this.config.save();
+      this.#database.flush();
+    }
     if (AccountConnectors.migrate(this.config.data, this.aiReads.all())) { this.config.save(); this.aiReads.writeAll(); }
     this.appearance.applyMode();
     this.#housekeeping();

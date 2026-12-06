@@ -3,7 +3,8 @@
 import Sources from '../models/sources';
 import { codeOn, loadCode } from './code';
 import { loadMilestones } from './milestones';
-import { state, api, render, toast, store, loadStore, errorText, accountOf, primaryGoogle, notify, setRefreshAll } from '../models/core';
+import { state, api, render, toast, store, loadStore, errorText, accountOf, primaryGoogle, notify, update } from '../models/core';
+import { listeners, refreshRequested } from '../models/store';
 import { gotoTask, homeBoard, loadBoard, loadTasks, showTasks } from './asana';
 import { loadEvents } from './calendar';
 import { loadCases } from './cases';
@@ -11,6 +12,7 @@ import { loadTimer } from './everhour';
 import { loadJira } from './jira';
 import { gotoMail, heads, isNoise, loadEmails } from './mail';
 import { backgroundAnalyze, rescore } from './triage';
+import { inInbox } from './categories';
 
 // ---------- notices (Windows notifications) ----------
 // After each refresh: tasks and Jira issues newly assigned to me, and urgent unread mail not announced before.
@@ -29,7 +31,7 @@ function checkNotices() {
   if (state.jiraLoaded) noticeNew('seenJira', state.jira, 'Jira issue');
   const first = store.get('seenUrgent') === null;
   const told = new Set(store.get('seenUrgent') || []);
-  const urgent = heads(state.emails).filter((email) => email.urgency?.level === 'urgent' && email.labelIds.includes('UNREAD') && !isNoise(email) && !told.has(email.key));
+  const urgent = heads(state.emails).filter((email) => email.urgency?.level === 'urgent' && email.labelIds.includes('UNREAD') && !isNoise(email) && inInbox(email) && !told.has(email.key));
   if (!first) for (const email of urgent.slice(0, 3)) notify(`Urgent: ${email.fromName}`, email.subject, () => gotoMail(email.key));
   store.set('seenUrgent', [...told, ...urgent.map((email) => email.key)].slice(-500));
 }
@@ -49,7 +51,7 @@ export async function loadAll() {
   checkNotices();
   backgroundAnalyze();
 }
-setRefreshAll(loadAll);
+listeners.startListening({ actionCreator: refreshRequested, effect: () => loadAll() }); // refreshAll() in core.js
 
 // leave Settings for the tab you opened it from (first-run setup lands on Mail)
 export function leaveSetup() {
@@ -72,7 +74,8 @@ export async function setTheme(patch) { state.ui = await api.setTheme(patch); ap
 // ---------- start-up ----------
 export async function boot() {
   await loadStore();
-  [state.config, state.links, state.codeLinks, state.urgencyOverrides, state.muted, state.pic] = await Promise.all([api.config(), api.links(), api.codeLinks(), api.urgency(), api.filters(), api.wallpaper()]);
+  [state.config, state.links, state.codeLinks, state.urgencyOverrides, state.muted, state.pic, state.categories] = await Promise.all([api.config(), api.links(), api.codeLinks(), api.urgency(), api.filters(), api.wallpaper(), api.categories()]);
+  state.category = store.get('mailCategory') ?? '';
   state.ui = state.config.ui;
   state.mailDays = store.get('mailDays') ?? 14;
   state.mailMax = store.get('mailMax') ?? 100;
@@ -83,7 +86,7 @@ export async function boot() {
   state.hiddenTasks = store.get('hiddenTasks') || [];
   state.defaultBoard = store.get('defaultBoard') || null;
   state.accountFilter = store.get('acctFilter') || '';
-  state.code.unread = new Set(store.get('codeUnread') || []);
+  update('code', (code) => { code.unread = new Set(store.get('codeUnread') || []); });
   if (!accountOf(state.accountFilter)) state.accountFilter = '';
   // urgent-mail notices recorded before multi-account used bare Gmail thread ids
   const seen = store.get('seenUrgent'), account = primaryGoogle();

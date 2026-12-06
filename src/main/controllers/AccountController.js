@@ -1,6 +1,7 @@
 // Signing in to mail, Jira, Salesforce, code hosts, Asana and Everhour, and the window's requests to them (tokens
 // never leave the main process: the window only sends paths and gets results).
 const IpcController = require('../interfaces/IpcController');
+const OAuth = require('../util/OAuth');
 
 class AccountController extends IpcController {
   #accounts; #asana; #everhour; #attachments; #publicConfig; #onTimerChanged;
@@ -11,8 +12,7 @@ class AccountController extends IpcController {
     this.#publicConfig = publicConfig; this.#onTimerChanged = onTimerChanged;
   }
 
-  // does something, then returns the settings as the window may see them
-  #then(action) { return async (...args) => { await action(...args); return this.#publicConfig.build(); }; }
+  #then(action) { return this.withConfig(action, this.#publicConfig); }
 
   async #everhourRequest(apiPath, options) {
     const response = await this.#everhour.request(apiPath, options);
@@ -26,6 +26,7 @@ class AccountController extends IpcController {
       'google:connect': this.#then((id, secret) => accounts.connectGoogle(id, secret)),
       'ms:connect': this.#then((id, tenant) => accounts.connectMicrosoft(id, tenant)),
       'account:reconnect': this.#then((id) => accounts.reconnect(id)),
+      'signin:cancel': () => OAuth.cancelAll(), // the window's Cancel / Try again on a sign-in waiting for the browser
       'account:remove': this.#then((id) => accounts.removeAccount(id)),
       'mail:fetch': (id, url, options) => accounts.mailFetch(id, url, options),
       'jira:connect': this.#then((site, email, token) => accounts.connectJira(site, email, token)),

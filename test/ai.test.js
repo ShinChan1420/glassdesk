@@ -237,7 +237,9 @@ test('triage falls back in your order, rests the failed provider and records wha
   // while Claude rests, the next email skips it without trying
   const next = await service.analyze({ ...input, cacheKey: 'acct|t2:m1' });
   assert.strictEqual(next.provider, 'codex');
-  assert.match(next.reason, /resting until/);
+  assert.match(next.reason, /Claude is out of usage until/, 'out of usage, not just "resting"');
+  assert.strictEqual(service.queue.restingWhy().claude, 'quota');
+  assert.ok(service.queue.restingUntil().claude - Date.now() > 50 * 60 * 1000, 'out of usage rests about an hour when the message gives no reset time, not 10 minutes');
   // the saved read is reused; force (stale or "Analyse again") reads again
   setMode({ codex: 'signedout' });
   assert.strictEqual((await service.analyze({ ...input, cacheKey: 'acct|t1:m1' })).provider, 'codex');
@@ -286,7 +288,7 @@ test('routing and permissions persist across a restart and bad settings are refu
   // "restart": the config goes through JSON (as the database stores it) into a new service
   const restarted = makeService({ ai: JSON.parse(JSON.stringify(config.ai)) });
   const state = restarted.service.publicState();
-  assert.deepStrictEqual(state.routing.activities.planning, { provider: 'codex', model: 'gpt-test', mode: 'on-demand', fallbacks: [{ provider: 'claude', model: 'sonnet' }] });
+  assert.deepStrictEqual(state.routing.activities.planning, { provider: 'codex', model: 'gpt-test', mode: 'on-demand', fallbacks: [{ provider: 'claude', model: 'sonnet' }], whenOut: 'stop' });
   assert.deepStrictEqual(state.permissions.copilot, { share: { email: false, tasks: true, code: true }, terminal: { launch: true, modify: true, publish: false } });
   assert.deepStrictEqual(state.routing.overrides['1234'].implementation, { provider: 'claude', model: 'opus' });
   assert.deepStrictEqual(state.problems, []);
@@ -302,4 +304,32 @@ test('terminal work opens the routed assistant with its model; disconnecting rem
   assert.strictEqual(config.ai.routing.activities.triage.provider, 'codex', 'the first fallback takes over');
   assert.strictEqual(config.ai.routing.overrides['77'], undefined);
   await assert.rejects(service.openActivity('implementation', { prompt: 'x', title: 'T', scriptFolder: os.tmpdir(), workFolder: os.tmpdir() }), (error) => error.code === 'NOT_CONFIGURED');
+});
+
+test('out of usage: stand-ins only when you allowed them, and only when everything you listed is out', async () => {
+  setMode({ claude: 'quota' });
+  const { service } = makeService({ ai: clone(connected) });
+  const routing = service.publicState().routing;
+  routing.activities.triage = { provider: 'claude', model: '', mode: 'auto', fallbacks: [], whenOut: 'stop' };
+  service.setRouting(routing);
+  await assert.rejects(service.analyze({ ...input, cacheKey: 'q|1' }), /usage limit/, 'no stand-in unless you allow it');
+  routing.activities.triage.whenOut = 'any';
+  service.setRouting(routing);
+  const read = await service.analyze({ ...input, cacheKey: 'q|2' });
+  assert.notStrictEqual(read.provider, 'claude');
+  assert.match(read.reason, /out of usage/);
+  setMode({ claude: 'signedout' });
+  service.queue.wake('claude');
+  await assert.rejects(service.analyze({ ...input, cacheKey: 'q|3' }), 'signed out is not out of usage: no stand-in');
+  setMode({});
+});
+
+test('reset times in out-of-usage messages', () => {
+  const { resetAt } = require('../src/main/models/AiError');
+  const now = new Date('2026-12-05T10:00:00').getTime();
+  const at = (message) => { const time = resetAt(message, now); return time && new Date(time).toTimeString().slice(0, 5); };
+  assert.strictEqual(at('Usage limit reached. Your limit resets 3pm'), '15:00');
+  assert.strictEqual(at('rate limited, try again in 2h 13m'), '12:13');
+  assert.strictEqual(at('try again in 45 minutes'), '10:45');
+  assert.strictEqual(at('429 Too Many Requests'), null);
 });

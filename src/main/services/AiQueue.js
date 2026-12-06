@@ -10,6 +10,7 @@ class AiQueue {
   #running = new Map(); // provider -> count
   #waiting = new Map(); // provider -> [{ start }]
   #restingUntil = {};
+  #restingWhy = {};
   #concurrency;
   #defaultConcurrency;
   #now;
@@ -88,9 +89,11 @@ class AiQueue {
   }
 
   pending() { return [...this.#requests.keys()]; }
-  rest(provider, milliseconds) { this.#restingUntil[provider] = this.#now() + milliseconds; }
-  wake(provider) { delete this.#restingUntil[provider]; }
+  // why: 'quota' when it ran out of usage (it rests until the limit resets), else 'failed'
+  rest(provider, milliseconds, why = 'failed') { this.#restingUntil[provider] = this.#now() + milliseconds; this.#restingWhy[provider] = why; }
+  wake(provider) { delete this.#restingUntil[provider]; delete this.#restingWhy[provider]; }
   restingUntil() { return { ...this.#restingUntil }; }
+  restingWhy() { return { ...this.#restingWhy }; }
 }
 
 module.exports = AiQueue;

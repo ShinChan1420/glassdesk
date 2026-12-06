@@ -1,9 +1,9 @@
 // Calendar: Google Calendar and Outlook calendar events, hidden events and routine meetings.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Urgency from '../models/urgency';
-import Sources from '../models/sources';
-import { state, api, render, toast, store, errorText, DAY, key, allTasks, primaryGoogle } from '../models/core';
-import { GCAL, GRAPH } from '../api/endpoints';
+import { state, render, toast, store, errorText, DAY, key, allTasks, primaryGoogle } from '../models/core';
+import { mailboxFor } from './mailboxes';
+import { accountFailed, accountWorked } from './accountProblems';
 
 // ---------- calendar ----------
 export const eventStart = (calendarEvent) => new Date(calendarEvent.start.dateTime || calendarEvent.start.date + 'T00:00:00');
@@ -48,30 +48,13 @@ export const calendarAccounts = () => {
 // Outlook accounts signed in before calendars were supported: reconnecting one adds its calendar
 export const outlookWithoutCalendar = () => state.config.accounts.filter((account) => account.provider === 'microsoft' && !account.canReadCalendar);
 
-async function googleEvents(account, from, to) {
-  const response = await api.mail(account.id, `${GCAL}?singleEvents=true&orderBy=startTime&maxResults=250&timeMin=${from.toISOString()}&timeMax=${to.toISOString()}`);
-  return (response.items || []).map((calendarEvent) => ({ ...calendarEvent, provider: 'google', accountId: account.id }));
-}
-// Graph expands recurring series in calendarView; times come back in UTC, as asked, and pages are followed to 500 events
-async function outlookEvents(account, from, to) {
-  const select = 'id,subject,bodyPreview,start,end,isAllDay,isCancelled,location,attendees,organizer,responseStatus,seriesMasterId,webLink,onlineMeeting';
-  const options = { headers: { Prefer: 'outlook.timezone="UTC"' } };
-  const events = [];
-  for (let url = `${GRAPH}/calendarView?startDateTime=${from.toISOString()}&endDateTime=${to.toISOString()}&$top=250&$orderby=start/dateTime&$select=${select}`; url && events.length < 500;) {
-    const page = await api.mail(account.id, url, options);
-    events.push(...(page.value || []).map((event) => Sources.outlookEvent(account, event)));
-    url = page['@odata.nextLink'] || null;
-  }
-  return events;
-}
-
 export async function loadEvents() {
   const accounts = calendarAccounts();
   if (!accounts.length) { state.events = []; return; }
   const [from, to] = calendarRange();
   // one calendar failing leaves the others on screen, with a message naming it
-  const results = await Promise.allSettled(accounts.map((account) => (account.provider === 'microsoft' ? outlookEvents : googleEvents)(account, from, to)));
-  results.forEach((result, index) => { if (result.status === 'rejected') toast(`${accounts[index].email} calendar: ${errorText(result.reason)}`); });
+  const results = await Promise.allSettled(accounts.map((account) => mailboxFor(account).events(account, from, to)));
+  results.forEach((result, index) => (result.status === 'rejected' ? accountFailed(accounts[index], 'calendar', result.reason) : accountWorked(accounts[index], 'calendar')));
   state.events = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
     .filter((calendarEvent) => calendarEvent.status !== 'cancelled')
     .sort((first, second) => eventStart(first) - eventStart(second));

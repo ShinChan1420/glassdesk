@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const Model = require('../models/Handoff');
+const { HandoffStatus, NextStatus, ChecksStatus } = require('../../../ui/models/statuses');
 const Routing = require('../models/AiRouting');
 const GitEvidence = require('./GitEvidence');
 const PromptData = require('../util/PromptData');
@@ -71,7 +72,7 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
       const earlier = storage.handoff(id);
       if (!earlier) break;
       // checks Workmate Desk ran itself are facts, not the agent's claims; their output stays with you (it's the code's own text)
-      const ran = earlier.appChecks?.status === 'done' ? { checksRunByWorkmateDesk: earlier.appChecks.results.map(({ name, command, result, exitCode, timedOut }) => ({ name, command, result, exitCode, ...(timedOut ? { timedOut } : {}) })) } : {};
+      const ran = earlier.appChecks?.status === ChecksStatus.DONE ? { checksRunByWorkmateDesk: earlier.appChecks.results.map(({ name, command, result, exitCode, timedOut }) => ({ name, command, result, exitCode, ...(timedOut ? { timedOut } : {}) })) } : {};
       chain.push({ handoffId: earlier.id, stage: earlier.stage, by: earlier.recipient.by, status: earlier.status, outcome: earlier.result?.status || null, ...ran });
       id = earlier.previousId;
     }
@@ -96,7 +97,7 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
     // Paths named in an agent's result are never used for this.
     const workFolder = stage === 'review' && reviewFolder && fs.statSync(reviewFolder, { throwIfNoEntry: false })?.isDirectory() ? reviewFolder : taskRoot;
     let record = {
-      id, taskId: contextId, taskGid: String(taskGid), title: fresh.record.title, stage, status: meta.runs === 'terminal' ? 'waiting' : 'running', createdAt: now(), updatedAt: now(),
+      id, taskId: contextId, taskGid: String(taskGid), title: fresh.record.title, stage, status: meta.runs === 'terminal' ? HandoffStatus.WAITING : HandoffStatus.RUNNING, createdAt: now(), updatedAt: now(),
       createdBy, explanation: [why, `${who.by} because: ${who.reason}`].filter(Boolean).join('. '), previousId, chainAutomatic, automationRunId,
       recipient: { provider: who.provider, by: who.by, model: who.model, reason: who.reason, fallbacks: who.fallbacks },
       permissions: { share: who.share, terminal: who.terminal }, limits: preview(taskGid, stage).limits,
@@ -151,18 +152,18 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
       return receive(record.id, answered.result, 'headless');
     } catch (error) {
       const latest = storage.handoff(record.id);
-      if (latest.status !== 'running') return latest;
-      return save(latest, error.code === 'CANCELLED' || signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: error.message });
+      if (latest.status !== HandoffStatus.RUNNING) return latest;
+      return save(latest, error.code === 'CANCELLED' || signal.aborted ? { status: HandoffStatus.CANCELLED } : { status: HandoffStatus.FAILED, error: error.message });
     }
   }
 
   // A terminal stage's RESULT.json, when it appears (watched) or when you click "Check for result"
   function checkResult(id) {
     const record = storage.handoff(id);
-    if (!record || record.status !== 'waiting') return record;
+    if (!record || record.status !== HandoffStatus.WAITING) return record;
     let stat;
     try { stat = fs.statSync(record.resultFile); } catch { return record; }
-    if (stat.size > RESULT_MAX_BYTES) return save(record, { status: 'invalid', problems: [`RESULT.json is over ${RESULT_MAX_BYTES / 1024} KB`] });
+    if (stat.size > RESULT_MAX_BYTES) return save(record, { status: HandoffStatus.INVALID, problems: [`RESULT.json is over ${RESULT_MAX_BYTES / 1024} KB`] });
     let text;
     try { text = fs.readFileSync(record.resultFile, 'utf8'); } catch { return record; }
     if (!text.trim()) return record; // still being written
@@ -172,28 +173,28 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
   // A result arrives: check it, hold it back if the context changed meanwhile, else add it to the context and decide next
   function receive(id, raw, via) {
     let record = storage.handoff(id);
-    if (!record || !['running', 'waiting'].includes(record.status)) return record; // cancelled or already answered: ignored
+    if (!record || ![HandoffStatus.RUNNING, HandoffStatus.WAITING].includes(record.status)) return record; // cancelled or already answered: ignored
     stopWatching(id);
     const checked = Model.validateResult(raw, record);
-    if (!checked.ok) return save(record, { status: 'invalid', problems: checked.problems, ignored: checked.ignored, via });
+    if (!checked.ok) return save(record, { status: HandoffStatus.INVALID, problems: checked.problems, ignored: checked.ignored, via });
     record = { ...record, result: checked.result, ignored: checked.ignored, via };
     // changes since this handoff read the context: yours or another agent's are a conflict; a refresh's are a note
     const changes = context.changesSince(record.taskId, record.context.revision) || [];
     const conflicting = changes.filter((change) => change.origin !== 'source');
-    if (conflicting.length) return save(record, { status: 'conflict', conflict: { changes: conflicting.slice(0, 20), sourceChanges: changes.length - conflicting.length } });
+    if (conflicting.length) return save(record, { status: HandoffStatus.CONFLICT, conflict: { changes: conflicting.slice(0, 20), sourceChanges: changes.length - conflicting.length } });
     return applyAndDecide(record, { sourceChanges: changes.length });
   }
 
   function applyAndDecide(record, { sourceChanges = 0, afterConflict = false } = {}) {
     const applied = context.appendAgentResult(record.taskId, Model.resultToItems(record.result), { id: record.id, stage: record.stage, provider: record.recipient.provider, by: record.recipient.by, model: record.recipient.model });
-    record = save(record, { status: 'returned', appliedRevision: applied.revision, ...(sourceChanges ? { note: `${sourceChanges} source fact${sourceChanges > 1 ? 's' : ''} changed while it worked` } : {}) });
+    record = save(record, { status: HandoffStatus.RETURNED, appliedRevision: applied.revision, ...(sourceChanges ? { note: `${sourceChanges} source fact${sourceChanges > 1 ? 's' : ''} changed while it worked` } : {}) });
     const ownChecks = record.stage === 'implement' && !record.automationRunId ? getChecks() : [];
     if (!ownChecks.length) return decideNext(record, { forceCheckpoint: afterConflict });
     // your own checks first: what happens next waits for their verdict
-    record = save(record, { appChecks: { status: 'running', results: [] }, next: { decision: 'pending', status: 'checking', explanation: `Running your ${ownChecks.length} check${ownChecks.length > 1 ? 's' : ''} in ${record.workFolder} before deciding what happens next` } });
+    record = save(record, { appChecks: { status: ChecksStatus.RUNNING, results: [] }, next: { decision: 'pending', status: NextStatus.CHECKING, explanation: `Running your ${ownChecks.length} check${ownChecks.length > 1 ? 's' : ''} in ${record.workFolder} before deciding what happens next` } });
     const checked = runChecks(ownChecks, record.workFolder)
-      .then((results) => decideNext(save(storage.handoff(record.id), { appChecks: { status: 'done', at: now(), results } }), { forceCheckpoint: afterConflict }))
-      .catch((error) => save(storage.handoff(record.id), { appChecks: { status: 'done', at: now(), results: [{ name: 'Your checks', command: '', result: 'failed', exitCode: -1, output: error.message }] }, next: { decision: 'stop', explanation: `Your checks couldn't run: ${error.message}` } }))
+      .then((results) => decideNext(save(storage.handoff(record.id), { appChecks: { status: ChecksStatus.DONE, at: now(), results } }), { forceCheckpoint: afterConflict }))
+      .catch((error) => save(storage.handoff(record.id), { appChecks: { status: ChecksStatus.DONE, at: now(), results: [{ name: 'Your checks', command: '', result: 'failed', exitCode: -1, output: error.message }] }, next: { decision: 'stop', explanation: `Your checks couldn't run: ${error.message}` } }))
       .finally(() => starting.delete(checked));
     starting.add(checked);
     return record;
@@ -211,22 +212,22 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
     if (!match.rule || match.rule.then.action === 'stop') return save(record, { next: { decision: 'stop', explanation: [match.explanation, ownNote].filter(Boolean).join('. ') } });
     const next = { decision: 'handoff', stage: match.rule.then.stage, ruleId: match.rule.id, explanation: match.explanation, checkpoint: match.rule.then.checkpoint || forceCheckpoint };
     const look = preview(record.taskGid, next.stage);
-    if (!look.ok) return save(record, { next: { ...next, status: 'blocked', blockedBy: look.blockedBy } }); // permissions and sharing still apply
-    if (record.chainAutomatic >= Model.MAX_AUTOMATIC) return save(record, { next: { ...next, status: 'waiting-approval', note: `${Model.MAX_AUTOMATIC} automatic steps in a row: waiting for you` } });
-    if (next.checkpoint) return save(record, { next: { ...next, status: 'waiting-approval', recipient: look.recipient.by } });
-    const saved = save(record, { next: { ...next, status: 'starting', recipient: look.recipient.by } });
+    if (!look.ok) return save(record, { next: { ...next, status: NextStatus.BLOCKED, blockedBy: look.blockedBy } }); // permissions and sharing still apply
+    if (record.chainAutomatic >= Model.MAX_AUTOMATIC) return save(record, { next: { ...next, status: NextStatus.WAITING_APPROVAL, note: `${Model.MAX_AUTOMATIC} automatic steps in a row: waiting for you` } });
+    if (next.checkpoint) return save(record, { next: { ...next, status: NextStatus.WAITING_APPROVAL, recipient: look.recipient.by } });
+    const saved = save(record, { next: { ...next, status: NextStatus.STARTING, recipient: look.recipient.by } });
     // "done, every check passed" is the agent's claim: before moving on without you, the files, commits and branches
     // it names must really be there. If not, it waits for you, with what was missing.
     const automatic = Completion.verifyArtifacts(record.result.artifacts, record.workFolder, checks)
       .then((artifacts) => {
         const missing = artifacts.filter((artifact) => artifact.verified === false);
         const latest = storage.handoff(record.id);
-        if (missing.length) { save(latest, { evidence: artifacts, next: { ...latest.next, status: 'waiting-approval', note: `Claimed but not found: ${missing.map((artifact) => `${artifact.kind} ${artifact.ref}`).join(', ').slice(0, 300)}. Waiting for you` } }); return null; }
+        if (missing.length) { save(latest, { evidence: artifacts, next: { ...latest.next, status: NextStatus.WAITING_APPROVAL, note: `Claimed but not found: ${missing.map((artifact) => `${artifact.kind} ${artifact.ref}`).join(', ').slice(0, 300)}. Waiting for you` } }); return null; }
         save(latest, { evidence: artifacts });
         return start(record.taskGid, next.stage, { previousId: record.id, createdBy: `rule:${match.rule.id}`, why: match.explanation, reviewFolder: record.workFolder, chainAutomatic: record.chainAutomatic + 1 });
       })
-      .then((started) => started && save(storage.handoff(record.id), { next: { ...storage.handoff(record.id).next, status: 'started', startedId: started.id } }))
-      .catch((error) => save(storage.handoff(record.id), { next: { ...storage.handoff(record.id).next, status: 'blocked', blockedBy: error.message } }))
+      .then((started) => started && save(storage.handoff(record.id), { next: { ...storage.handoff(record.id).next, status: NextStatus.STARTED, startedId: started.id } }))
+      .catch((error) => save(storage.handoff(record.id), { next: { ...storage.handoff(record.id).next, status: NextStatus.BLOCKED, blockedBy: error.message } }))
       .finally(() => starting.delete(automatic));
     starting.add(automatic);
     return saved;
@@ -235,46 +236,46 @@ function createHandoffService({ storage, context, ai, contextIdOf, taskFolder, g
   // ---------- you ----------
   async function approveNext(id, { codeItems = null, reviewFolder = null } = {}) {
     const record = storage.handoff(id);
-    if (record?.next?.status !== 'waiting-approval' && record?.next?.status !== 'blocked') throw new Error('Nothing is waiting for your approval here');
+    if (record?.next?.status !== NextStatus.WAITING_APPROVAL && record?.next?.status !== NextStatus.BLOCKED) throw new Error('Nothing is waiting for your approval here');
     const started = await start(record.taskGid, record.next.stage, { codeItems, previousId: id, createdBy: 'you', why: `You approved: ${record.next.explanation}`, reviewFolder: reviewFolder || record.workFolder, chainAutomatic: 0 });
-    save(storage.handoff(id), { next: { ...record.next, status: 'started', startedId: started.id, approvedAt: now() } });
+    save(storage.handoff(id), { next: { ...record.next, status: NextStatus.STARTED, startedId: started.id, approvedAt: now() } });
     return started;
   }
   function declineNext(id) {
     const record = storage.handoff(id);
-    if (!record?.next || record.next.status === 'started') throw new Error('Nothing is waiting for your approval here');
-    return save(record, { next: { ...record.next, status: 'declined' } });
+    if (!record?.next || record.next.status === NextStatus.STARTED) throw new Error('Nothing is waiting for your approval here');
+    return save(record, { next: { ...record.next, status: NextStatus.DECLINED } });
   }
   // a result held back because the context changed: add it anyway (as suggestions on top of the newest context), or drop it
   function resolveConflict(id, decision) {
     const record = storage.handoff(id);
-    if (record?.status !== 'conflict') throw new Error('This handoff has no conflict to resolve');
-    if (decision === 'reject') return save(record, { status: 'rejected', inspection: { decision: 'rejected', at: now(), note: 'Dropped after a conflict' } });
+    if (record?.status !== HandoffStatus.CONFLICT) throw new Error('This handoff has no conflict to resolve');
+    if (decision === 'reject') return save(record, { status: HandoffStatus.REJECTED, inspection: { decision: 'rejected', at: now(), note: 'Dropped after a conflict' } });
     return applyAndDecide(save(record, { resolvedConflictAt: now() }), { afterConflict: true });
   }
   // your inspection of a returned result
   function inspect(id, decision, note = '') {
     const record = storage.handoff(id);
-    if (!record || !['returned', 'invalid', 'failed'].includes(record.status)) throw new Error('Only a finished handoff can be accepted or rejected');
+    if (!record || ![HandoffStatus.RETURNED, HandoffStatus.INVALID, HandoffStatus.FAILED].includes(record.status)) throw new Error('Only a finished handoff can be accepted or rejected');
     if (!['accepted', 'rejected'].includes(decision)) throw new Error('Accept or reject');
     return save(record, { status: decision, inspection: { decision, at: now(), note: String(note).slice(0, 500) } });
   }
   function cancel(id) {
     const record = storage.handoff(id);
     if (!record) throw new Error('No such handoff');
-    if (['running', 'waiting'].includes(record.status)) {
+    if ([HandoffStatus.RUNNING, HandoffStatus.WAITING].includes(record.status)) {
       running.get(id)?.controller.abort(Object.assign(new Error('Cancelled'), { code: 'CANCELLED' }));
       stopWatching(id);
-      return save(record, { status: 'cancelled' });
+      return save(record, { status: HandoffStatus.CANCELLED });
     }
-    if (record.next?.status === 'waiting-approval') return declineNext(id);
+    if (record.next?.status === NextStatus.WAITING_APPROVAL) return declineNext(id);
     throw new Error('This handoff has already finished');
   }
   const stopWatching = (id) => { watchers.get(id)?.(); watchers.delete(id); };
 
   // after a restart: headless runs were lost; terminal ones are watched again
   function resume() {
-    for (const record of storage.handoffsWithStatus(['running'])) save(record, { status: 'failed', error: 'Workmate Desk closed while it was running. Start it again' });
+    for (const record of storage.handoffsWithStatus([HandoffStatus.RUNNING])) save(record, { status: HandoffStatus.FAILED, error: 'Workmate Desk closed while it was running. Start it again' });
     for (const record of storage.handoffsWithStatus(['waiting'])) { watchers.set(record.id, watch(record.resultFile, () => checkResult(record.id))); checkResult(record.id); }
   }
 

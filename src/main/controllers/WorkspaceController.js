@@ -1,6 +1,7 @@
 // The window's own remembered choices: links between email, code and tasks, priorities you set, muted senders, and
 // list state (filters, sizes, what you've seen).
 const IpcController = require('../interfaces/IpcController');
+const Categories = require('../../../ui/models/categories');
 
 const URGENCY_KINDS = ['threads', 'senders', 'tasks'];
 const URGENCY_LEVELS = ['', 'urgent', 'high', 'medium', 'normal'];
@@ -32,6 +33,15 @@ class WorkspaceController extends IpcController {
     return this.#config.data.muted;
   }
 
+  // mail categories and their rules: checked before they're kept; anything wrong comes back in problems
+  #categories() { return Categories.clean(this.#config.data.mailCategories || Categories.DEFAULTS).setup; }
+  #setCategories(raw) {
+    const { setup, problems } = Categories.clean(raw);
+    this.#config.data.mailCategories = setup;
+    this.#config.save();
+    return { setup, problems };
+  }
+
   routes() {
     const config = this.#config;
     return {
@@ -45,6 +55,8 @@ class WorkspaceController extends IpcController {
       'urgency:set': (kind, key, level) => this.#setUrgency(kind, key, level),
       'filters:get': () => config.data.muted,
       'filters:set': (list) => this.#setMuted(list),
+      'categories:get': () => this.#categories(),
+      'categories:set': (setup) => this.#setCategories(setup),
     };
   }
 }

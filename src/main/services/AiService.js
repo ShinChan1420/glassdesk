@@ -1,10 +1,11 @@
 // The main process's AI service: connects assistants, keeps routing and permissions, checks sign-in, and runs
 // every request through one queue with routing, fallback and cooldown. main.js wires its methods to IPC.
 const Routing = require('../models/AiRouting');
-const { AiError, toAiError, rests, fallsBack } = require('../models/AiError');
+const { AiError, toAiError, rests, fallsBack, resetAt } = require('../models/AiError');
 const AiQueue = require('./AiQueue');
 
 const REST_MILLISECONDS = 10 * 60 * 1000;
+const OUT_OF_USAGE_MILLISECONDS = 60 * 60 * 1000; // when an out-of-usage message doesn't say when it resets
 const ANSWER_TIMEOUT = { claude: 3 * 60 * 1000, codex: 3 * 60 * 1000, copilot: 3 * 60 * 1000 };
 const STATUS_TIMEOUT = 60 * 1000;
 
@@ -43,7 +44,7 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
         ready: ai[provider].auth?.ready ?? null, detail: ai[provider].auth?.detail || '', checkedAt: ai[provider].auth?.checkedAt || null,
         capabilities: Routing.capabilities(provider, ai[provider]),
       } : { connected: false }])),
-      routing: ai.routing, permissions: ai.permissions, restingUntil: queue.restingUntil(),
+      routing: ai.routing, permissions: ai.permissions, restingUntil: queue.restingUntil(), restingWhy: queue.restingWhy(),
       problems: Routing.validateRouting(ai.routing, providers()),
       activities: Routing.ACTIVITIES, providerInfo: Routing.PROVIDERS,
       // what the email list uses: may the app pre-read new mail, and is the first triage assistant a local CLI (one at a time)
@@ -129,6 +130,7 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
         return [activity, {
           provider: String(setting.provider || ''), model: String(setting.model || '').trim(), mode: String(setting.mode || Routing.ACTIVITIES[activity].modes[0]),
           fallbacks: (setting.fallbacks || []).map((fallback) => ({ provider: String(fallback.provider || ''), model: String(fallback.model || '').trim() })),
+          whenOut: setting.whenOut === 'any' ? 'any' : 'stop', // when every listed assistant is out of usage
         }];
       })),
       overrides: aiConfig().routing.overrides,
@@ -169,9 +171,10 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
     return publicState();
   }
 
-  // Runs one activity: the routed provider first, then only the fallbacks you listed, each through the queue.
+  // Runs one activity: the routed provider first, then only the fallbacks you listed (and, if you allowed it, stand-ins
+  // when every one of those is out of usage), each through the queue.
   // Returns { result, provider, model, reason, attempts }.
-  const routingContext = () => ({ routing: aiConfig().routing, providers: providers(), permissions: aiConfig().permissions, status: status(), restingUntil: queue.restingUntil(), now: now() });
+  const routingContext = () => ({ routing: aiConfig().routing, providers: providers(), permissions: aiConfig().permissions, status: status(), restingUntil: queue.restingUntil(), restingWhy: queue.restingWhy(), now: now() });
   // Asked again at the moment of use: a request can wait in the queue while you change permissions or disconnect.
   function stillAllowed(provider, activity, data = null) {
     const why = Routing.blocker(provider, activity, { ...routingContext(), data });
@@ -182,8 +185,11 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
   async function run(activity, { signal, taskId, trigger, work, timeoutMilliseconds, choice = null, data = null }) {
     ensure();
     const plan = Routing.resolve(activity, { ...routingContext(), taskId, trigger, choice, data });
-    const attempts = plan.skipped.map((entry) => ({ provider: entry.provider, outcome: 'skipped', why: entry.why }));
+    const attempts = plan.skipped.map((entry) => ({ provider: entry.provider, outcome: 'skipped', why: entry.why, outOfUsage: !!entry.outOfUsage }));
+    // a stand-in is tried only when every assistant you listed is out of usage (skipped as such, or it just ran out)
+    const listedAllOut = () => attempts.every((attempt) => attempt.outOfUsage || attempt.code === 'QUOTA');
     for (const candidate of plan.candidates) {
+      if (candidate.standby && !listedAllOut()) break;
       try {
         const result = await queue.attempt(candidate.provider, signal, timeoutMilliseconds || ANSWER_TIMEOUT[candidate.provider], (attemptSignal) => { stillAllowed(candidate.provider, activity, data); return work(candidate, attemptSignal); });
         queue.wake(candidate.provider);
@@ -195,7 +201,10 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
       } catch (error) {
         const aiError = toAiError(error, candidate.provider);
         if (aiError.code === 'CANCELLED' || signal.aborted) throw signal.aborted ? signal.reason : aiError;
-        if (rests(aiError.code)) queue.rest(candidate.provider, REST_MILLISECONDS);
+        if (aiError.code === 'QUOTA') { // out of usage: rest until the limit resets, as its message says, else an hour
+          const resets = resetAt(aiError.message, now());
+          queue.rest(candidate.provider, resets && resets > now() ? Math.min(resets - now(), 24 * 3600000) : OUT_OF_USAGE_MILLISECONDS, 'quota');
+        } else if (rests(aiError.code)) queue.rest(candidate.provider, REST_MILLISECONDS);
         if (aiError.code === 'SIGNED_OUT' && aiConfig()[candidate.provider]) { aiConfig()[candidate.provider].auth = { ready: false, detail: aiError.message, checkedAt: now() }; saveConfig(); }
         attempts.push({ provider: candidate.provider, outcome: 'failed', code: aiError.code, why: describe(aiError) });
         if (!fallsBack(aiError.code)) break;

@@ -81,7 +81,7 @@ class AiRouting {
 
   // Why a provider can't take this activity right now, or null when it can. data: the kinds of data it would actually
   // be shown, when narrower than the activity's (an automation that shares only task details)
-  static blocker(provider, activity, { providers, permissions, status, restingUntil, now, data = null }) {
+  static blocker(provider, activity, { providers, permissions, status, restingUntil, restingWhy = {}, now, data = null }) {
     const meta = ACTIVITIES[activity];
     const providerConfig = providers[provider];
     if (!providerConfig) return `${AiRouting.providerName(provider)} isn't connected`;
@@ -97,7 +97,9 @@ class AiRouting {
     const auth = status?.[provider];
     if (auth?.installed === false) return `${AiRouting.providerName(provider)} isn't installed on this computer`;
     if (auth?.ready === false) return `${AiRouting.providerName(provider)} is signed out${auth.detail ? ` (${auth.detail})` : ''}`;
-    if (restingUntil?.[provider] > now) return `${AiRouting.providerName(provider)} failed recently and is resting until ${new Date(restingUntil[provider]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    const until = () => new Date(restingUntil[provider]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (restingUntil?.[provider] > now && restingWhy[provider] === 'quota') return `${AiRouting.providerName(provider)} is out of usage until ${until()}`;
+    if (restingUntil?.[provider] > now) return `${AiRouting.providerName(provider)} failed recently and is resting until ${until()}`;
     return null;
   }
 
@@ -136,7 +138,10 @@ class AiRouting {
   // Only the configured provider and the fallbacks you listed are considered; nothing else is ever added.
   // choice: an automation's own { provider, model, fallbacks } in place of routing. It goes through the same checks
   // (AiRouting.blocker) as routing does, so it can pick among permitted assistants but never widen what one may see or do.
-  static resolve(activity, { routing, providers = {}, permissions = {}, status = {}, restingUntil = {}, taskId = null, now = Date.now(), trigger = 'manual', choice = null, data = null }) {
+  // whenOut 'any' (an activity's setting): when every assistant you listed is out of usage, any other connected
+  // assistant allowed to see this activity's data stands in. Stand-ins come last, marked standby, and are used only
+  // for running out of usage, never for other failures (run() checks that).
+  static resolve(activity, { routing, providers = {}, permissions = {}, status = {}, restingUntil = {}, restingWhy = {}, taskId = null, now = Date.now(), trigger = 'manual', choice = null, data = null }) {
     const meta = ACTIVITIES[activity];
     if (!meta) throw new RoutingError('UNSUPPORTED', `"${activity}" isn't an activity Workmate Desk knows`);
     const setting = routing?.activities?.[activity];
@@ -154,15 +159,25 @@ class AiRouting {
         : { provider: setting.provider, model: setting.model || '', reason: `Default for ${meta.label.toLowerCase()}` };
     const fallbacks = ((choice?.provider ? choice.fallbacks : setting.fallbacks) || []).filter((fallback) => fallback.provider !== primary.provider);
 
-    const context = { providers, permissions, status, restingUntil, now, data };
+    const context = { providers, permissions, status, restingUntil, restingWhy, now, data };
     const candidates = [], skipped = [];
+    const outOfUsage = (provider) => restingUntil[provider] > now && restingWhy[provider] === 'quota';
     for (const [index, entry] of [primary, ...fallbacks].entries()) {
       const why = AiRouting.blocker(entry.provider, activity, context);
-      if (why) { skipped.push({ provider: entry.provider, why }); continue; }
+      if (why) { skipped.push({ provider: entry.provider, why, outOfUsage: outOfUsage(entry.provider) }); continue; }
       const reason = index === 0 ? entry.reason
         : `Fallback you listed for ${meta.label.toLowerCase()}${skipped.length ? `: ${skipped[skipped.length - 1].why}` : ''}`;
       candidates.push({ provider: entry.provider, model: entry.model || '', reason });
     }
+    if (!choice?.provider && setting?.whenOut === 'any') {
+      const listed = new Set([primary, ...fallbacks].map((entry) => entry.provider));
+      for (const provider of PROVIDER_IDS.filter((id) => !listed.has(id) && providers[id])) {
+        if (AiRouting.blocker(provider, activity, context)) continue;
+        candidates.push({ provider, model: '', standby: true, reason: `Stands in for ${meta.label.toLowerCase()}: the assistants you listed are out of usage` });
+      }
+    }
+    // stand-ins only when everything you listed is out of usage
+    if (candidates.length && candidates.every((candidate) => candidate.standby) && !skipped.every((entry) => entry.outOfUsage)) candidates.length = 0;
     if (!candidates.length) throw new RoutingError('NO_PROVIDER', `No permitted assistant can take ${meta.label.toLowerCase()} right now: ${skipped.map((entry) => entry.why).join('; ')}`);
     return { candidates, skipped };
   }

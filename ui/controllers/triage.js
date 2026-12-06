@@ -1,9 +1,11 @@
 // Triage: urgency scores, email-to-task links and AI reads of email.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Urgency from '../models/urgency';
-import { state, api, render, toast, errorText, pool, DAY, allTasks, taskById } from '../models/core';
+import { state, api, render, toast, errorText, pool, DAY, allTasks, taskById, update, setKey, dropKey, tasksOn } from '../models/core';
 import { eventStart } from './calendar';
-import { aiKey, connectTriage, heads, isNoise, loadBody } from './mail';
+import { aiKey, heads, isNoise, loadBody } from './mail';
+import { listeners, mailChanged, analyzeRequested } from '../models/store';
+import { categorySetup, aiSkipped, aiReadingOf, aiReadOf, inInbox } from './categories';
 
 // ---------- urgency, linking, AI ----------
 export const linkedTasks = (email) => (state.links[email.key] || []).map(taskById).filter(Boolean);
@@ -11,7 +13,7 @@ export const linkedTasks = (email) => (state.links[email.key] || []).map(taskByI
 function relatedTasks(email) {
   const tasksByGid = new Map();
   linkedTasks(email).forEach((task) => tasksByGid.set(task.gid, task));
-  (state.ai[aiKey(email)]?.suggestions || []).filter((suggestion) => suggestion.confidence === 'high').forEach((suggestion) => { const task = taskById(suggestion.task_gid); if (task) tasksByGid.set(task.gid, task); });
+  (aiReadOf(email)?.suggestions || []).filter((suggestion) => suggestion.confidence === 'high').forEach((suggestion) => { const task = taskById(suggestion.task_gid); if (task) tasksByGid.set(task.gid, task); });
   if (Urgency.isAsanaNotification(email.from)) Urgency.matchTasks(email, state.tasks).forEach((task) => tasksByGid.set(task.gid, task));
   return [...tasksByGid.values()];
 }
@@ -31,7 +33,7 @@ export function rescore() {
   const byTask = new Map();
   for (const email of state.emails) {
     const related = relatedTasks(email);
-    const auto = Urgency.scoreEmail(email, { linkedTasks: related, meetingSoonWith: soon, ai: state.ai[aiKey(email)], now });
+    const auto = Urgency.scoreEmail(email, { linkedTasks: related, meetingSoonWith: soon, ai: aiReadOf(email), now });
     email.urgency = Urgency.applyOverride(auto, state.urgencyOverrides.threads[email.key], state.urgencyOverrides.senders[email.fromAddress]);
     for (const gid of new Set([...(state.links[email.key] || []), ...related.map((task) => task.gid)])) byTask.set(gid, [...(byTask.get(gid) || []), email]);
   }
@@ -47,7 +49,17 @@ export function rankedTasks(maxRank = 9) {
     .filter((ranked) => maxRank >= 9 || (ranked.signal.signal && ranked.signal.rank <= maxRank))
     .sort((firstRanked, secondRanked) => firstRanked.signal.rank - secondRanked.signal.rank || firstRanked.due - secondRanked.due);
 }
-export const attentionMail = () => heads(state.emails).filter((email) => email.urgency && email.urgency.level !== 'normal' && !isNoise(email)).sort((firstEmail, secondEmail) => secondEmail.urgency.score - firstEmail.urgency.score);
+// conversations that need you: above normal urgency, not muted, and not in a category you keep away from the AI (Ad)
+export const attentionMail = () => heads(state.emails).filter((email) => email.urgency && email.urgency.level !== 'normal' && !isNoise(email) && !aiSkipped(email) && inInbox(email)).sort((firstEmail, secondEmail) => secondEmail.urgency.score - firstEmail.urgency.score);
+
+// One priority list: tasks and email conversations together. Now: overdue tasks, tasks due by tomorrow and urgent
+// conversations; Soon: tasks due this week and high-priority conversations. -> [{ kind, tier, ... }]
+export function priorityItems() {
+  const tasks = tasksOn() ? rankedTasks(3).map((ranked) => ({ kind: 'task', key: `task:${ranked.task.gid}`, tier: ranked.signal.rank <= 2 ? 0 : 1, order: ranked.signal.rank, ranked })) : [];
+  const mails = attentionMail().filter((email) => ['urgent', 'high'].includes(email.urgency.level))
+    .map((email) => ({ kind: 'mail', key: `mail:${email.key}`, tier: email.urgency.level === 'urgent' ? 0 : 1, order: -email.urgency.score, email }));
+  return [...tasks, ...mails].sort((first, second) => first.tier - second.tier || (first.kind === second.kind ? first.order - second.order : first.kind === 'task' ? -1 : 1));
+}
 
 export async function setLinks(threadKey, gids) {
   state.links = await api.setLinks(threadKey, gids);
@@ -79,7 +91,8 @@ export async function analyze(email, force = false, trigger = 'manual') {
   const stale = aiStale(email, current);
   if (!state.config.ai.connected || state.aiPending.has(analysisKey) || (!force && current && !stale)) return;
   if (trigger === 'auto' && !state.config.ai.autoTriage) return;
-  state.aiPending.add(analysisKey); delete state.aiErrors[analysisKey];
+  if (trigger !== 'manual' && aiSkipped(email)) return; // no tokens on mail you keep away from the AI (Ad); a read you ask for still happens
+  update('aiPending', (pending) => { pending.add(analysisKey); }); dropKey('aiErrors', analysisKey);
   render();
   try {
     const body = await loadBody(email);
@@ -89,15 +102,16 @@ export async function analyze(email, force = false, trigger = 'manual') {
     let result = await api.analyze({
       email: { from: email.from, date: email.date.toString(), subject: email.subject, body: body.text },
       tasks: aiTasks, today: new Date().toDateString(), cacheKey: analysisKey, force: force || stale, trigger,
+      categories: categorySetup().useAi ? categorySetup().categories : [], // the AI says which of yours fits; rules still come first
     });
     const fingerprint = aiFingerprint(email, result);
     if (result.fingerprint !== fingerprint) { result = { ...result, fingerprint }; api.aiSave(analysisKey, result); }
-    state.ai[analysisKey] = result;
+    setKey('ai', analysisKey, result);
   } catch (error) {
     const message = errorText(error);
-    if (/^Cancelled$/.test(message)) toast('Stopped reading this email'); else state.aiErrors[analysisKey] = message;
+    if (/^Cancelled$/.test(message)) toast('Stopped reading this email'); else setKey('aiErrors', analysisKey, message);
   }
-  state.aiPending.delete(analysisKey);
+  update('aiPending', (pending) => { pending.delete(analysisKey); });
   rescore(); render();
 }
 export const cancelAnalysis = (email) => api.aiCancel(aiKey(email));
@@ -105,12 +119,15 @@ export const cancelAnalysis = (email) => api.aiCancel(aiKey(email));
 // AI pre-reads the newest unread emails so urgency is known before you open them (only when triage is automatic).
 export function backgroundAnalyze() {
   if (!state.config.ai.connected || !state.config.ai.autoTriage) return;
-  const todo = heads(state.emails).filter((email) => email.labelIds.includes('UNREAD') && !state.ai[aiKey(email)] && !isNoise(email)
-    && !email.labelIds.some((label) => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS)/.test(label))).slice(0, 8);
+  // what your AI reading rules ask for; otherwise not bulk mail (promotions, social, forums)
+  const wanted = (email) => { const reading = aiReadingOf(email); return reading.read && (!!reading.rule || !email.labelIds.some((label) => /CATEGORY_(PROMOTIONS|SOCIAL|FORUMS)/.test(label))); };
+  const todo = heads(state.emails).filter((email) => email.labelIds.includes('UNREAD') && !state.ai[aiKey(email)] && !isNoise(email) && wanted(email)).slice(0, 8);
   pool(todo, state.config.ai.cli ? 1 : 2, (email) => analyze(email, false, 'auto')); // one local AI process at a time keeps the PC light
 }
 
 
 export async function setMuted(list) { state.muted = await api.setFilters(list); render(); }
 
-connectTriage({ rescore, analyze });
+// mail.js says when mail changed or should be read; triage answers (store.js: the listener middleware)
+listeners.startListening({ actionCreator: mailChanged, effect: () => rescore() });
+listeners.startListening({ actionCreator: analyzeRequested, effect: ({ payload }) => analyze(payload.email, payload.force, payload.mode) });
