@@ -201,7 +201,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   function stepContext(run, definition, step, index) {
     return {
       run, definition, step, index, fill: Model.fill,
-      values: { answer: run.answer || {}, input: run.inputs, event: run.event?.data || {}, run: { id: run.id } },
+      values: { answer: run.answer || {}, input: run.inputs, event: run.event?.data || {}, run: { id: run.id }, response: run.response || {} },
       task: () => taskOf(run, step), firstTask: () => firstTask(run, definition), revision: revisionOf,
       recipients: () => { try { const who = ai.explain(definition.ai.activity, { taskId: firstTask(run, definition), choice: choiceOf(definition), data: dataOf(definition) }); return [who.by, ...who.fallbacks]; } catch (error) { return [`nobody: ${error.message}`]; } },
     };
@@ -243,7 +243,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
         const outcome = await runStep(run, definition, step, index, payload, controller);
         run = fresh(runId);
         if (run.status !== RunStatus.RUNNING) return; // stopped while the step ran; its write (if any) is settled in its record
-        run = saveRun(run, { cursor: index + 1, ...(outcome.answer ? { answer: outcome.answer } : {}), steps: stepPatch(run, index, { status: outcome.status, finishedAt: now(), output: outcome.output, attempts: outcome.attempts || [], ...(run.test && Model.needsApproval(definition, step) ? { note: 'Would wait for your approval' } : {}) }) });
+        run = saveRun(run, { cursor: index + 1, ...(outcome.answer ? { answer: outcome.answer } : {}), ...(outcome.response ? { response: outcome.response } : {}), steps: stepPatch(run, index, { status: outcome.status, finishedAt: now(), output: outcome.output, attempts: outcome.attempts || [], ...(run.test && Model.needsApproval(definition, step) ? { note: 'Would wait for your approval' } : {}) }) });
       }
       run = move(run, RunStatus.SUCCEEDED, { finishedAt: now() });
       // its completion record: now, or when the handoff it started comes back
@@ -307,9 +307,10 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
     if (intent && [IntentState.CONFIRMED, IntentState.SIMULATED].includes(intent.state)) return { ...intent.result, intent: intent.state };
     if (intent && [IntentState.ATTEMPTED, IntentState.UNCERTAIN].includes(intent.state)) throw new Model.AutomationError('UNCERTAIN', `${action.label}: it may already have happened. Check it before trying again`);
     const record = (patch) => { intent = { ...intent, ...patch, updatedAt: now() }; storage.saveActionIntent(intent); return intent; };
-    // the definition (never the content) says which tasks it may touch
-    if (!payload.task) throw new Model.AutomationError('NO_TARGET', 'No task to act on');
-    if (!Model.targetAllowed(definition.targets, payload.task)) throw new Model.AutomationError('NOT_A_TARGET', `Task ${payload.task} isn't one of this automation's targets`);
+    // the definition (never the content) says which tasks it may touch; a call to an address touches no task, and
+    // where it goes is fixed in the definition (models/AutomationSteps.js)
+    if (!action.withoutTask && !payload.task) throw new Model.AutomationError('NO_TARGET', 'No task to act on');
+    if (!action.withoutTask && !Model.targetAllowed(definition.targets, payload.task)) throw new Model.AutomationError('NOT_A_TARGET', `Task ${payload.task} isn't one of this automation's targets`);
     intent = { key, runId: run.id, step: index, type: payload.type, payload, payloadHash: hash, createdAt: intent?.createdAt || now(), retries: intent?.retries || 0 };
     if (run.test) { record({ state: IntentState.SIMULATED, result: { simulated: true, payload } }); return { simulated: true, payload }; }
     record({ state: IntentState.PENDING });
@@ -475,7 +476,7 @@ function createAutomationService({ storage, ai, context, contextIdOf = (task) =>
   function preview(automationId, inputs, { event = null } = {}) {
     const definition = get(automationId);
     const clean = Model.cleanInputs(definition, inputs);
-    const run = { id: '(preview)', inputs: clean, event, answer: { summary: '(the assistant\'s summary)', comment: '(the assistant\'s suggested comment)', points: [] } };
+    const run = { id: '(preview)', inputs: clean, event, answer: { summary: '(the assistant\'s summary)', comment: '(the assistant\'s suggested comment)', points: [] }, response: { status: 200, body: '(the API\'s reply)' } };
     const conditions = Model.checkConditions(definition.conditions, { input: clean, event: event?.data || {} });
     let recipient = null, blockedBy = null;
     try { recipient = ai.explain(definition.ai.activity, { taskId: firstTask(run, definition), choice: choiceOf(definition), data: dataOf(definition) }); } catch (error) { blockedBy = error.message; }

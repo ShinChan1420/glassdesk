@@ -6,19 +6,22 @@ import { useState } from 'react';
 import { classNames, icons } from '../models/core';
 
 const MAX_STEPS = 8; // models/Automation.js
-const ICON = { ask: icons.spark, notify: icons.bell, 'task.comment': icons.pencil, 'task.move': icons.forward, 'handoff.start': icons.swap };
-const FIELD = { ask: ['instructions', 'What should the assistant do?'], notify: ['text', 'Notification text, e.g. {answer.summary}'], 'task.comment': ['text', 'Comment, e.g. {answer.comment}'], 'task.move': ['to', 'Column or status'] };
+const ICON = { ask: icons.spark, notify: icons.bell, 'task.comment': icons.pencil, 'task.move': icons.forward, 'handoff.start': icons.swap, webhook: icons.link, http: icons.externalLink };
+const FIELD = { webhook: ['url', 'https://hooks.example.com/…'], http: ['url', 'https://api.example.com/…'], ask: ['instructions', 'What should the assistant do?'], notify: ['text', 'Notification text, e.g. {answer.summary}'], 'task.comment': ['text', 'Comment, e.g. {answer.comment}'], 'task.move': ['to', 'Column or status'] };
 const NEW_STEP = {
   ask: { type: 'ask', instructions: '' }, notify: { type: 'notify', text: '{answer.summary}' },
   'task.comment': { type: 'task.comment', task: 'task', text: '{answer.comment}' }, 'task.move': { type: 'task.move', task: 'task', to: '' },
   'handoff.start': { type: 'handoff.start', task: 'task', stage: 'plan' },
+  webhook: { type: 'webhook', url: '', body: '{"text": "{answer.summary}"}', confirm: true },
+  http: { type: 'http', method: 'GET', url: '', headers: [], body: '', confirm: true },
 };
 const DRAG_TYPE = 'application/x-workmate-step';
 const AI_NAME = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot' };
 
 // does this step wait for you? (the same rule as models/AutomationSteps.js)
-const waits = (draft, meta, step) => (step.type === 'handoff.start' && step.stage === 'implement') || draft.approval === 'always' || (draft.approval !== 'none' && !!meta.steps[step.type]?.external);
-const brief = (step) => (step.type === 'handoff.start' ? `${step.stage || '?'} stage` : String(step[FIELD[step.type]?.[0]] || '').trim() || 'Not filled in yet');
+const waits = (draft, meta, step) => (step.type === 'handoff.start' && step.stage === 'implement') || draft.approval === 'always'
+  || (draft.approval !== 'none' && (meta.steps[step.type]?.api ? step.confirm !== false : !!meta.steps[step.type]?.external));
+const brief = (step) => (step.type === 'handoff.start' ? `${step.stage || '?'} stage` : step.type === 'http' && step.url ? `${step.method || 'GET'} ${step.url}` : String(step[FIELD[step.type]?.[0]] || '').trim() || 'Not filled in yet');
 
 export function StepsFlow({ draft, meta, set }) {
   const [selected, setSelected] = useState(null);
@@ -88,13 +91,13 @@ export function StepsFlow({ draft, meta, set }) {
         <b>Limits</b><p>At most {draft.limits.maxRunsPerHour} runs an hour, {draft.limits.timeoutMinutes} minutes each. Tasks it may change: {(draft.targets || []).length ? draft.targets.join(', ') : 'any task you give it (only for automations just you start)'}.</p>
       </Node>
     </div>
-    {selected !== null && steps[selected] && <StepFields step={steps[selected]} index={selected} meta={meta} change={(patch) => change(selected, patch)} remove={() => remove(selected)} close={() => setSelected(null)}
+    {selected !== null && steps[selected] && <StepFields step={steps[selected]} index={selected} meta={meta} change={(patch) => change(selected, patch)} remove={() => remove(selected)} close={() => setSelected(null)} draft={draft}
       earlier={selected > 0 ? () => move(selected, selected - 1) : null} later={selected < steps.length - 1 ? () => move(selected, selected + 2) : null} />}
   </>;
 }
 
 // the fields of the step you clicked
-function StepFields({ step, index, meta, change, remove, close, earlier, later }) {
+function StepFields({ step, index, meta, change, remove, close, earlier, later, draft }) {
   const [field, placeholder] = FIELD[step.type] || [];
   return <div className="ctx-box flow-edit">
     <div className="row"><b>Step {index + 1}</b>
@@ -106,10 +109,40 @@ function StepFields({ step, index, meta, change, remove, close, earlier, later }
       <button className="btn tiny ghost" onClick={remove}>Remove</button><button className="btn tiny ghost" onClick={close}>Done</button></div>
     {step.type === 'handoff.start'
       ? <select aria-label="Stage" className="field" value={step.stage || ''} onChange={(changeEvent) => change({ stage: changeEvent.target.value })}><option value="">stage…</option>{['plan', 'implement', 'review'].map((stage) => <option key={stage} value={stage}>{stage}</option>)}</select>
-      : field && (step.type === 'ask' || step.type === 'task.comment'
+      : field && !meta.steps[step.type]?.api && (step.type === 'ask' || step.type === 'task.comment'
         ? <textarea aria-label={placeholder || field} className="field" rows={3} value={step[field] || ''} placeholder={placeholder} onChange={(changeEvent) => change({ [field]: changeEvent.target.value })} />
         : <input aria-label={placeholder || field} className="field" value={step[field] || ''} placeholder={placeholder} onChange={(changeEvent) => change({ [field]: changeEvent.target.value })} />)}
+    {meta.steps[step.type]?.api && <ApiFields step={step} change={change} draft={draft} />}
     {['task.comment', 'task.move', 'handoff.start'].includes(step.type) && <label className="lbl inline">Which task input<input className="field" value={step.task || 'task'} onChange={(changeEvent) => change({ task: changeEvent.target.value })} /></label>}
-    {meta.steps[step.type]?.external && <span className="chip orange">changes {step.type === 'task.move' ? 'the task' : 'Asana or Jira'}</span>}
+    {meta.steps[step.type]?.external && !meta.steps[step.type]?.api && <span className="chip orange">changes {step.type === 'task.move' ? 'the task' : 'Asana or Jira'}</span>}
+  </div>;
+}
+
+// A call to an address you typed: where it goes, how, what it sends, and whether it waits for you each time.
+// The checks (the site is fixed, keys only by name in a header, JSON bodies) are models/AutomationSteps.js.
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+function ApiFields({ step, change, draft }) {
+  const webhook = step.type === 'webhook', headers = step.headers || [];
+  const hasBody = webhook || !['GET', 'DELETE'].includes(step.method || 'GET');
+  const setHeader = (index, patch) => change({ headers: headers.map((header, position) => (position === index ? { ...header, ...patch } : header)) });
+  const decided = draft.approval === 'always' ? 'Every step of this automation waits for you (Approval, above).' : draft.approval === 'none' ? 'Nothing in this automation waits for you (Approval, above).' : null;
+  return <div className="api-fields">
+    <div className="rule-line"><span className="rule-label">Address</span>
+      {!webhook && <select aria-label="Method" className="field" value={step.method || 'GET'} onChange={(changeEvent) => change({ method: changeEvent.target.value })}>{METHODS.map((method) => <option key={method}>{method}</option>)}</select>}
+      <input aria-label="Address" className="field api-url" value={step.url || ''} placeholder={webhook ? 'https://hooks.example.com/…' : 'https://api.example.com/items/{input.id}'} spellCheck="false" onChange={(changeEvent) => change({ url: changeEvent.target.value })} /></div>
+    <p className="fcard-note">The site is fixed: {'{…}'} values can fill the path and query only. https://, or http:// to this computer.</p>
+    {!webhook && <div className="api-headers"><span className="rule-label">Headers</span>
+      {headers.map((header, index) => <div key={index} className="row cond">
+        <input aria-label={`Header ${index + 1} name`} className="field" value={header.name} placeholder="Authorization" spellCheck="false" onChange={(changeEvent) => setHeader(index, { name: changeEvent.target.value })} />
+        <input aria-label={`Header ${index + 1} value`} className="field" value={header.value} placeholder="Bearer {secret.MY_KEY}" spellCheck="false" onChange={(changeEvent) => setHeader(index, { value: changeEvent.target.value })} />
+        <button className="btn tiny ghost" aria-label={`Remove header ${index + 1}`} title="Remove this header" onClick={() => change({ headers: headers.filter((_header, position) => position !== index) })}>×</button></div>)}
+      <div><button className="btn tiny ghost" disabled={headers.length >= 10} onClick={() => change({ headers: [...headers, { name: '', value: '' }] })}>Add header</button></div>
+      <p className="fcard-note">Put a key in as {'{secret.NAME}'}: save it under Keys for API steps, at the bottom of this page. It's added only when the call is sent, never shown in approvals or the run history.</p></div>}
+    {hasBody && <label className="api-body"><span className="rule-label">Body (JSON)</span>
+      <textarea className="field mono" rows={4} value={step.body || ''} placeholder={'{"text": "{answer.summary}"}'} spellCheck="false" onChange={(changeEvent) => change({ body: changeEvent.target.value })} /></label>}
+    {!webhook && <p className="fcard-note">Its reply is {'{response.status}'} and {'{response.body.…}'} for the steps after it.</p>}
+    <label className="check fcard-check"><input type="checkbox" checked={step.confirm !== false} disabled={!!decided} onChange={(changeEvent) => change({ confirm: changeEvent.target.checked })} />
+      Ask me before each call, showing exactly what it sends</label>
+    {decided && <p className="fcard-note">{decided}</p>}
   </div>;
 }

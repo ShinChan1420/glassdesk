@@ -10,6 +10,10 @@
 //       TaskCommentStep      a comment on the task (another service: waits for you by default)
 //       TaskMoveStep         moves the task to a column or status (another service)
 //       HandoffStartStep     starts a handoff stage (terminal work for implement: always waits for you)
+//     ApiStep                abstract: a call to an address you typed (another service, so external)
+//       WebhookStep          POSTs JSON to a webhook (Slack, Teams, Zapier, n8n…); nothing comes back
+//       ApiCallStep          calls an API with a method, headers and a body; its reply is {response.status} and
+//                            {response.body.…} for the steps after it
 //
 // The engine hands each method a context:
 //   payload(ctx)  ctx: { run, definition, step, index, values, fill, task() (the step's), firstTask() (the automation's),
@@ -19,6 +23,36 @@ const Text = require('../util/Text');
 const { StepStatus } = require('../../../ui/models/statuses');
 
 const HANDOFF_STAGES = ['plan', 'implement', 'review'];
+
+// ---------- calls to an address you typed ----------
+// The site (scheme, host and port) is fixed in the definition: placeholders may fill the path and query only, so
+// nothing an email or an assistant writes can send a call somewhere else. HTTPS, or plain HTTP to this computer.
+// API keys live in Settings → Automations → Keys for API steps and are named in a header as {secret.NAME}: the
+// payload (what you approve, what the run history keeps) holds the name, never the key; it's filled in when sent.
+const API_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const RUN_VALUE = /\{(answer|input|event|run|response)\.[\w.]{1,40}\}/g;
+const SECRET = /\{secret\.([A-Za-z0-9_]{1,40})\}/g;
+const HEADER_NAME = /^[A-Za-z0-9-]{1,60}$/;
+const FORBIDDEN_HEADERS = new Set(['host', 'content-length', 'connection', 'transfer-encoding']);
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const MAX_HEADERS = 10;
+// content other people wrote, which the call would carry: marked for you to read with care before approving
+const OUTSIDE = /\{(answer|event|response)\./;
+
+function siteOf(template) {
+  const match = /^(https?):\/\/([^/?#{}\s]+)(.*)$/i.exec(String(template || '').trim());
+  if (!match) return null;
+  try {
+    const url = new URL(`${match[1]}://${match[2]}`);
+    if (url.username || url.password) return null;
+    if (url.protocol === 'http:' && !LOCAL_HOSTS.has(url.hostname)) return null;
+    return { origin: url.origin, rest: match[3] };
+  } catch { return null; }
+}
+// a value as it goes into the path or query
+const fillUrl = (rest, values, fill) => rest.replace(RUN_VALUE, (placeholder) => encodeURIComponent(fill(placeholder, values)));
+// a value as it goes inside a JSON string: escaped, so it can't end the string or add fields
+const fillJson = (template, values, fill) => template.replace(RUN_VALUE, (placeholder) => JSON.stringify(fill(placeholder, values)).slice(1, -1));
 
 class AutomationStep {
   constructor() { if (new.target === AutomationStep) throw new TypeError('AutomationStep is abstract: extend it'); }
@@ -131,6 +165,82 @@ class HandoffStartStep extends WriteStep {
   needsApproval(definition, step) { return step.stage === 'implement' || super.needsApproval(definition, step); }
 }
 
-const STEPS = Object.freeze(Object.fromEntries([new AskStep(), new NotifyStep(), new TaskCommentStep(), new TaskMoveStep(), new HandoffStartStep()].map((step) => [step.type, step])));
+class ApiStep extends AutomationStep {
+  constructor() { super(); if (new.target === ApiStep) throw new TypeError('ApiStep is abstract: extend it'); }
+  get external() { return true; }
+  get acts() { return false; } // it touches no task; where it goes is fixed in the definition
+  // you decide per step ("Ask me before each call", on unless you turn it off); the automation's own setting
+  // (every step waits, or nothing waits) still wins
+  needsApproval(definition, step) {
+    if (definition.approval === 'always') return true;
+    if (definition.approval === 'none') return false;
+    return step.confirm !== false;
+  }
+  describe() { return { ...super.describe(), api: true }; }
+  urlField(step, where, problems) {
+    const url = Text.clip(step.url, 2000).trim();
+    if (!url) problems.push(`${where}: type the address to call`);
+    else if (!siteOf(url)) problems.push(`${where}: the address must start with https:// and a site, with no {…} before the first "/" (plain http only to localhost)`);
+    return url;
+  }
+  bodyField(step, where, problems) {
+    const body = Text.clip(step.body, 8000).trim();
+    if (body) { try { JSON.parse(body.replace(RUN_VALUE, 'x').replace(SECRET, 'x')); } catch { problems.push(`${where}: the body must be JSON; put {…} values inside quotes, e.g. {"text": "{answer.summary}"}`); } }
+    if (SECRET.test(body)) problems.push(`${where}: keys ({secret.…}) go in a header, not the body`);
+    SECRET.lastIndex = 0;
+    return body;
+  }
+  callPayload({ run, step, index, values, fill }, method, headers) {
+    const site = siteOf(step.url);
+    const usesOutside = OUTSIDE.test(`${step.url}${step.body || ''}`);
+    return {
+      step: index, type: this.type, method, url: site ? site.origin + fillUrl(site.rest, values, fill) : '', headers,
+      ...(step.body ? { body: fillJson(step.body, values, fill) } : {}),
+      ...(usesOutside && (run.answer || run.event || run.response) ? { untrusted: 'filled in from content other people wrote (an email, an assistant\'s answer or an API\'s reply)' } : {}),
+    };
+  }
+}
 
-module.exports = { STEPS, HANDOFF_STAGES, AutomationStep, AskStep, NotifyStep, WriteStep, TaskCommentStep, TaskMoveStep, HandoffStartStep };
+class WebhookStep extends ApiStep {
+  get type() { return 'webhook'; }
+  get label() { return 'Send to a webhook'; }
+  fields(step, where, problems) {
+    const body = this.bodyField({ body: step.body ?? '{"text": "{answer.summary}"}' }, where, problems);
+    if (!body) problems.push(`${where}: write what to send, e.g. {"text": "{answer.summary}"}`);
+    return { url: this.urlField(step, where, problems), body, confirm: step.confirm !== false };
+  }
+  payload(ctx) { return this.callPayload(ctx, 'POST', []); }
+  async run({ payload, engine }) {
+    const result = await engine.perform(payload);
+    return { status: result.simulated ? StepStatus.SIMULATED : StepStatus.DONE, output: result.simulated ? result : { status: result.status } };
+  }
+}
+
+class ApiCallStep extends ApiStep {
+  get type() { return 'http'; }
+  get label() { return 'Call an API'; }
+  fields(step, where, problems) {
+    const method = API_METHODS.includes(String(step.method || '').toUpperCase()) ? String(step.method).toUpperCase() : 'GET';
+    const headers = (Array.isArray(step.headers) ? step.headers : []).slice(0, MAX_HEADERS).map((header, position) => {
+      const name = Text.clip(header?.name, 60).trim(), value = Text.clip(header?.value, 2000).trim();
+      if (!name && !value) return null;
+      if (!HEADER_NAME.test(name) || FORBIDDEN_HEADERS.has(name.toLowerCase())) problems.push(`${where}: header ${position + 1} needs a name of letters, digits and dashes (not Host or Content-Length)`);
+      // a header carries text you typed and {secret.NAME} only: nothing from the run, so no content can set it
+      if (RUN_VALUE.test(value)) problems.push(`${where}: header "${name}" can use {secret.NAME} but no {answer.…}, {input.…} or {event.…}`);
+      RUN_VALUE.lastIndex = 0;
+      return { name, value };
+    }).filter(Boolean);
+    const body = method === 'GET' || method === 'DELETE' ? '' : this.bodyField(step, where, problems);
+    return { method, url: this.urlField(step, where, problems), headers, ...(body ? { body } : {}), confirm: step.confirm !== false };
+  }
+  payload(ctx) { return this.callPayload(ctx, ctx.step.method || 'GET', ctx.step.headers || []); }
+  async run({ payload, engine }) {
+    const result = await engine.perform(payload);
+    if (result.simulated) return { status: StepStatus.SIMULATED, output: result, response: { status: 0, body: '(test: the call was not sent)' } };
+    return { status: StepStatus.DONE, output: { status: result.status, body: result.body }, response: { status: result.status, body: result.body } };
+  }
+}
+
+const STEPS = Object.freeze(Object.fromEntries([new AskStep(), new NotifyStep(), new TaskCommentStep(), new TaskMoveStep(), new HandoffStartStep(), new WebhookStep(), new ApiCallStep()].map((step) => [step.type, step])));
+
+module.exports = { STEPS, HANDOFF_STAGES, API_METHODS, SECRET, siteOf, AutomationStep, AskStep, NotifyStep, WriteStep, TaskCommentStep, TaskMoveStep, HandoffStartStep, ApiStep, WebhookStep, ApiCallStep };

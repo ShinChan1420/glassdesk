@@ -118,6 +118,9 @@ contextBridge.exposeInMainWorld('api', {
   automationKeys: call('automation:keys'),
   automationKeyCreate: call('automation:keyCreate'), // (name, [automationIds]) -> { token (shown once), credential }
   automationKeyRevoke: call('automation:keyRevoke'),
+  automationSecrets: call('automation:secrets'), // -> [{ name, savedAt }]: the keys themselves never come to the window
+  automationSecretSet: call('automation:secretSet'), // (name, value) -> the list
+  automationSecretRemove: call('automation:secretRemove'),
   automationFollowers: call('automation:followers'),
   automationStartAfter: call('automation:startAfter'), // (runId, automationId): you hand a finished run's task to another automation
   automationRetry: call('automation:retry'),

@@ -2,7 +2,7 @@
 // (with model, fallbacks and when it runs), and what each one may see and do. main.js checks every choice again.
 import { useState } from 'react';
 import { state, api, render, toast, errorText, isCancelledSignIn, Copy, BusyButton, SignInButton, WaitButton, classNames, icons, openLink, hasKind, tasksOn } from '../models/core';
-import { Card } from './shared';
+import { Card, FoldCard, FoldListHead, useFolds } from './shared';
 import { useLoad, useDraft } from '../models/hooks';
 
 const IS_WINDOWS = typeof api.platform !== 'string' || api.platform === 'win32';
@@ -118,6 +118,8 @@ const handoffSettings = () => (handoffSettingsRequest ||= api.handoffRules().fin
 // need tasks, code review needs a code host
 const ACTIVITY_NEEDS = { triage: 'email', planning: 'tasks', implementation: 'tasks', review: 'code' };
 const activityAvailable = (activity) => !ACTIVITY_NEEDS[activity] || hasKind(ACTIVITY_NEEDS[activity]);
+// an activity that can't run yet says what it needs and where to set it up: [what, settings tab, button]
+const NEEDS_TEXT = { email: ['Connect a mail account', 'email', 'Set up email'], tasks: ['Connect Asana or Jira', 'tasks', 'Set up tasks'], code: ['Connect GitHub, Bitbucket or Azure DevOps', 'code', 'Set up code'] };
 
 // assistants resting right now: out of usage (until the limit resets) or after a failure
 function Resting() {
@@ -131,36 +133,49 @@ function Resting() {
 export function AiRouting() {
   const saved = ai().routing;
   const [draft, setDraft, dirty] = useDraft(saved);
+  const folds = useFolds();
   if (!connected().length) return null;
   const change = (activity, patch) => setDraft({ ...draft, activities: { ...draft.activities, [activity]: { ...(draft.activities[activity] || blankSetting(activity)), ...patch } } });
+  const activities = Object.entries(ai().activities);
+  const available = activities.filter(([activity]) => activityAvailable(activity)), unavailable = activities.filter(([activity]) => !activityAvailable(activity));
   return <Card badge={icons.swap} badgeClassName="ai" title="Routing" subtitle="Which assistant handles each activity, with which model, and who takes over if it fails">
     <p className="hint">A fallback is only ever one you list here, and only if it's allowed to see that activity's data below. An assistant that fails rests for 10 minutes; one that runs out of usage rests until its limit resets (as its own message says, else an hour). Every result says which assistant and model produced it, and why.</p>
-    <div className="route">
-      <span className="head">Activity</span><span className="head">Assistant</span><span className="head">Model</span><span className="head">Runs</span>
-      {Object.entries(ai().activities).filter(([activity]) => activityAvailable(activity)).map(([activity, meta]) => {
-        const setting = draft.activities[activity] || blankSetting(activity);
-        const usable = connected().filter((provider) => meta.needs !== 'terminal' || ai().providers[provider].capabilities.terminal);
-        const fallbackChoices = usable.filter((provider) => provider !== setting.provider && !setting.fallbacks.some((fallback) => fallback.provider === provider));
-        return [
-          <span key={`${activity}-l`}><b>{meta.label}</b><br /><span className="muted small">{meta.needs === 'terminal' ? 'Opens in a terminal' : 'Answers in the app'} · sees {meta.data.join(' and ')}</span></span>,
-          <select aria-label={`${meta.label}: assistant`} key={`${activity}-p`} className="field" value={setting.provider} onChange={(changeEvent) => change(activity, { provider: changeEvent.target.value, model: '' })}>
-            <option value="">Off</option>{usable.map((provider) => <option key={provider} value={provider}>{NAME[provider]}</option>)}</select>,
-          <ModelField key={`${activity}-m`} id={`route-${activity}`} provider={setting.provider} value={setting.model} onChange={(model) => change(activity, { model })} />,
-          meta.modes.length > 1 ? <select aria-label={`${meta.label}: when it runs`} key={`${activity}-r`} className="field" value={setting.mode} onChange={(changeEvent) => change(activity, { mode: changeEvent.target.value })}>
-            <option value="auto">Automatically</option><option value="on-demand">When I ask</option></select> : <span key={`${activity}-r`} className="muted">When I ask</span>,
-          <span key={`${activity}-f`} />,
-          <div key={`${activity}-fb`} className="fallbacks">
-            {setting.provider && <>Then try:{setting.fallbacks.length ? setting.fallbacks.map((fallback, index) => <span key={fallback.provider} className="chip gray">{index + 1}. {NAME[fallback.provider]}{fallback.model ? ` (${fallback.model})` : ''}
-              <button aria-label={`Remove ${NAME[fallback.provider]}`} onClick={() => change(activity, { fallbacks: setting.fallbacks.filter((other) => other !== fallback) })}>×</button></span>) : <span className="muted">nobody</span>}
-              {fallbackChoices.length > 0 && <select aria-label={`${meta.label}: add a fallback assistant`} className="field" style={{ width: 'auto' }} value="" onChange={(changeEvent) => change(activity, { fallbacks: [...setting.fallbacks, { provider: changeEvent.target.value, model: '' }] })}>
-                <option value="">Add fallback…</option>{fallbackChoices.map((provider) => <option key={provider} value={provider}>{NAME[provider]}</option>)}</select>}
-              {usable.length > 1 && <label className="check" title="Only when every assistant listed here is out of usage; never for other failures">
-                <input type="checkbox" checked={setting.whenOut === 'any'} onChange={(changeEvent) => change(activity, { whenOut: changeEvent.target.checked ? 'any' : 'stop' })} />
-                if they're all out of usage, any other connected assistant allowed to see this data</label>}</>}
-          </div>,
-        ];
-      })}
-    </div>
+    <FoldListHead title="Activities" ids={available.map(([activity]) => activity)} folds={folds} />
+    {available.map(([activity, meta]) => {
+      const setting = draft.activities[activity] || blankSetting(activity);
+      const usable = connected().filter((provider) => meta.needs !== 'terminal' || ai().providers[provider].capabilities.terminal);
+      const fallbackChoices = usable.filter((provider) => provider !== setting.provider && !setting.fallbacks.some((fallback) => fallback.provider === provider));
+      const runs = meta.modes.length > 1 && setting.mode === 'auto' ? 'runs automatically' : 'when you ask';
+      const then = setting.fallbacks.length ? `then ${setting.fallbacks.map((fallback) => NAME[fallback.provider]).join(', ')}` : 'no fallback';
+      return <FoldCard key={activity} id={activity} folds={folds} off={!setting.provider} title={meta.label}
+        summary={setting.provider ? `${setting.model || 'Default model'} · ${runs} · ${then}` : 'Off: nothing runs for this'}
+        aside={<span className={classNames('chip', setting.provider ? 'purple' : 'gray')}>{setting.provider ? <>{icons.spark}{NAME[setting.provider]}</> : 'Off'}</span>}>
+        <p className="fcard-note">{meta.needs === 'terminal' ? 'Opens in a terminal' : 'Answers in the app'} · sees {meta.data.join(' and ')}</p>
+        <div className="rule-line"><span className="rule-label">Assistant</span>
+          <select aria-label={`${meta.label}: assistant`} className="field" value={setting.provider} onChange={(changeEvent) => change(activity, { provider: changeEvent.target.value, model: '' })}>
+            <option value="">Off</option>{usable.map((provider) => <option key={provider} value={provider}>{NAME[provider]}</option>)}</select></div>
+        {setting.provider && <>
+          <div className="rule-line"><span className="rule-label">Model</span>
+            <ModelField id={`route-${activity}`} provider={setting.provider} value={setting.model} onChange={(model) => change(activity, { model })} /></div>
+          <div className="rule-line"><span className="rule-label">Runs</span>
+            {meta.modes.length > 1 ? <select aria-label={`${meta.label}: when it runs`} className="field" value={setting.mode} onChange={(changeEvent) => change(activity, { mode: changeEvent.target.value })}>
+              <option value="auto">Automatically</option><option value="on-demand">When I ask</option></select> : <span className="rule-note">When you ask (the only way this one runs)</span>}</div>
+          <div className="rule-line"><span className="rule-label">If it fails</span>
+            {setting.fallbacks.map((fallback, index) => <span key={fallback.provider} className="chip gray">{index + 1}. {NAME[fallback.provider]}{fallback.model ? ` (${fallback.model})` : ''}
+              <button className="chip-x" aria-label={`Remove ${NAME[fallback.provider]}`} onClick={() => change(activity, { fallbacks: setting.fallbacks.filter((other) => other !== fallback) })}>×</button></span>)}
+            {fallbackChoices.length > 0 ? <select aria-label={`${meta.label}: add a fallback assistant`} className="field" value="" onChange={(changeEvent) => change(activity, { fallbacks: [...setting.fallbacks, { provider: changeEvent.target.value, model: '' }] })}>
+              <option value="">{setting.fallbacks.length ? 'Then try…' : 'Try another assistant…'}</option>{fallbackChoices.map((provider) => <option key={provider} value={provider}>{NAME[provider]}</option>)}</select>
+              : !setting.fallbacks.length && <span className="rule-note">No other assistant can do this</span>}</div>
+          {usable.length > 1 && <label className="check fcard-check" title="Only when every assistant listed here is out of usage; never for other failures">
+            <input type="checkbox" checked={setting.whenOut === 'any'} onChange={(changeEvent) => change(activity, { whenOut: changeEvent.target.checked ? 'any' : 'stop' })} />
+            When they're all out of usage, use any other connected assistant allowed to see this data</label>}
+        </>}
+      </FoldCard>;
+    })}
+    {unavailable.map(([activity, meta]) => <div key={activity} className="fcard unavailable">
+      <div className="fcard-top"><span className="fcard-toggle as-static"><span className="fcard-text"><span className="fcard-name">{meta.label}</span>
+        <span className="fcard-sum">{NEEDS_TEXT[ACTIVITY_NEEDS[activity]][0]} first</span></span>
+        <button className="btn tiny" onClick={() => { state.setupTab = NEEDS_TEXT[ACTIVITY_NEEDS[activity]][1]; render(); }}>{NEEDS_TEXT[ACTIVITY_NEEDS[activity]][2]}</button></span></div></div>)}
     {ai().problems?.length > 0 && <ul className="problems">{ai().problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
     <Resting />
     <div className="row end">

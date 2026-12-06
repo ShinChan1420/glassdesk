@@ -50,6 +50,9 @@ class ConfigStore {
   // local API keys: { id, name, hash, automations, createdAt, revokedAt, lastUsedAt } (the secret itself is never kept)
   apiCredentials() { return (this.automationSettings().credentials ||= []); }
   credential(id) { return this.apiCredentials().find((credential) => credential.id === id); }
+  // keys for API steps: { NAME: { value (encrypted), savedAt } }. The window only ever sees the names.
+  apiSecrets() { return (this.automationSettings().apiSecrets ||= {}); }
+  apiSecret(name) { const saved = this.apiSecrets()[name]; return saved ? this.decrypt(saved.value) : undefined; }
 }
 
 module.exports = ConfigStore;

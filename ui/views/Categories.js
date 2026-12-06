@@ -7,7 +7,7 @@ import { state, shownAddress, BusyButton, classNames, hasKind, icons } from '../
 import { useDraft } from '../models/hooks';
 import { heads } from '../controllers/data';
 import { categorySetup, saveCategories, suggestCategories, answerQuestion, applyProposal, discardProposal } from '../controllers/categories';
-import { Card } from './shared';
+import { Card, FoldCard, FoldListHead, useFolds } from './shared';
 
 const newRule = (category) => ({ id: `rule-${Date.now().toString(36)}`, name: '', enabled: true, when: [{ field: 'from', op: 'is', value: '' }], category, alsoIn: [] });
 const describe = (condition) => `${Categories.FIELDS[condition.field]} ${Categories.OPS[condition.op]} ${condition.field === 'label' ? Categories.LABELS[condition.value] || condition.value : condition.value}`;
@@ -19,6 +19,7 @@ export function MailCategories() {
   const changeCategory = (index, patch) => setDraft({ ...draft, categories: draft.categories.map((category, position) => (position === index ? { ...category, ...patch } : category)) });
   const removeCategory = (id) => setDraft({ ...draft, categories: draft.categories.filter((category) => category.id !== id), rules: draft.rules.filter((rule) => rule.category !== id) });
   const changeRule = (index, patch) => setDraft({ ...draft, rules: draft.rules.map((rule, position) => (position === index ? { ...rule, ...patch } : rule)) });
+  const folds = useFolds();
   const moveRule = (index, step) => { const rules = [...draft.rules]; [rules[index], rules[index + step]] = [rules[index + step], rules[index]]; setDraft({ ...draft, rules }); };
   return <Card badge={icons.list} badgeClassName="g" title="Categories" subtitle="Every email goes to one category: Focus, Main and Ad to start, or your own">
     <p className="hint">Rules run top to bottom and the first one that matches decides. Mail no rule matches goes where the AI's reading puts it (when that's on), else to the default category. An email shows in a second category only when its rule says <i>also show in</i>.</p>
@@ -35,19 +36,14 @@ export function MailCategories() {
     </div>)}
     <div className="row"><button className="btn tiny ghost" disabled={draft.categories.length >= Categories.MAX_CATEGORIES} onClick={() => setDraft({ ...draft, categories: [...draft.categories, { id: `c-${Date.now().toString(36)}`, name: 'New category', description: '' }] })}>Add category</button></div>
 
-    <div className="sub">Rules</div>
-    {draft.rules.map((rule, index) => <div key={rule.id} className={classNames('ctx-box', 'rule', !rule.enabled && 'off')}>
-      <div className="row rule-head">
-        <label className="check"><input type="checkbox" checked={rule.enabled} aria-label={`Use rule ${index + 1}`} title="On: this rule is used" onChange={(changeEvent) => changeRule(index, { enabled: changeEvent.target.checked })} />{index + 1}.</label>
-        <input aria-label="Rule name" className="field" value={rule.name} placeholder="Name, e.g. Newsletters go to Ad" onChange={(changeEvent) => changeRule(index, { name: changeEvent.target.value })} />
-        <button className="btn tiny ghost" disabled={!index} onClick={() => moveRule(index, -1)} title="Move earlier" aria-label={`Move rule ${index + 1} earlier`}>↑</button>
-        <button className="btn tiny ghost" disabled={index === draft.rules.length - 1} onClick={() => moveRule(index, 1)} title="Move later" aria-label={`Move rule ${index + 1} later`}>↓</button>
-        <button className="btn tiny ghost" onClick={() => setDraft({ ...draft, rules: draft.rules.filter((_rule, position) => position !== index) })}>Remove</button></div>
-      <span className="rule-label">When all of these hold:</span>
-      {rule.when.map((condition, conditionIndex) => <Condition key={conditionIndex} condition={condition}
-        onChange={(patch) => changeRule(index, { when: rule.when.map((existing, position) => (position === conditionIndex ? { ...existing, ...patch } : existing)) })}
-        onRemove={rule.when.length > 1 ? () => changeRule(index, { when: rule.when.filter((_condition, position) => position !== conditionIndex) }) : null} />)}
-      <div className="row"><button className="btn tiny ghost" onClick={() => changeRule(index, { when: [...rule.when, { field: 'subject', op: 'contains', value: '' }] })}>And…</button></div>
+    <FoldListHead title="Rules" ids={draft.rules.map((rule) => rule.id)} folds={folds} />
+    {draft.rules.map((rule, index) => <RuleCard key={rule.id} rule={rule} index={index} count={draft.rules.length} kind="rule" folds={folds}
+      goesTo={<span className="chip gray">{icons.forward}{nameOf(rule.category)}{rule.alsoIn.length ? ` + ${rule.alsoIn.map(nameOf).join(', ')}` : ''}</span>}
+      onEnable={(enabled) => changeRule(index, { enabled })} onMove={(step) => moveRule(index, step)}
+      onRemove={() => setDraft({ ...draft, rules: draft.rules.filter((_rule, position) => position !== index) })}>
+      <label className="fcard-field"><span className="rule-label">Name</span>
+        <input className="field" value={rule.name} placeholder="e.g. Newsletters go to Ad" onChange={(changeEvent) => changeRule(index, { name: changeEvent.target.value })} /></label>
+      <Conditions when={rule.when} onChange={(when) => changeRule(index, { when })} />
       <div className="rule-line"><span className="rule-label">Put it in</span>
         <select aria-label="Category" className="field" value={rule.category} onChange={(changeEvent) => changeRule(index, { category: changeEvent.target.value, alsoIn: rule.alsoIn.filter((id) => id !== changeEvent.target.value) })}>
           {draft.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
@@ -55,8 +51,8 @@ export function MailCategories() {
         {draft.categories.filter((category) => category.id !== rule.category).map((category) => <label key={category.id} className="check">
           <input type="checkbox" checked={rule.alsoIn.includes(category.id)} onChange={(changeEvent) => changeRule(index, { alsoIn: changeEvent.target.checked ? [...rule.alsoIn, category.id] : rule.alsoIn.filter((id) => id !== category.id) })} />{category.name}</label>)}
         {!rule.alsoIn.length && <span className="rule-note">(none: {nameOf(rule.category)} only)</span>}</div>}
-    </div>)}
-    <div className="row"><button className="btn tiny ghost" disabled={draft.rules.length >= Categories.MAX_RULES} onClick={() => setDraft({ ...draft, rules: [...draft.rules, newRule(draft.defaultCategory)] })}>Add rule</button></div>
+    </RuleCard>)}
+    <div className="row"><button className="btn tiny ghost" disabled={draft.rules.length >= Categories.MAX_RULES} onClick={() => { const rule = newRule(draft.defaultCategory); folds.open(rule.id); setDraft({ ...draft, rules: [...draft.rules, rule] }); }}>Add rule</button></div>
 
     <label className="check"><input type="checkbox" checked={draft.useAi} onChange={(changeEvent) => setDraft({ ...draft, useAi: changeEvent.target.checked })} />When no rule matches, use the AI's reading of the email (it picks one of your categories; rules always come first)</label>
 
@@ -75,27 +71,25 @@ export function MailCategories() {
 function AiReading({ draft, setDraft }) {
   const rules = draft.aiRules || [];
   const change = (index, patch) => setDraft({ ...draft, aiRules: rules.map((rule, position) => (position === index ? { ...rule, ...patch } : rule)) });
+  const folds = useFolds();
   const move = (index, step) => { const next = [...rules]; [next[index], next[index + step]] = [next[index + step], next[index]]; setDraft({ ...draft, aiRules: next }); };
   const noAi = draft.categories.filter((category) => category.noAi).map((category) => category.name);
   return <>
     <div className="sub">What the AI reads and summarises</div>
     <p className="hint" style={{ marginTop: 0 }}>Every email the AI reads costs tokens. These rules run first, top to bottom; then mail in a No AI category ({noAi.length ? noAi.join(', ') : 'none yet'}) is left alone; then your choice below decides. You can always click <i>Analyse</i> on one email yourself.</p>
-    {rules.map((rule, index) => <div key={rule.id} className={classNames('ctx-box', 'rule', !rule.enabled && 'off')}>
-      <div className="row rule-head">
-        <label className="check"><input type="checkbox" checked={rule.enabled} aria-label={`Use AI reading rule ${index + 1}`} title="On: this rule is used" onChange={(changeEvent) => change(index, { enabled: changeEvent.target.checked })} />{index + 1}.</label>
+    {rules.length > 0 && <FoldListHead title="AI reading rules" ids={rules.map((rule) => rule.id)} folds={folds} />}
+    {rules.map((rule, index) => <RuleCard key={rule.id} rule={rule} index={index} count={rules.length} kind="AI reading rule" folds={folds}
+      goesTo={<span className={classNames('chip', rule.action === 'read' ? 'purple' : 'gray')}>{rule.action === 'read' ? <>{icons.spark}Read</> : "Don't read"}</span>}
+      onEnable={(enabled) => change(index, { enabled })} onMove={(step) => move(index, step)}
+      onRemove={() => setDraft({ ...draft, aiRules: rules.filter((_rule, position) => position !== index) })}>
+      <label className="fcard-field"><span className="rule-label">Name</span>
+        <input className="field" value={rule.name} placeholder="e.g. Client mail" onChange={(changeEvent) => change(index, { name: changeEvent.target.value })} /></label>
+      <div className="rule-line"><span className="rule-label">The AI</span>
         <select className="field" value={rule.action} onChange={(changeEvent) => change(index, { action: changeEvent.target.value })} aria-label="What the AI does">
-          <option value="read">Read and summarise</option><option value="skip">Don't read</option></select>
-        <input aria-label="AI reading rule name" className="field" value={rule.name} placeholder="Name, e.g. Client mail" onChange={(changeEvent) => change(index, { name: changeEvent.target.value })} />
-        <button className="btn tiny ghost" disabled={!index} onClick={() => move(index, -1)} title="Move earlier" aria-label={`Move AI reading rule ${index + 1} earlier`}>↑</button>
-        <button className="btn tiny ghost" disabled={index === rules.length - 1} onClick={() => move(index, 1)} title="Move later" aria-label={`Move AI reading rule ${index + 1} later`}>↓</button>
-        <button className="btn tiny ghost" onClick={() => setDraft({ ...draft, aiRules: rules.filter((_rule, position) => position !== index) })}>Remove</button></div>
-      <span className="rule-label">When all of these hold:</span>
-      {rule.when.map((condition, conditionIndex) => <Condition key={conditionIndex} condition={condition}
-        onChange={(patch) => change(index, { when: rule.when.map((existing, position) => (position === conditionIndex ? { ...existing, ...patch } : existing)) })}
-        onRemove={rule.when.length > 1 ? () => change(index, { when: rule.when.filter((_condition, position) => position !== conditionIndex) }) : null} />)}
-      <div className="row"><button className="btn tiny ghost" onClick={() => change(index, { when: [...rule.when, { field: 'subject', op: 'contains', value: '' }] })}>And…</button></div>
-    </div>)}
-    <div className="row"><button className="btn tiny ghost" disabled={rules.length >= Categories.MAX_RULES} onClick={() => setDraft({ ...draft, aiRules: [...rules, { id: `ai-${Date.now().toString(36)}`, name: '', enabled: true, action: 'read', when: [{ field: 'domain', op: 'is', value: '' }] }] })}>Add AI reading rule</button></div>
+          <option value="read">Reads and summarises it</option><option value="skip">Doesn't read it</option></select></div>
+      <Conditions when={rule.when} onChange={(when) => change(index, { when })} />
+    </RuleCard>)}
+    <div className="row"><button className="btn tiny ghost" disabled={rules.length >= Categories.MAX_RULES} onClick={() => { const id = `ai-${Date.now().toString(36)}`; folds.open(id); setDraft({ ...draft, aiRules: [...rules, { id, name: '', enabled: true, action: 'read', when: [{ field: 'domain', op: 'is', value: '' }] }] }); }}>Add AI reading rule</button></div>
     <div className="row"><span className="muted">Everything else</span>
       <label className="check"><input type="radio" name="ai-default" checked={draft.aiDefault !== 'skip'} onChange={() => setDraft({ ...draft, aiDefault: 'read' })} />Read and summarise</label>
       <label className="check"><input type="radio" name="ai-default" checked={draft.aiDefault === 'skip'} onChange={() => setDraft({ ...draft, aiDefault: 'skip' })} />Don't read (only what my rules ask for)</label></div>
@@ -104,6 +98,35 @@ function AiReading({ draft, setDraft }) {
 
 // a condition about tasks only once tasks are connected; about accounts only with more than one
 const fieldAvailable = (field) => (field === 'linked' ? hasKind('tasks') : field === 'account' ? (state.config.accounts || []).length > 1 : true);
+
+// The conditions of one rule, in words: "Mailbox label is Promotions (Gmail) or Other (Outlook) and …"
+const whenInWords = (when) => when.filter((condition) => condition.value || condition.op === 'exists').map(describeShown).join(' and ') || 'No condition yet';
+const describeShown = (condition) => (condition.field === 'linked' ? (condition.value === 'no' ? 'Not linked to a task' : 'Linked to a task')
+  : condition.field === 'account' ? `Account is ${shownAddress(state.config.accounts.find((account) => account.id.toLowerCase() === condition.value)?.email || condition.value)}`
+  : describe(condition));
+
+// One rule, folded to a row that says what it does (on or off, number, name, its conditions in words, where the mail
+// goes); unfolded, the editor, with moving and removing at the bottom
+function RuleCard({ rule, index, count, kind, folds, goesTo, onEnable, onMove, onRemove, children }) {
+  return <FoldCard id={rule.id} folds={folds} off={!rule.enabled} number={index + 1} title={rule.name || `Untitled ${kind}`} summary={whenInWords(rule.when)} aside={goesTo}
+    lead={<input type="checkbox" checked={rule.enabled} aria-label={`Use ${kind} ${index + 1}`} title={rule.enabled ? 'On: this rule is used' : 'Off: this rule is skipped'} onChange={(changeEvent) => onEnable(changeEvent.target.checked)} />}
+    footer={<>
+      <button className="btn tiny ghost" disabled={index === 0} onClick={() => onMove(-1)} aria-label={`Move ${kind} ${index + 1} earlier`}>Move earlier</button>
+      <button className="btn tiny ghost" disabled={index === count - 1} onClick={() => onMove(1)} aria-label={`Move ${kind} ${index + 1} later`}>Move later</button>
+      <button className="btn tiny ghost danger-text" onClick={onRemove}>Remove {kind}</button></>}>
+    {children}
+  </FoldCard>;
+}
+
+// the "When all of these hold" part of a rule
+function Conditions({ when, onChange }) {
+  return <div className="rule-when-block"><span className="rule-label">When all of these hold</span>
+    {when.map((condition, conditionIndex) => <Condition key={conditionIndex} condition={condition}
+      onChange={(patch) => onChange(when.map((existing, position) => (position === conditionIndex ? { ...existing, ...patch } : existing)))}
+      onRemove={when.length > 1 ? () => onChange(when.filter((_condition, position) => position !== conditionIndex)) : null} />)}
+    <div><button className="btn tiny ghost" onClick={() => onChange([...when, { field: 'subject', op: 'contains', value: '' }])}>And…</button></div>
+  </div>;
+}
 
 function Condition({ condition, onChange, onRemove }) {
   const valueField = {

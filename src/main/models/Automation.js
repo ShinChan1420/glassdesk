@@ -72,7 +72,7 @@ const TASK_REF = /^(\d{6,24}|jira:[A-Z][A-Z0-9_]{0,20}-\d{1,9})$/;
 const TARGET = /^(\d{6,24}|jira:[A-Z][A-Z0-9_]{0,20}-(\d{1,9}|\*))$/;
 // may a step touch this task? targets: the definition's list (empty = any)
 const MODEL_NAME = /^[A-Za-z0-9][\w.:/-]{0,79}$/;
-const PLACEHOLDER = /\{(answer|input|event|run)\.([\w.]{1,40})\}/g;
+const PLACEHOLDER = /\{(answer|input|event|run|response)\.([\w.]{1,40})\}/g; // response: the last API call's reply
 
 
 // The definition as it should be when a new one is created: off, manual only, approval for every external write
@@ -194,14 +194,16 @@ class Automation {
         clean.task = Text.clip(step.task || 'task', 31);
         if (!inputNamed(clean.task, 'task') && clean.task !== 'event.task') problems.push(`${where}: needs a task input named "${clean.task}" (or event.task)`);
       }
-      for (const text of [clean.instructions, clean.text, clean.to].filter(Boolean)) {
+      for (const text of [clean.instructions, clean.text, clean.to, clean.url, clean.body].filter(Boolean)) {
         for (const [, root, field] of text.matchAll(PLACEHOLDER)) if (root === 'input' && !inputNamed(field.split('.')[0])) problems.push(`${where}: {input.${field}} isn't one of the inputs`);
       }
       return clean;
     });
     if (!steps.length) problems.push('Add at least one step');
     if (steps.length > MAX_STEPS) problems.push(`Keep it to ${MAX_STEPS} steps`);
-    if (steps.some((step) => step.type !== 'ask' && /\{answer\./.test(`${step.text || ''}${step.to || ''}`)) && !steps.some((step) => step.type === 'ask')) problems.push('{answer.…} needs an "Ask an assistant" step before it');
+    const textOf = (step) => `${step.text || ''}${step.to || ''}${step.url || ''}${step.body || ''}`;
+    if (steps.some((step) => step.type !== 'ask' && /\{answer\./.test(textOf(step))) && !steps.some((step) => step.type === 'ask')) problems.push('{answer.…} needs an "Ask an assistant" step before it');
+    steps.forEach((step, index) => { if (/\{response\./.test(`${textOf(step)}${step.instructions || ''}`) && !steps.slice(0, index).some((earlier) => earlier.type === 'http')) problems.push(`Step ${index + 1}: {response.…} needs a "Call an API" step before it`); });
 
     // Which tasks its writes and handoffs may touch: exact ids (123456789, jira:OPS-12) or a whole Jira project
     // (jira:OPS-*). Empty means any task, which only an automation you start yourself may have.
@@ -281,7 +283,8 @@ class Automation {
     return String(template || '').replace(PLACEHOLDER, (_whole, root, field) => {
       const value = lookup(values[root] || {}, field);
       if (value === undefined || value === null) return '';
-      return Array.isArray(value) ? value.map(String).join('\n') : String(value);
+      const text = (item) => (item && typeof item === 'object' ? JSON.stringify(item) : String(item)); // an API's reply can hold objects
+      return Array.isArray(value) ? value.map(text).join('\n') : text(value);
     });
   }
 

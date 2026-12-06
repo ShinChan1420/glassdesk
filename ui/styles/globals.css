@@ -1051,14 +1051,38 @@ pre.copyable .copy-tag { position: absolute; top: 6px; right: 8px; }
 .acct-btns .confirm-inline { justify-content: flex-end; } .acct-btns .confirm-text { flex-basis: 100%; text-align: right; }
 .seg.mini button { min-height: 24px; } .lv-select { min-height: 24px; }
 
-/* the rule editor (Settings → Email → Categories): labels beside their controls, nothing pushed to the far edge,
-   names and long values wide enough to read, checkboxes on the same line as their text */
-.ctx-box.rule { display: grid; gap: 8px; padding: 12px 14px; }
-.ctx-box.rule .row { margin-top: 0; }
-.ctx-box.rule .check { margin-bottom: 0; }
-.rule-head > .check { font-size: 13px; font-weight: 600; color: var(--text); min-width: 2.4em; }
-.rule-head > .field { flex: 1 1 220px; min-width: 160px; }
-.rule-head > select.field { flex: 0 1 auto; width: auto; min-width: 0; }
+/* the rule editor (Settings → Email → Categories). Each rule folds to one summary row: on/off, number, name, its
+   conditions in words, where the mail goes. Unfolded, labels sit beside their controls; move and remove are at the
+   bottom. */
+.fcard-list-head { display: flex; align-items: baseline; justify-content: space-between; margin: 18px 0 6px; }
+.fcard-list-head .sub { margin: 0; }
+.fcard { border-radius: 12px; background: var(--fill); margin-bottom: 6px; transition: background .15s; }
+.fcard.open { background: var(--glass-inner); box-shadow: inset 0 0 0 1px var(--hair); }
+.fcard.off .fcard-text, .fcard.off .fcard-aside, .fcard.off .fcard-num { opacity: .5; }
+.fcard-top { display: flex; align-items: center; gap: 4px; }
+.fcard.has-lead .fcard-top { padding-left: 12px; }
+.fcard-top > input[type="checkbox"] { accent-color: var(--blue); width: 16px; height: 16px; flex: none; margin: 0; cursor: pointer; }
+.fcard-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; min-height: 48px; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: 12px; cursor: pointer; }
+.fcard.has-lead .fcard-toggle { padding-left: 8px; }
+.fcard-toggle:hover .chev { color: var(--text); }
+.fcard-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.fcard-num { flex: none; width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; background: var(--fill2); font-size: 11px; font-weight: 700; color: var(--text2); font-variant-numeric: tabular-nums; }
+.fcard-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fcard-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.fcard-sum { font-size: 12px; color: var(--text2); overflow-wrap: anywhere; }
+.fcard-aside { flex: none; display: flex; align-items: center; gap: 6px; } .fcard-aside .chip svg { width: 11px; height: 11px; }
+.fcard-toggle .chev { flex: none; width: 14px; height: 14px; color: var(--text3); transition: transform .15s; }
+.fcard-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.fcard-body { display: grid; gap: 12px; padding: 2px 14px 12px; }
+.fcard.has-lead .fcard-body { padding-left: 44px; }
+.fcard-field { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
+.fcard-field > .rule-label { flex: 0 0 88px; }
+.fcard-field > .field { flex: 1 1 220px; min-width: 0; }
+.rule-when-block { display: grid; gap: 6px; }
+.rule-when-block .row.cond { margin-top: 0; }
+.rule-line .check { margin-bottom: 0; }
+.fcard-foot { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--hair); }
+.fcard-foot .danger-text { margin-left: auto; color: var(--red-text); }
 .rule-label { font-size: 12px; color: var(--text2); }
 .rule-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
 .rule-line > .rule-label { flex: 0 0 88px; }
@@ -1067,3 +1091,22 @@ pre.copyable .copy-tag { position: absolute; top: 6px; right: 8px; }
 .row.cond .field { flex: 1 1 140px; }
 .row.cond .field:nth-child(2) { flex: 0 1 110px; }
 .row.cond .field:nth-child(3) { flex: 2 1 220px; }
+.fcard-note { margin: 0; font-size: 12px; color: var(--text3); }
+.fcard-check { margin: 0; font-size: 12px; }
+.fcard.unavailable { background: transparent; border: 1px dashed var(--hair); }
+.fcard.unavailable .fcard-toggle { padding-right: 12px; }
+.rule-line > input.field { flex: 0 1 220px; width: auto; min-width: 140px; }
+.fcard-toggle.as-static { cursor: default; }
+.rule-line > .chip { gap: 4px; }
+/* a model box with suggestions looks like the other dropdowns instead of showing the browser's own arrow */
+input.field[list] { padding-right: 26px; background-image: linear-gradient(45deg, transparent 50%, var(--text2) 50%), linear-gradient(135deg, var(--text2) 50%, transparent 50%); background-position: calc(100% - 14px) 52%, calc(100% - 9px) 52%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
+input.field[list]::-webkit-calendar-picker-indicator { opacity: 0; }
+/* API steps in the automation editor */
+.api-fields { display: grid; gap: 8px; margin-top: 10px; }
+.api-fields .rule-line > select.field { min-width: 96px; flex: 0 0 auto; }
+.api-fields .rule-line > .api-url { flex: 1 1 260px; min-width: 0; }
+.api-headers, .api-body { display: grid; gap: 6px; }
+.api-headers .row.cond { margin-top: 0; }
+textarea.field.mono, .api-url { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.api-headers .row.cond .field:nth-child(1) { flex: 0 1 170px; }
+.api-headers .row.cond .field:nth-child(2) { flex: 1 1 240px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }

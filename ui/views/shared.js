@@ -127,6 +127,39 @@ export function Resizer({ name, direction }) {
 // A hover card: the full content of an item while the pointer is on it (or it has keyboard focus), placed beside it
 // and kept inside the window. One card for the whole window; hoverCard(content) gives the props to put on an item.
 let showCard = () => {};
+// Which cards of one list are unfolded. Lists start folded, so they read as a summary.
+export function useFolds() {
+  const [openIds, setOpenIds] = useState(() => new Set());
+  return {
+    isOpen: (id) => openIds.has(id),
+    toggle: (id) => setOpenIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; }),
+    open: (id) => setOpenIds((current) => new Set(current).add(id)),
+    setAll: (ids) => setOpenIds(new Set(ids)),
+  };
+}
+
+// a list's heading, with one button that unfolds or folds every card in it
+export function FoldListHead({ title, ids, folds }) {
+  const anyOpen = ids.some((id) => folds.isOpen(id));
+  return <div className="fcard-list-head"><span className="sub">{title}</span>
+    {ids.length > 1 && <button className="link-btn" onClick={() => folds.setAll(anyOpen ? [] : ids)}>{anyOpen ? 'Collapse all' : 'Expand all'}</button>}</div>;
+}
+
+// A card that folds to one summary row: an optional control before it (a checkbox, kept outside the fold button so
+// using it doesn't unfold the card), an optional number, a title, a line saying what it does, and something on the
+// right (a chip). Unfolded: the editor, then an optional footer row of actions.
+export function FoldCard({ id, folds, lead, number, title, summary, aside, off, footer, children }) {
+  const open = folds.isOpen(id), bodyId = `fcard-${id}`;
+  return <div className={classNames('fcard', open && 'open', off && 'off', lead && 'has-lead')}>
+    <div className="fcard-top">{lead}
+      <button className="fcard-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => folds.toggle(id)}>
+        {number !== undefined && <span className="fcard-num">{number}</span>}
+        <span className="fcard-text"><span className="fcard-name">{title}</span>{summary && <span className="fcard-sum">{summary}</span>}</span>
+        {aside && <span className="fcard-aside">{aside}</span>}{icons.chev}</button></div>
+    {open && <div className="fcard-body" id={bodyId}>{children}{footer && <div className="fcard-foot">{footer}</div>}</div>}
+  </div>;
+}
+
 // A modal dialog's keyboard behaviour: focus moves into it (unless a control there already has it), Tab stays inside,
 // Escape closes it, and focus goes back where it was. Put the returned ref on the element with role="dialog".
 export function useDialog(onClose) {

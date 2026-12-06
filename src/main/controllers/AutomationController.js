@@ -17,10 +17,28 @@ class AutomationController extends IpcController {
   }
 
   static #publicKey({ hash, ...credential }) { return credential; }
+  static #publicSettings({ apiSecrets, ...settings }) { return settings; } // keys for API steps stay in this process
+  static #SECRET_NAME = /^[A-Za-z0-9_]{1,40}$/;
+  #secrets() { return Object.entries(this.#config.apiSecrets()).map(([name, saved]) => ({ name, savedAt: saved.savedAt })).sort((first, second) => first.name.localeCompare(second.name)); }
+  #setSecret(name, value) {
+    name = String(name || '').trim(); value = String(value || '');
+    if (!AutomationController.#SECRET_NAME.test(name)) throw new Error('Name the key with letters, digits and _ (up to 40), e.g. SLACK_TOKEN');
+    if (!value.trim() || value.length > 4000) throw new Error('Paste the key (up to 4000 characters)');
+    this.#config.apiSecrets()[name] = { value: this.#config.encrypt(value.trim()), savedAt: Date.now() };
+    this.#config.save();
+    this.#audit({ kind: 'secret:set', name });
+    return this.#secrets();
+  }
+  #removeSecret(name) {
+    delete this.#config.apiSecrets()[String(name)];
+    this.#config.save();
+    this.#audit({ kind: 'secret:remove', name: String(name) });
+    return this.#secrets();
+  }
   #audit(entry) { this.#storage.addAudit({ at: Date.now(), ...entry }); this.#storage.checkpoint(); }
 
   #overview() {
-    return { automations: this.#automations.list(), settings: { ...this.#config.automationSettings() }, entryPoints: Automation.ENTRY_POINTS, steps: Automation.STEP_TYPES, approvals: Automation.APPROVALS, blank: Automation.NEW_DEFINITION };
+    return { automations: this.#automations.list(), settings: AutomationController.#publicSettings(this.#config.automationSettings()), entryPoints: Automation.ENTRY_POINTS, steps: Automation.STEP_TYPES, approvals: Automation.APPROVALS, blank: Automation.NEW_DEFINITION };
   }
   #runs(filter) {
     return this.#automations.runs({ automationId: filter?.automationId ? String(filter.automationId) : null, statuses: Array.isArray(filter?.statuses) ? filter.statuses.map(String) : null, limit: Math.min(200, Number(filter?.limit) || 50) });
@@ -89,6 +107,9 @@ class AutomationController extends IpcController {
       'automation:keys': () => this.#config.apiCredentials().map(AutomationController.#publicKey),
       'automation:keyCreate': (name, automationIds) => this.#createKey(name, automationIds),
       'automation:keyRevoke': (keyId) => this.#revokeKey(keyId),
+      'automation:secrets': () => this.#secrets(),
+      'automation:secretSet': (name, value) => this.#setSecret(name, value),
+      'automation:secretRemove': (name) => this.#removeSecret(name),
       'automation:prUpdate': (inputs, key) => this.#pullRequestUpdate(inputs, key),
       'automation:chatSend': (request) => this.#builder.send(request),
       'automation:chatGet': (chatId) => this.#builder.get(chatId),

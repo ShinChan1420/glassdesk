@@ -14,6 +14,7 @@ const AsanaConnector = require('./connector/AsanaConnector');
 const EverhourConnector = require('./connector/EverhourConnector');
 const AiConnectors = require('./connector/ai/AiConnectors');
 const { createTaskActions } = require('./connector/TaskActions');
+const { createApiActions } = require('./connector/ApiActions');
 const { createAiService } = require('./services/AiService');
 const TerminalLauncher = require('./services/TerminalLauncher');
 const AttachmentService = require('./services/AttachmentService');
@@ -144,6 +145,7 @@ class App {
       storage: database, ai: this.ai, context: this.context, contextIdOf,
       actions: {
         ...createTaskActions({ asana, jira, me: () => ({ asanaGid: config.data.asana?.user?.gid, jiraAccountId: config.data.jira?.user?.accountId }), Sources }),
+        ...createApiActions({ secret: (name) => config.apiSecret(name) }),
         notify: { label: 'Notify me', run: async ({ title, text }) => this.notifier.show(title, text) },
         'handoff.start': { label: 'Start a handoff stage', idempotent: false,
           run: async ({ task, stage, runId }) => { const record = await this.handoffs.start(String(task), stage, { createdBy: `automation:${runId}`, why: 'Started by an automation', automationRunId: runId }); return { handoffId: record.id }; },

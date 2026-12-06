@@ -107,6 +107,7 @@ const meta = (email) => ({ id: email.id, threadId: email.threadId, snippet: emai
 const base64UrlEncode = (text) => btoa(unescape(encodeURIComponent(text))).replace(/\+/g, '-').replace(/\//g, '_');
 
 const ok = (value) => Promise.resolve(value);
+let devSecrets = [];
 function mail(_account, url) {
   if (/\/threads\/th(\w+)/.test(url)) {
     const email = mails.find((candidate) => candidate.id === url.match(/\/threads\/th(\w+)/)[1]);
@@ -217,6 +218,9 @@ const known = {
   handoffInspect: (id, decision) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.status = decision; return ok(record); },
   signInCancel: () => ok(),
   automationUpcoming: () => ok([]),
+  // keys for API steps: the window only ever gets their names
+  automationSecrets: () => ok(devSecrets), automationSecretSet: (name) => { devSecrets = [...devSecrets.filter((secret) => secret.name !== name), { name, savedAt: Date.now() }]; return ok(devSecrets); },
+  automationSecretRemove: (name) => { devSecrets = devSecrets.filter((secret) => secret.name !== name); return ok(devSecrets); },
   copyText: (text) => navigator.clipboard.writeText(text),
   handoffCancel: (id) => { const record = sampleHandoffs.find((entry) => entry.id === id); record.status = 'cancelled'; return ok(record); },
   handoffCheck: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffResolve: (id) => ok(sampleHandoffs.find((entry) => entry.id === id)), handoffOpen: () => ok(null), handoffPickFolder: () => ok('C:/code/web'),
@@ -225,7 +229,7 @@ const known = {
   // automations: one sample automation and an approval waiting, enough to show the screens
   automations: () => ok({ automations: sampleAutomations, settings: { paused: false, unattended: false }, blank: sampleAutomations[0],
     entryPoints: { manual: 'You, from Workmate Desk (Run now or Test)', schedule: 'A schedule on this computer', event: 'New mail or a pull request change', api: 'A local program with an API key you created', mcp: 'Claude Code through the Workmate Desk connection', agent: 'The verified result of another automation' },
-    steps: { ask: { label: 'Ask an assistant' }, notify: { label: 'Notify me' }, 'task.comment': { label: 'Comment on the task', external: true }, 'task.move': { label: 'Move the task', external: true }, 'handoff.start': { label: 'Start a handoff stage' } },
+    steps: { ask: { label: 'Ask an assistant' }, notify: { label: 'Notify me' }, 'task.comment': { label: 'Comment on the task', external: true }, 'task.move': { label: 'Move the task', external: true }, 'handoff.start': { label: 'Start a handoff stage' }, webhook: { label: 'Send to a webhook', external: true, api: true }, http: { label: 'Call an API', external: true, api: true } },
     approvals: { 'external-writes': 'Changes to other services and terminal work wait for me', always: 'Every step waits for me', none: 'Nothing waits for me' } }),
   automationChats: () => ok([]), automationChatGet: () => ok(null),
   automationChatSend: () => Promise.reject(new Error('AI workflow chat requires the desktop app and a connected Planning assistant.')),

@@ -7,6 +7,7 @@ import { StepsFlow } from './AutomationFlow';
 import {
   loadAutomations, newAutomation, editAutomation, changeDraft, closeEditor, saveDraft, setEnabled, removeAutomation, setUnattended, stopAll, resumeAll,
   selectAutomation, setInput, previewSelected, testSelected, runSelected, openRun, closeRun, filterRuns, approve, decline, cancelRun, reconcile, createKey, forgetToken, revokeKey, startAfter, retryRun, acknowledgeRun, dismissProblems,
+  saveSecret, removeSecret,
 } from '../controllers/automations';
 import { RunStatus, HandoffStatus } from '../models/statuses';
 
@@ -114,6 +115,32 @@ function ApiKeys() {
       {usable.map((definition) => <label key={definition.id} className="check"><input type="checkbox" checked={scope.includes(definition.id)} onChange={(changeEvent) => setScope(changeEvent.target.checked ? [...scope, definition.id] : scope.filter((id) => id !== definition.id))} />{definition.name}</label>)}
       <BusyButton className="btn tiny" busy="Making…" disabled={!name.trim() || !scope.length} onClick={async () => { await createKey(name, scope); setName(''); setScope([]); }}>Make key</BusyButton></div>
       : <p className="muted small">No automation accepts the local API yet: tick "A local program with an API key you created" in one first.</p>}
+  </Card>;
+}
+
+// what a call to an address would send: the address, its headers (a key shows as its name: it's added only when
+// sent) and the body
+function ApiCallShown({ payload }) {
+  let body = payload.body;
+  try { body = body ? JSON.stringify(JSON.parse(body), null, 2) : ''; } catch {}
+  return <pre className="ctx-pre">{`${payload.method} ${payload.url}\n${(payload.headers || []).map((header) => `${header.name}: ${header.value}`).join('\n')}${body ? `\n\n${body}` : ''}`}</pre>;
+}
+
+// Keys for API steps: saved encrypted on this computer under a name; a step puts one in a header as {secret.NAME}.
+// The window only ever has the names.
+function ApiSecrets() {
+  const { secrets = [] } = state.automations || {};
+  const [name, setName] = useState(''), [value, setValue] = useState('');
+  return <Card badge={icons.lock} badgeClassName="ai" title="Keys for API steps" subtitle="Tokens your “Call an API” steps send, saved encrypted on this computer">
+    <p className="hint">Use one in a step's header as <code>{'{secret.NAME}'}</code>, for example <code>Authorization: Bearer {'{secret.MY_KEY}'}</code>. It's added only when the call is sent: approvals and the run history show its name, never the key, and it can't be put in an address or a body.</p>
+    {secrets.map((secret) => <div key={secret.name} className="ai-provider">
+      <span><b><code>{`{secret.${secret.name}}`}</code></b> <span className="muted small">saved {when(secret.savedAt)}</span></span>
+      <ConfirmButton className="btn tiny ghost" confirm={`Remove ${secret.name}? Steps that use it will fail until you add it again.`} busy="Removing…" onConfirm={() => removeSecret(secret.name)}>Remove</ConfirmButton>
+    </div>)}
+    <div className="perm rule-when">
+      <input aria-label="Key name" className="field" value={name} placeholder="Name, e.g. MY_KEY" spellCheck="false" onChange={(changeEvent) => setName(changeEvent.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'))} />
+      <input aria-label="Key" className="field" type="password" autoComplete="off" value={value} placeholder="Paste the token" onChange={(changeEvent) => setValue(changeEvent.target.value)} />
+      <BusyButton className="btn tiny" busy="Saving…" disabled={!name.trim() || !value.trim()} onClick={async () => { if (await saveSecret(name, value)) { setName(''); setValue(''); } }}>{secrets.some((secret) => secret.name === name) ? 'Replace key' : 'Save key'}</BusyButton></div>
   </Card>;
 }
 
@@ -228,10 +255,11 @@ function Waiting() {
     {runs.map((run) => <div key={run.id} className="handoff">
       <div className="row" style={{ marginTop: 0 }}><span><b>{run.name}</b> <Chip map={STATUS} value={run.status} /></span><span className="muted small">{when(run.createdAt)} · started by {run.by} ({run.entryPoint})</span></div>
       {run.status === RunStatus.AWAITING_APPROVAL && Object.values(run.approvals).filter((approval) => !approval.decision).map((approval) => <div key={approval.step} className="ctx-box">
-        Step {approval.step + 1} would {approval.type === 'task.comment' ? `post this on task ${approval.payload.task}` : approval.type === 'task.move' ? `move task ${approval.payload.task} to "${approval.payload.to}"` : approval.type === 'handoff.start' ? `start the ${approval.payload.stage} stage on task ${approval.payload.task}` : 'run this'}
+        Step {approval.step + 1} would {approval.type === 'task.comment' ? `post this on task ${approval.payload.task}` : approval.type === 'task.move' ? `move task ${approval.payload.task} to "${approval.payload.to}"` : approval.type === 'handoff.start' ? `start the ${approval.payload.stage} stage on task ${approval.payload.task}` : ['webhook', 'http'].includes(approval.type) ? `send this ${approval.payload.method} to ${approval.payload.url}` : 'run this'}
         {approval.payload.contextRevision ? ` (its context at revision ${approval.payload.contextRevision})` : ''}:
         {approval.payload.untrusted && <p className="hint warn">This text was {approval.payload.untrusted}. Read all of it before you approve.</p>}
-        {approval.payload.text !== undefined ? <pre className="ctx-pre">{approval.payload.text}</pre> : <pre className="ctx-pre">{json(approval.payload)}</pre>}
+        {['webhook', 'http'].includes(approval.type) ? <ApiCallShown payload={approval.payload} />
+          : approval.payload.text !== undefined ? <pre className="ctx-pre">{approval.payload.text}</pre> : <pre className="ctx-pre">{json(approval.payload)}</pre>}
         <p className="muted small">If anything about it changes before it's sent, it asks you again.</p>
         <div className="row end"><button className="btn tiny ghost" onClick={() => decline(run, approval.step)}>Decline</button><BusyButton className="btn tiny primary" busy="Approving…" onClick={() => approve(run, approval.step)}>Approve exactly this</BusyButton></div>
       </div>)}
@@ -302,5 +330,5 @@ function History() {
 export function AutomationsSettings() {
   useEffect(() => { loadAutomations(); }, []);
   if (!state.automations?.meta) return <Card badge={icons.gear} badgeClassName="ai" title="Automations" subtitle="Loading…" />;
-  return <><Overview /><WorkflowChat /><Editor /><TestBench /><Waiting /><History /><ApiKeys /></>;
+  return <><Overview /><WorkflowChat /><Editor /><TestBench /><Waiting /><History /><ApiKeys /><ApiSecrets /></>;
 }
