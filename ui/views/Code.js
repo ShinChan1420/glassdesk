@@ -43,6 +43,14 @@ function readsLabel(host, names) {
 // your part in a pull request: a review is waiting for you, you opened it, you've reviewed it, or none
 const prRole = (item) => (item.status === 'Review requested' && !item.mine ? 0 : item.mine ? 1 : item.reviewedByMe ? 2 : 3);
 const ROLE_TAG = [['orange', 'Your review'], ['blue', 'Yours'], ['gray', 'You reviewed'], null];
+// your own open pull request that sits with its reviewers, not with you
+const waitsOnOthers = (item) => item.mine && ['Review requested', 'Open'].includes(item.status);
+const roleTag = (item) => (waitsOnOthers(item) ? ['blue', "Others' review"] : ROLE_TAG[prRole(item)]);
+const PR_COUNTS = [
+  ['orange', 'your review', 'Waiting for you to review', (item) => prRole(item) === 0],
+  ['red', 'to fix', 'Yours, with changes requested or failing checks', (item) => item.mine && tone(item.status) === 'red'],
+  ['blue', "others' review", 'Yours, waiting for others to review', waitsOnOthers],
+];
 const updatedAt = (item) => +new Date(item.updated || item.created) || 0;
 
 function groupsFor(view, items) {
@@ -105,7 +113,10 @@ function Group({ group, view }) {
     <div className={classNames('group-head', folded && 'folded')}>
       {group.repo && <button className={classNames('star', starred && 'on')} onClick={() => toggleStar(group.repo)} title={starred ? 'Unstar this repository' : 'Star this repository: it stays on top, and once any repository is starred only starred ones notify you about runs'}>{starred ? '★' : '☆'}</button>}
       <button className="group-toggle" onClick={toggle} aria-expanded={!folded} title={group.repo || group.title}>{icons.chev}<span>{group.title}</span></button>
-      {!!attention && group.repo && <span className="chip red">{attention} need you</span>}
+      {group.repo && (view === 'pr' ? PR_COUNTS.map(([color, label, title, test]) => {
+        const count = group.items.filter(test).length;
+        return !!count && <span key={label} className={classNames('chip', color)} title={title}>{count} {label}</span>;
+      }) : !!attention && <span className="chip red">{attention} need you</span>)}
       <span className="count-pill">{group.items.length}</span>
     </div>
     {!folded && group.items.map((item) => (view === 'pr' ? <PullRequestRow key={item.id} item={item} inRepo={!!group.repo} /> : <CodeRow key={item.id} item={item} />))}
@@ -118,7 +129,7 @@ const commentIcon = <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" /></sv
 
 // inside a repository group the repository name is in the header, so the row shows whose it is and where it goes
 function PullRequestRow({ item, inRepo }) {
-  const build = BUILD[item.checks], role = ROLE_TAG[prRole(item)];
+  const build = BUILD[item.checks], role = roleTag(item);
   return <button className={classNames('mail-item code-row pr-row pr-cols', state.code.selection === item.id && 'sel', state.code.unread.has(item.id) && 'unread')} onClick={() => openCodeItem(item.id)}>
     <span className="pr-main">
       <span className="mi-subj">{role && <span className={classNames('chip', role[0])}>{role[1]}</span>} {item.status === 'Draft' && <span className="chip gray">Draft</span>} {item.title}</span>
