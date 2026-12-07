@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld('api', {
   setFilters: call('filters:set'),
   categories: call('categories:get'),
   setCategories: call('categories:set'), // (setup) -> { setup, problems }
+  planFocus: call('focus:plan'), // ({ today, items }) -> { focus, upcoming, notes, by, model }
   suggestCategories: call('categories:suggest'), // ({ words, current, sample }) -> a proposal with questions
   setUrgency: call('urgency:set'),
   setLinks: call('links:set'),

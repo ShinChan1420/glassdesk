@@ -171,6 +171,7 @@ const known = {
   wallpaper: () => ok(null), aiCached: (keys) => ok(Object.fromEntries(keys.filter((key) => key.endsWith(':m7')).map((key) => [key, { summary: 'Asks for card details to restore an account', urgency: 'urgent', urgency_reason: 'Threatens suspension', action_needed: 'None', suggestions: [], new_task: { suggested: false, name: '' }, category: '', category_reason: '', looks_like: 'scam', looks_like_reason: 'Sender domain is not the bank\'s and it asks for card details', by: 'Claude', provider: 'claude', model: 'sonnet', readOn: new Date().toDateString() }]))), attachments: () => ok([]), mail, asana, code,
   categories: () => ok(Categories.clean(sampleCategories).setup),
   setCategories: (setup) => { const cleaned = Categories.clean(setup); sampleCategories = cleaned.setup; return ok(cleaned); },
+  planFocus: ({ items }) => ok({ focus: items.slice(1, 4).map((item) => ({ key: item.key, why: 'Sample: due soon' })), upcoming: items.slice(4, 7).map((item) => ({ key: item.key, why: 'Sample: this week' })), notes: '', by: 'Claude', model: 'default' }),
   suggestCategories: () => new Promise((resolve) => setTimeout(() => resolve({
     by: 'Claude', model: 'default', notes: 'Sample proposal', defaultCategory: 'main',
     categories: [{ id: 'focus', name: 'Focus', description: 'Clients and anything urgent' }, { id: 'main', name: 'Main', description: 'Everything else' }, { id: 'reading', name: 'Reading', description: 'Newsletters' }, { id: 'ad', name: 'Ad', description: 'Promotions' }],

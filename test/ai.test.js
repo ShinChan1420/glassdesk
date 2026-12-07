@@ -380,3 +380,25 @@ test('a CLI reply with prose, an echoed schema or braces inside strings still yi
   assert.deepStrictEqual(CliRunner.jsonObjects('no answer at all'), []);
   assert.strictEqual(CliRunner.snippet(`  a\n\n${'x'.repeat(200)}`).length, 161);
 });
+
+test('FocusPrompt keeps only known keys, each once, at most 5 in focus', () => {
+  const FocusPrompt = require('../src/main/connector/ai/FocusPrompt');
+  const items = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((key) => ({ key, kind: 'task', title: key }));
+  const plan = FocusPrompt.tidy({ focus: ['a', 'x', 'a', 'b', 'c', 'd', 'e', 'f'].map((key) => ({ key, why: 'w' })), upcoming: [{ key: 'b', why: 'dup' }, { key: 'g', why: 'next' }], notes: 'n' }, items);
+  assert.deepStrictEqual(plan.focus.map((pick) => pick.key), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepStrictEqual(plan.upcoming, [{ key: 'g', why: 'next' }]);
+  assert.match(FocusPrompt.userContent({ today: 'Mon', items }), /<items>/);
+  assert.strictEqual(FocusPrompt.request({ today: 'Mon', items }).access, 'none');
+});
+
+test('focus:plan runs through the queue with a cancel signal', async () => {
+  const AiController = require('../src/main/controllers/AiController');
+  const asked = [];
+  const ai = { queue: new AiQueue({}), ask: async (activity, options) => { asked.push({ activity, options }); return { provider: 'claude', model: '', result: { focus: [{ key: 'task:1', why: 'due' }], upcoming: [], notes: '' } }; } };
+  const routes = new AiController({ ai, aiReads: {}, publicConfig: {} }).routes();
+  const plan = await routes['focus:plan']({ today: 'Mon', items: [{ key: 'task:1', kind: 'task', title: 't' }, { key: 'mail:a', kind: 'mail', title: 'm' }] });
+  assert.ok(asked[0].options.signal instanceof AbortSignal);
+  assert.deepStrictEqual(asked[0].options.data, ['tasks', 'email']);
+  assert.deepStrictEqual(plan.focus, [{ key: 'task:1', why: 'due' }]);
+  assert.strictEqual(plan.by, 'Claude');
+});

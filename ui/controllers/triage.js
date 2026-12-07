@@ -1,7 +1,7 @@
 // Triage: urgency scores, email-to-task links and AI reads of email.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Urgency from '../models/urgency';
-import { state, api, render, toast, errorText, pool, DAY, allTasks, taskById, update, setKey, dropKey, tasksOn } from '../models/core';
+import { state, api, render, toast, errorText, pool, DAY, allTasks, taskById, update, setKey, dropKey, tasksOn, store } from '../models/core';
 import { eventStart } from './calendar';
 import { aiKey, heads, isNoise, loadBody } from './mail';
 import { listeners, mailChanged, analyzeRequested } from '../models/store';
@@ -59,6 +59,68 @@ export function priorityItems() {
   const mails = attentionMail().filter((email) => ['urgent', 'high'].includes(email.urgency.level))
     .map((email) => ({ kind: 'mail', key: `mail:${email.key}`, tier: email.urgency.level === 'urgent' ? 0 : 1, order: -email.urgency.score, email }));
   return [...tasks, ...mails].sort((first, second) => first.tier - second.tier || (first.kind === second.kind ? first.order - second.order : first.kind === 'task' ? -1 : 1));
+}
+
+// ---------- today's focus: the top of the priority list, items you lifted first; delayed items wait for their day ----------
+export const FOCUS_SIZE = 5; // ponytail: fixed size, make it a setting if 5 doesn't suit
+const today = () => new Date().toDateString();
+// a lift lasts for today only, so focus can't silently grow day after day
+function focusPrefs() {
+  const prefs = store.get('priorityFocus') || {}, now = new Date();
+  return { pinned: prefs.pinnedOn === today() ? prefs.pinned || [] : [], delayed: Object.fromEntries(Object.entries(prefs.delayed || {}).filter(([, until]) => new Date(until) > now)) };
+}
+function changeFocus(key, { pin = false, until = null }) {
+  const { pinned, delayed } = focusPrefs();
+  delete delayed[key];
+  store.set('priorityFocus', { pinnedOn: today(), pinned: [...(pin ? [key] : []), ...pinned.filter((pinnedKey) => pinnedKey !== key)], delayed: until ? { ...delayed, [key]: until } : delayed });
+  render();
+}
+export const liftFocus = (key) => changeFocus(key, { pin: true });
+export const releaseFocus = (key) => changeFocus(key, {}); // unpin, or bring a delayed item back
+export const delayFocus = (key, until) => changeFocus(key, { until });
+export const isPinned = (key) => focusPrefs().pinned.includes(key);
+export const delayedUntil = (key) => focusPrefs().delayed[key] || null;
+
+export const todaysPlan = () => { const plan = store.get('priorityPlan'); return plan?.day === today() ? plan : null; };
+const openNames = (list) => (list || []).filter((dependency) => !dependency.completed).map((dependency) => dependency.name);
+// without an AI plan: blocked tasks sink, tasks others wait on rise, within their tier
+const blockWeight = (item) => (item.kind !== 'task' ? 0 : openNames(item.ranked.task.dependencies).length ? 1 : openNames(item.ranked.task.dependents).length ? -1 : 0);
+
+function focusCandidate(item) {
+  if (item.kind === 'mail') {
+    const read = aiReadOf(item.email);
+    return { key: item.key, kind: 'mail', title: item.email.subject, from: item.email.fromName, urgency: item.email.urgency.level, reasons: item.email.urgency.reasons, summary: read?.summary || item.email.snippet, next: read?.action_needed || '' };
+  }
+  const { task, signal } = item.ranked;
+  return { key: item.key, kind: 'task', title: task.name, due: task.due_at || task.due_on || '', signal: signal.why, priority: state.urgencyOverrides.tasks?.[task.gid] || task.priority || '',
+    project: task.projects?.[0]?.name || '', blockedBy: openNames(task.dependencies), blocking: openNames(task.dependents) };
+}
+
+export async function planFocus() {
+  const { delayed } = focusPrefs();
+  const items = priorityItems().filter((item) => !delayed[item.key]).map(focusCandidate);
+  if (!items.length) { toast('Nothing to plan: no open items that need you'); return; }
+  const plan = await api.planFocus({ today: today(), items });
+  store.set('priorityPlan', { ...plan, day: today(), at: Date.now(), seen: items.slice(0, 40).map((item) => item.key) });
+  render();
+}
+
+// Today's focus: what you lifted, then the AI's pick for today (or, without one, the top by tier and dependencies).
+// Upcoming: anything pressing that arrived after the plan, then the AI's other picks (or the next 10). Everything else and
+// delayed items fold away.
+export function focusPlan() {
+  const { pinned, delayed } = focusPrefs(), plan = todaysPlan(), items = priorityItems();
+  const byKey = new Map(items.map((item) => [item.key, item]));
+  const pick = (keys) => keys.map((key) => byKey.get(key)).filter((item) => item && !delayed[item.key]);
+  const active = items.filter((item) => !delayed[item.key]).sort((first, second) => first.tier - second.tier || blockWeight(first) - blockWeight(second));
+  const lifted = pick(pinned);
+  const aiFocus = plan ? pick(plan.focus.map((entry) => entry.key)) : [];
+  const focus = [...new Set([...lifted, ...(plan ? aiFocus : active)])].slice(0, Math.max(FOCUS_SIZE, lifted.length));
+  const afterFocus = (list) => [...new Set(list)].filter((item) => !focus.includes(item));
+  const seen = new Set(plan?.seen || []), arrived = plan ? active.filter((item) => item.tier === 0 && !seen.has(item.key)) : [];
+  const upcoming = plan ? afterFocus([...arrived, ...aiFocus, ...pick(plan.upcoming.map((entry) => entry.key))]) : afterFocus(active).slice(0, 10);
+  const notes = new Map([...arrived.map((item) => [item.key, 'New since your plan']), ...[...(plan?.upcoming || []), ...(plan?.focus || [])].map((entry) => [entry.key, entry.why])]);
+  return { focus, upcoming, rest: afterFocus(active).filter((item) => !upcoming.includes(item)), delayed: items.filter((item) => delayed[item.key]), plan, noteOf: (key) => notes.get(key) || '' };
 }
 
 export async function setLinks(threadKey, gids) {

@@ -1,8 +1,9 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Provider } from 'react-redux';
-import { state, api, render, useRender, reduxStore, classNames, formatTime, formatShortDate, sameDay, DAY, icons, Avatar, tasksOn, openLink } from '../models/core';
+import { state, api, render, useRender, reduxStore, classNames, formatTime, formatShortDate, sameDay, DAY, icons, Avatar, tasksOn, openLink, store, BusyButton } from '../models/core';
 import {
-  boot, loadAll, leaveSetup, closeTask, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, priorityItems, groupOf, aiKey, groupUnread, visibleEmails, openMail,
+  boot, loadAll, leaveSetup, closeTask, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, groupOf, aiKey, groupUnread, visibleEmails, openMail,
+  focusPlan, planFocus, liftFocus, releaseFocus, delayFocus, isPinned, delayedUntil,
   timerGid, stopTimer, eventStart, eventEnd, declined, isHiddenEvent,
 } from '../controllers/data';
 import Mail from './Mail';
@@ -109,26 +110,51 @@ function Titlebar() {
 }
 
 // ---------- Priority: what to do today and which mail needs you ----------
-// One list of what needs you: tasks and email conversations together, Now first, then Soon
+const startOfDay = (offset) => { const day = new Date(); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() + offset); return day.toISOString(); };
+const LATER = { tomorrow: ['Tomorrow', () => startOfDay(1)], week: ['Next week', () => startOfDay((8 - new Date().getDay()) % 7 || 7)] };
+
+// lift into today's focus, unpin, or delay; a delayed row says when it comes back
+function FocusActions({ itemKey, where }) {
+  if (where === 'delayed') return <><span className="muted small pri-back">Back {formatShortDate(new Date(delayedUntil(itemKey)))}</span>
+    <button className="btn tiny ghost pri-act" onClick={() => releaseFocus(itemKey)}>Bring back</button></>;
+  return <>{isPinned(itemKey) ? <button className="btn tiny pri-act on" onClick={() => releaseFocus(itemKey)} title="Stop keeping this in today's focus">Unpin</button>
+    : where !== 'focus' && <button className="btn tiny ghost pri-act" onClick={() => liftFocus(itemKey)} title="Move into today's focus" aria-label="Move into today's focus"><span aria-hidden="true">↑</span> Focus</button>}
+    <select className="lv-select" aria-label="Delay" title="Take it off your list until then" value="" onChange={(changeEvent) => delayFocus(itemKey, LATER[changeEvent.target.value][1]())}>
+      <option value="" disabled>Later</option>{Object.entries(LATER).map(([id, [label]]) => <option key={id} value={id}>{label}</option>)}</select></>;
+}
+
+// Today's focus and Upcoming on top, picked by the AI when you ask (else by due dates, priority and dependencies)
 function Priority() {
-  const items = priorityItems();
-  const now = items.filter((item) => item.tier === 0), soon = items.filter((item) => item.tier === 1);
-  const loading = state.loading && !state.emails.length;
-  const renderItem = (item) => (item.kind === 'task'
-    ? <div key={item.key} className={classNames('pri-row', state.completing.has(item.ranked.task.gid) && 'done')}><span className="chip blue pri-kind">Task</span><Check task={item.ranked.task} /><FocusItem {...item.ranked} /><LevelSelect kind="tasks" itemKey={item.ranked.task.gid} /></div>
-    : <PriorityMail key={item.key} email={item.email} />);
+  const { focus, upcoming, rest, delayed, plan, noteOf } = focusPlan();
+  const loading = state.loading && !state.emails.length && !focus.length;
+  const open = store.get('priorityOpen') || {};
+  const toggle = (name) => { store.set('priorityOpen', { ...open, [name]: !open[name] }); render(); };
+  const renderItem = (where) => (item) => {
+    const actions = <FocusActions itemKey={item.key} where={where} />, note = noteOf(item.key);
+    return item.kind === 'task'
+      ? <div key={item.key} className={classNames('pri-row', state.completing.has(item.ranked.task.gid) && 'done')}><span className="chip blue pri-kind">Task</span><Check task={item.ranked.task} /><FocusItem {...item.ranked} note={note} />{actions}<LevelSelect kind="tasks" itemKey={item.ranked.task.gid} /></div>
+      : <PriorityMail key={item.key} email={item.email} note={note}>{actions}</PriorityMail>;
+  };
   const counts = (list) => { const tasks = list.filter((item) => item.kind === 'task').length, mails = list.length - tasks; return [tasks && `${tasks} task${tasks > 1 ? 's' : ''}`, mails && `${mails} conversation${mails > 1 ? 's' : ''}`].filter(Boolean).join(' · '); };
+  const fold = (name, title, list) => !!list.length && <>
+    <button className="sub pri-fold" onClick={() => toggle(name)} aria-expanded={!!open[name]}>{icons.chev}{title} · {counts(list)}</button>
+    {open[name] && list.map(renderItem(name))}</>;
   return <section className="prio one">
     <div className="pane glass"><div className="pane-head"><div className="ph-row"><h2>Priority</h2><span className="muted">{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
-      <p className="muted small" style={{ margin: '2px 0 0' }}>Tasks and email conversations that need you, most pressing first.{!tasksOn() && ' Connect Asana or Jira in Settings to see tasks here too.'}</p></div>
-      <div className="scroll">{loading && !items.length ? <div className="empty">Loading…</div> : <>
-        <div className="sub">Now{now.length ? ` · ${counts(now)}` : ''}</div>
-        {now.length ? now.map(renderItem) : <div className="empty">Nothing pressing right now. All clear.</div>}
-        {!!soon.length && <><div className="sub">Soon · {counts(soon)}</div>{soon.map(renderItem)}</>}</>}</div></div>
+      <p className="muted small" style={{ margin: '2px 0 0' }}>Your focus for today, what comes next, then everything else.{!tasksOn() && ' Connect Asana or Jira in Settings to see tasks here too.'}</p>
+      <div className="pri-plan">
+        <span className="muted small" aria-live="polite">{plan ? `Picked by ${plan.by} at ${formatTime(new Date(plan.at))}.${plan.notes ? ' ' + plan.notes : ''}` : 'Picked by due dates, priority and dependencies.'}</span>
+        {state.config.ai?.connected && <BusyButton className="btn tiny cc" busy="Planning…" onClick={planFocus}>{icons.spark}{plan ? 'Plan again' : 'Plan my day with AI'}</BusyButton>}</div></div>
+      <div className="scroll">{loading ? <div className="empty">Loading…</div> : <>
+        <div className="sub">Today's focus{focus.length ? ` · ${counts(focus)}` : ''}</div>
+        {focus.length ? focus.map(renderItem('focus')) : <div className="empty">Nothing pressing right now. All clear.</div>}
+        {!!upcoming.length && <><div className="sub">Upcoming · {counts(upcoming)}</div>{upcoming.map(renderItem('upcoming'))}</>}
+        {fold('rest', 'Everything else', rest)}
+        {fold('delayed', 'Delayed', delayed)}</>}</div></div>
   </section>;
 }
 
-function PriorityMail({ email }) {
+function PriorityMail({ email, note, children }) {
   const aiAnalysis = aiReadOf(email);
   const next = aiAnalysis?.action_needed && aiAnalysis.action_needed !== 'None' ? aiAnalysis.action_needed : '';
   return <div className="pri-row"><span className="chip gray pri-kind" title={groupOf(email).length > 1 ? `${groupOf(email).length} copies` : 'Email conversation'}>Conversation</span><button className={classNames('pri-mail', `lv-${email.urgency.level}`, groupUnread(email) && 'unread')} onClick={() => gotoMail(email.key)}>
@@ -137,9 +163,10 @@ function PriorityMail({ email }) {
       <span className="mi-subj">{email.subject}</span>
       <span className="muted">{aiAnalysis?.summary || email.snippet}</span>
       {next && <span className="pm-next"><b>Next:</b> {next}</span>}
+      {note && <span className="fi-note">{note}</span>}
       <span className="chips"><LevelChip level={email.urgency.level} />
         {email.urgency.reasons.slice(0, 2).map((reason) => <span key={reason} className="chip gray">{reason}</span>)}</span></span></button>
-    <LevelSelect kind="threads" itemKey={email.key} /></div>;
+    {children}<LevelSelect kind="threads" itemKey={email.key} /></div>;
 }
 
 // ---------- widget ----------

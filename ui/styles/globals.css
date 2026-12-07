@@ -684,6 +684,15 @@ body.still .w-more svg { animation: none; }
 .pri-row:hover .lv-select, .lv-select:focus, .lv-select.set { opacity: 1; }
 .lv-select.set { color: var(--text); background: var(--fill); }
 .lv-select option { color: #1d1d1f; }
+.pri-act { flex: none; align-self: center; opacity: .55; transition: opacity .15s; }
+.pri-row:hover .pri-act, .pri-act:focus-visible, .pri-act.on { opacity: 1; }
+.pri-back { flex: none; align-self: center; }
+.fi-note { font-size: 12px; color: var(--purple-text); }
+.pri-plan { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.pri-fold { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; cursor: pointer; font-family: inherit; }
+.pri-fold:hover { color: var(--text2); }
+.pri-fold .chev { width: 12px; height: 12px; transition: transform .15s; }
+.pri-fold[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .tb-back { margin-right: 4px; }
 @media (max-width: 900px) { .prio { grid-template-columns: 1fr; overflow-y: auto; } }
 

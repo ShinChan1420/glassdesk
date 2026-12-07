@@ -3,6 +3,8 @@ const { spawn } = require('child_process');
 const IpcController = require('../interfaces/IpcController');
 const OAuth = require('../util/OAuth');
 const CategoryPrompt = require('../connector/ai/CategoryPrompt');
+const FocusPrompt = require('../connector/ai/FocusPrompt');
+const Routing = require('../models/AiRouting');
 const Categories = require('../../../ui/models/categories');
 
 class AiController extends IpcController {
@@ -39,9 +41,16 @@ class AiController extends IpcController {
       from: String(email.from || '').slice(0, 200), subject: String(email.subject || '').slice(0, 200), preview: String(email.preview || '').slice(0, 160),
       labels: (Array.isArray(email.labels) ? email.labels : []).filter((label) => /^[A-Z_]+$/.test(label)).slice(0, 8),
     }));
-    const answered = await this.#ai.ask('triage', { trigger: 'manual', data: ['email'], timeoutMilliseconds: 3 * 60 * 1000,
-      request: () => CategoryPrompt.request({ words, current: Categories.clean(current || Categories.DEFAULTS).setup, sample: mail }) });
+    const answered = await this.#ai.queue.request('categories:suggest', (signal) => this.#ai.ask('triage', { signal, trigger: 'manual', data: ['email'], timeoutMilliseconds: 3 * 60 * 1000,
+      request: () => CategoryPrompt.request({ words, current: Categories.clean(current || Categories.DEFAULTS).setup, sample: mail }) }));
     return { ...CategoryPrompt.tidy(answered.result), by: answered.provider, model: answered.model || 'default' };
+  }
+
+  async #planFocus({ today, items } = {}) {
+    const list = Array.isArray(items) ? items : [];
+    const data = [...new Set(list.map((item) => (item.kind === 'mail' ? 'email' : 'tasks')))];
+    const answered = await this.#ai.queue.request('focus:plan', (signal) => this.#ai.ask('planning', { signal, trigger: 'manual', data, timeoutMilliseconds: 3 * 60 * 1000, request: () => FocusPrompt.request({ today, items: list }) }));
+    return { ...FocusPrompt.tidy(answered.result || {}, list), by: Routing.providerName(answered.provider), model: answered.model || 'default' };
   }
 
   routes() {
@@ -49,6 +58,7 @@ class AiController extends IpcController {
     return {
       'ai:platform': () => this.#platformSignIn(),
       'categories:suggest': (input) => this.#suggestCategories(input),
+      'focus:plan': (input) => this.#planFocus(input),
       'ai:connect': this.#then((provider, options) => ai.connect(provider, options)),
       'ai:detect': async () => { const { skipped } = await ai.detectAll(); return { ...this.#publicConfig.build(), aiSkipped: skipped }; },
       'ai:recheck': this.#then((provider) => ai.recheck(provider)),
