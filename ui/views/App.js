@@ -3,7 +3,7 @@ import { Provider } from 'react-redux';
 import { state, api, render, useRender, reduxStore, classNames, formatTime, formatShortDate, sameDay, DAY, icons, Avatar, tasksOn, openLink, store, BusyButton } from '../models/core';
 import {
   boot, loadAll, leaveSetup, closeTask, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, groupOf, aiKey, groupUnread, visibleEmails, openMail,
-  focusPlan, planFocus, liftFocus, releaseFocus, delayFocus, isPinned, delayedUntil,
+  focusPlan, planFocus, searchPriority, liftFocus, releaseFocus, delayFocus, isPinned, delayedUntil,
   timerGid, stopTimer, eventStart, eventEnd, declined, isHiddenEvent,
 } from '../controllers/data';
 import Mail from './Mail';
@@ -126,6 +126,8 @@ function FocusActions({ itemKey, where }) {
 // Today's focus and Upcoming on top, picked by the AI when you ask (else by due dates, priority and dependencies)
 function Priority() {
   const { focus, upcoming, rest, delayed, plan, noteOf } = focusPlan();
+  const [query, setQuery] = useState('');
+  const results = query.trim() ? searchPriority(query) : null;
   const loading = state.loading && !state.emails.length && !focus.length;
   const open = store.get('priorityOpen') || {};
   const toggle = (name) => { store.set('priorityOpen', { ...open, [name]: !open[name] }); render(); };
@@ -144,8 +146,11 @@ function Priority() {
       <p className="muted small" style={{ margin: '2px 0 0' }}>Your focus for today, what comes next, then everything else.{!tasksOn() && ' Connect Asana or Jira in Settings to see tasks here too.'}</p>
       <div className="pri-plan">
         <span className="muted small" aria-live="polite">{plan ? `Picked by ${plan.by} at ${formatTime(new Date(plan.at))}.${plan.notes ? ' ' + plan.notes : ''}` : 'Picked by due dates, priority and dependencies.'}</span>
-        {state.config.ai?.connected && <BusyButton className="btn tiny cc" busy="Planning…" onClick={planFocus}>{icons.spark}{plan ? 'Plan again' : 'Plan my day with AI'}</BusyButton>}</div></div>
-      <div className="scroll">{loading ? <div className="empty">Loading…</div> : <>
+        {state.config.ai?.connected && <BusyButton className="btn tiny cc" busy="Planning…" onClick={planFocus}>{icons.spark}{plan ? 'Plan again' : 'Plan my day with AI'}</BusyButton>}</div>
+      <input aria-label="Search tasks and conversations" className="field search" type="search" placeholder="Search all your tasks and conversations" value={query} onChange={(changeEvent) => setQuery(changeEvent.target.value)} /></div>
+      <div className="scroll">{loading ? <div className="empty">Loading…</div> : results ? <>
+        <div className="sub">Results{results.length ? ` · ${counts(results)}` : ''}</div>
+        {results.length ? results.map((item) => renderItem(delayedUntil(item.key) ? 'delayed' : focus.some((entry) => entry.key === item.key) ? 'focus' : 'search')(item)) : <div className="empty">No open task or conversation matches</div>}</> : <>
         <div className="sub">Today's focus{focus.length ? ` · ${counts(focus)}` : ''}</div>
         {focus.length ? focus.map(renderItem('focus')) : <div className="empty">Nothing pressing right now. All clear.</div>}
         {!!upcoming.length && <><div className="sub">Upcoming · {counts(upcoming)}</div>{upcoming.map(renderItem('upcoming'))}</>}

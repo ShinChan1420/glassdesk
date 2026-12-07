@@ -5,6 +5,7 @@ import { state, api, render, toast, errorText, pool, DAY, allTasks, taskById, up
 import { eventStart } from './calendar';
 import { aiKey, heads, isNoise, loadBody } from './mail';
 import { listeners, mailChanged, analyzeRequested } from '../models/store';
+import { matchesQuery } from './everhour';
 import { categorySetup, aiSkipped, aiReadingOf, aiReadOf, inInbox } from './categories';
 
 // ---------- urgency, linking, AI ----------
@@ -47,7 +48,7 @@ export function rankedTasks(maxRank = 9) {
   const linked = signalGids(), now = new Date(), farFuture = 8.64e15;
   return allTasks().map((task) => ({ task, signal: Urgency.taskSignal(task, linked, now, state.urgencyOverrides.tasks?.[task.gid]), due: +(Urgency.dueDate(task) || farFuture) }))
     .filter((ranked) => maxRank >= 9 || (ranked.signal.signal && ranked.signal.rank <= maxRank))
-    .sort((firstRanked, secondRanked) => firstRanked.signal.rank - secondRanked.signal.rank || firstRanked.due - secondRanked.due);
+    .sort((firstRanked, secondRanked) => firstRanked.signal.rank - secondRanked.signal.rank || blockWeight(firstRanked.task) - blockWeight(secondRanked.task) || firstRanked.due - secondRanked.due);
 }
 // conversations that need you: above normal urgency, not muted, and not in a category you keep away from the AI (Ad)
 export const attentionMail = () => heads(state.emails).filter((email) => email.urgency && email.urgency.level !== 'normal' && !isNoise(email) && !aiSkipped(email) && inInbox(email)).sort((firstEmail, secondEmail) => secondEmail.urgency.score - firstEmail.urgency.score);
@@ -83,8 +84,19 @@ export const delayedUntil = (key) => focusPrefs().delayed[key] || null;
 
 export const todaysPlan = () => { const plan = store.get('priorityPlan'); return plan?.day === today() ? plan : null; };
 const openNames = (list) => (list || []).filter((dependency) => !dependency.completed).map((dependency) => dependency.name);
-// without an AI plan: blocked tasks sink, tasks others wait on rise, within their tier
-const blockWeight = (item) => (item.kind !== 'task' ? 0 : openNames(item.ranked.task.dependencies).length ? 1 : openNames(item.ranked.task.dependents).length ? -1 : 0);
+// a tie-break within the same reason: blocked tasks sink, tasks others wait on rise
+const blockWeight = (task) => (openNames(task.dependencies).length ? 1 : openNames(task.dependents).length ? -1 : 0);
+const taskItem = (ranked) => ({ kind: 'task', key: `task:${ranked.task.gid}`, tier: 2, order: ranked.signal.rank, ranked });
+// a task outside the priority list, so you can lift it from search
+const outsideItem = (key) => { const ranked = key.startsWith('task:') && rankedTasks(9).find((candidate) => `task:${candidate.task.gid}` === key); return ranked ? taskItem(ranked) : null; };
+
+export function searchPriority(query) {
+  const text = query.trim().toLowerCase();
+  if (!text) return [];
+  const items = priorityItems(), keys = new Set(items.map((item) => item.key));
+  const others = rankedTasks(9).filter((ranked) => !keys.has(`task:${ranked.task.gid}`)).map(taskItem);
+  return [...items, ...others].filter((item) => (item.kind === 'task' ? matchesQuery(item.ranked.task, text) : `${item.email.subject} ${item.email.fromName}`.toLowerCase().includes(text))).slice(0, 30);
+}
 
 function focusCandidate(item) {
   if (item.kind === 'mail') {
@@ -112,8 +124,8 @@ export function focusPlan() {
   const { pinned, delayed } = focusPrefs(), plan = todaysPlan(), items = priorityItems();
   const byKey = new Map(items.map((item) => [item.key, item]));
   const pick = (keys) => keys.map((key) => byKey.get(key)).filter((item) => item && !delayed[item.key]);
-  const active = items.filter((item) => !delayed[item.key]).sort((first, second) => first.tier - second.tier || blockWeight(first) - blockWeight(second));
-  const lifted = pick(pinned);
+  const active = items.filter((item) => !delayed[item.key]);
+  const lifted = pinned.map((key) => byKey.get(key) || outsideItem(key)).filter((item) => item && !delayed[item.key]);
   const aiFocus = plan ? pick(plan.focus.map((entry) => entry.key)) : [];
   const focus = [...new Set([...lifted, ...(plan ? aiFocus : active)])].slice(0, Math.max(FOCUS_SIZE, lifted.length));
   const afterFocus = (list) => [...new Set(list)].filter((item) => !focus.includes(item));
