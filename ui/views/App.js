@@ -14,7 +14,7 @@ import Code from './Code';
 import { codeOn, showCode, closeCodeItem } from '../controllers/code';
 import Setup from './Setup';
 import SetupWizard from './SetupWizard';
-import { Clock, Check, FocusItem, LevelChip, LevelSelect, HoverCardLayer, useDialog } from './shared';
+import { Clock, Check, FocusItem, LevelChip, LevelSelect, PopMenu, HoverCardLayer, useDialog } from './shared';
 import { useWindowEvent } from '../models/hooks';
 import { aiReadOf } from '../controllers/categories';
 
@@ -119,8 +119,7 @@ function FocusActions({ itemKey, where }) {
     <button className="btn tiny ghost pri-act" onClick={() => releaseFocus(itemKey)}>Bring back</button></>;
   return <>{isPinned(itemKey) ? <button className="btn tiny pri-act on" onClick={() => releaseFocus(itemKey)} title="Stop keeping this in today's focus">Unpin</button>
     : where !== 'focus' && <button className="btn tiny ghost pri-act" onClick={() => liftFocus(itemKey)} title="Move into today's focus" aria-label="Move into today's focus"><span aria-hidden="true">↑</span> Focus</button>}
-    <select className="lv-select" aria-label="Delay" title="Take it off your list until then" value="" onChange={(changeEvent) => delayFocus(itemKey, LATER[changeEvent.target.value][1]())}>
-      <option value="" disabled>Later</option>{Object.entries(LATER).map(([id, [label]]) => <option key={id} value={id}>{label}</option>)}</select></>;
+    <PopMenu title="Later: take it off your list until then" label="Later" options={Object.entries(LATER).map(([id, [label]]) => [id, label])} onPick={(id) => delayFocus(itemKey, LATER[id][1]())} /></>;
 }
 
 // Today's focus and Upcoming on top, picked by the AI when you ask (else by due dates, priority and dependencies)

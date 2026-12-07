@@ -680,10 +680,19 @@ body.still .w-more svg { animation: none; }
 .pri-mail .chips { margin-top: 4px; }
 .pri-row > .pri-mail { flex: 1; min-width: 0; }
 /* per-row priority menu: quiet until set or hovered */
-.lv-select { flex: none; align-self: center; font: inherit; font-size: 12px; color: var(--text2); background: transparent; border: 1px solid var(--hair); border-radius: 8px; padding: 2px 4px; opacity: .55; transition: opacity .15s; }
-.pri-row:hover .lv-select, .lv-select:focus, .lv-select.set { opacity: 1; }
-.lv-select.set { color: var(--text); background: var(--fill); }
-.lv-select option { color: #1d1d1f; }
+.pop-menu { position: relative; flex: none; align-self: center; display: inline-flex; }
+.pop-trigger { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font: inherit; font-size: 12px; color: var(--text2); background: transparent; border: 1px solid var(--hair); border-radius: 8px; padding: 2px 6px 2px 8px; opacity: .55; transition: opacity .15s, background .15s; cursor: pointer; }
+.pop-trigger svg { width: 12px; height: 12px; transition: transform .15s; }
+.pop-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.pri-row:hover .pop-trigger, .pop-trigger:focus-visible, .pop-trigger[aria-expanded="true"], .pop-trigger.set { opacity: 1; }
+.pop-trigger:hover, .pop-trigger.set { color: var(--text); background: var(--fill); }
+.lv-menu .pop-trigger { min-width: 68px; justify-content: space-between; }
+.pop-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--z-popover); min-width: 128px; padding: 4px; display: flex; flex-direction: column; border-radius: var(--r-md); background: var(--glass); backdrop-filter: blur(24px) saturate(1.6); box-shadow: var(--shadow); border: 1px solid var(--edge-lo); }
+.pop-list.up { top: auto; bottom: calc(100% + 4px); }
+.pop-opt { text-align: left; font: inherit; font-size: 13px; color: var(--text); background: transparent; border: 0; border-radius: var(--r-sm); padding: 6px 10px; cursor: pointer; white-space: nowrap; }
+.pop-opt:hover, .pop-opt:focus-visible { background: var(--fill); outline: none; }
+.pop-opt[aria-checked="true"] { background: var(--sel); color: var(--blue-text); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .pop-trigger svg { transition: none; } }
 .pri-act { flex: none; align-self: center; opacity: .55; transition: opacity .15s; }
 .pri-row:hover .pri-act, .pri-act:focus-visible, .pri-act.on { opacity: 1; }
 .pri-back { flex: none; align-self: center; }
@@ -1060,7 +1069,7 @@ pre.copyable .copy-tag { position: absolute; top: 6px; right: 8px; }
 .flow-chip svg, .flow svg { width: 14px; height: 14px; vertical-align: -2px; }
 .acct-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
 .acct-btns .confirm-inline { justify-content: flex-end; } .acct-btns .confirm-text { flex-basis: 100%; text-align: right; }
-.seg.mini button { min-height: 24px; } .lv-select { min-height: 24px; }
+.seg.mini button { min-height: 24px; }
 
 /* the rule editor (Settings → Email → Categories). Each rule folds to one summary row: on/off, number, name, its
    conditions in words, where the mail goes. Unfolded, labels sit beside their controls; move and remove are at the
