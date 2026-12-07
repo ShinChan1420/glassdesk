@@ -380,7 +380,7 @@ function General() {
     </Card></>;
 }
 
-const SECTIONS = [
+export const SECTIONS = [
   ['email', 'Email', () => <><Accounts /><MailCategories /><MailSettings /></>],
   ['tasks', 'Tasks', () => <><Asana /><Jira /><Salesforce /><CalendarMilestones /></>],
   ['code', 'Code', () => <><GitHub /><Bitbucket /><AzureDevOps /><CodeWatch /><PullRequestTasks /></>],

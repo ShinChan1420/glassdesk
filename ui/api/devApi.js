@@ -67,7 +67,7 @@ function sampleAi() {
   const providers = Object.fromEntries(['claude', 'codex', 'copilot'].map((provider) => [provider, aiProviders[provider] ? { connected: true, mode: provider === 'claude' ? 'claude-code' : 'cli', version: 'v1.0.0', ready: true, detail: '', capabilities: { answer: true, terminal: true } } : { connected: false }]));
   for (const provider of Object.keys(aiProviders)) aiPermissions[provider] ||= { share: { email: true, tasks: true, code: true }, terminal: { launch: provider === 'claude', modify: provider === 'claude', publish: false } };
   return { connected: Object.keys(aiProviders).length > 0, providers, routing: aiRouting, permissions: aiPermissions, restingUntil: {}, problems: [], activities: AI_ACTIVITIES,
-    providerInfo: { claude: { label: 'Claude', modelSuggestions: ['opus', 'sonnet', 'haiku'] }, codex: { label: 'Codex', modelSuggestions: [] }, copilot: { label: 'Copilot', modelSuggestions: ['auto'] } },
+    providerInfo: { claude: { label: 'Claude', modelSuggestions: ['opus', 'sonnet', 'haiku'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }, codex: { label: 'Codex', modelSuggestions: ['gpt-6.2-sol', 'gpt-6-luna'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'], modelEfforts: { 'gpt-6.2-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'gpt-6-luna': ['low', 'medium', 'high'] } }, copilot: { label: 'Copilot', modelSuggestions: ['auto'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } },
     autoTriage: aiRouting.activities.triage.mode === 'auto', cli: true };
 }
 

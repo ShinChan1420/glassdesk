@@ -723,6 +723,8 @@ body.still .w-more svg { animation: none; }
 
 /* Appearance: text colour and panel opacity */
 .field::placeholder { color: var(--text3); }
+/* Chromium paints a value picked from a datalist as autofilled (light background, dark text); keep the field's own look */
+.field:-webkit-autofill, .field:autofill { -webkit-text-fill-color: var(--text); caret-color: var(--text); transition: background-color 0s 600000s, color 0s 600000s; }
 .text-swatches { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .text-swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--hair); padding: 0; }
 .text-swatch.on { box-shadow: 0 0 0 2px var(--blue); }

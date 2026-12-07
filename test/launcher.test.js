@@ -38,6 +38,21 @@ test('Windows: % is doubled, the title loses cmd metacharacters, and a double qu
   assert.throws(() => windowsScript({ title: 't', workFolder: 'C:\\', command: 'c.exe', args: ['line\r\nbreak'] }), /can't pass safely/);
 });
 
+test('Windows: an npm launcher with node.exe beside it (nvm) runs the CLI script, not bare node', { skip: process.platform !== 'win32' }, () => {
+  const CliRunner = require('../src/main/connector/ai/CliRunner');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-nvm-'));
+  const loader = path.join(folder, 'node_modules', '@github', 'copilot', 'npm-loader.js');
+  fs.mkdirSync(path.dirname(loader), { recursive: true });
+  fs.writeFileSync(loader, '');
+  fs.writeFileSync(path.join(folder, 'node.exe'), '');
+  fs.writeFileSync(path.join(folder, 'copilot.cmd'), 'IF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n)\r\n"%_prog%"  "%dp0%\\node_modules\\@github\\copilot\\npm-loader.js" %*\r\n');
+  const savedPath = process.env.PATH;
+  process.env.PATH = folder;
+  try {
+    assert.deepStrictEqual(CliRunner.onPath('copilot'), { command: path.join(folder, 'node.exe'), prefixArguments: [loader] });
+  } finally { process.env.PATH = savedPath; }
+});
+
 test('bridge key check is exact and constant-time', () => {
   assert.ok(Secrets.same('Bearer abc', 'Bearer abc'));
   assert.ok(!Secrets.same('Bearer abd', 'Bearer abc'));

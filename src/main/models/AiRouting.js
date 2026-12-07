@@ -6,12 +6,17 @@
 //   status       - what is actually true right now: installed, signed in, resting after a failure
 // A provider is only used when all three agree, so a routing choice can never widen what an assistant sees.
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const PROVIDERS = {
-  claude: { label: 'Claude', modelSuggestions: ['opus', 'sonnet', 'haiku'] },
-  codex: { label: 'Codex', modelSuggestions: [] },
-  copilot: { label: 'Copilot', modelSuggestions: ['auto'] },
+  claude: { label: 'Claude', modelSuggestions: ['opus', 'sonnet', 'haiku'], efforts: EFFORTS },
+  codex: { label: 'Codex', modelSuggestions: [], efforts: EFFORTS },
+  copilot: { label: 'Copilot', modelSuggestions: ['auto'], efforts: EFFORTS },
 };
+// an effort goes to a command line too, so only a known level passes; empty means the model's own default
+const EFFORT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const PROVIDER_IDS = Object.keys(PROVIDERS);
+// in place of a provider: every connected assistant in PROVIDER_IDS order, the first one allowed doing the work
+const AUTO = 'auto';
 
 // data: what the activity shows the assistant; needs: 'answer' (returns structured text) or 'terminal' (works in a terminal)
 // modifies: a terminal activity that edits files. Review never does: it always runs in a read-only profile.
@@ -44,10 +49,12 @@ const terminalPermission = (value) => {
 
 // One assistant choice ({ provider, model }) checked against what that provider can take
 function choiceProblem(choice, providers, where) {
+  if (choice?.provider === AUTO) return null; // Auto: each connected assistant's own default model and effort
   if (!choice || !PROVIDER_IDS.includes(choice.provider)) return `${where}: pick Claude, Codex or Copilot`;
   if (!providers[choice.provider]) return `${where}: ${AiRouting.providerName(choice.provider)} isn't connected. Connect it under AI assistants first`;
   const model = choice.model || '';
   if (model && !MODEL_NAME.test(model)) return `${where}: "${model}" isn't a model name. Use letters, digits, dots and dashes, or leave it empty for the default`;
+  if (choice.effort && !EFFORT_LEVELS.includes(choice.effort)) return `${where}: "${choice.effort}" isn't an effort level. Pick one from the list, or Default`;
   if (model && choice.provider === 'claude' && providers.claude.mode !== 'claude-code' && !/^claude-/.test(model)) {
     return `${where}: Claude with an API key or Platform sign-in needs a full model ID such as claude-sonnet-5-5, not "${model}"`;
   }
@@ -57,6 +64,7 @@ function choiceProblem(choice, providers, where) {
 class AiRouting {
   static PROVIDERS = PROVIDERS;
   static PROVIDER_IDS = PROVIDER_IDS;
+  static AUTO = AUTO;
   static ACTIVITIES = ACTIVITIES;
   static ACTIVITY_IDS = ACTIVITY_IDS;
   static RoutingError = RoutingError;
@@ -111,6 +119,7 @@ class AiRouting {
       if (!meta) { problems.push(`"${activity}" isn't an activity Workmate Desk knows`); continue; }
       if (!meta.modes.includes(setting.mode || meta.modes[0])) problems.push(`${meta.label}: "${setting.mode}" isn't available. Choose ${meta.modes.join(' or ')}`);
       if (!setting.provider) continue; // not set up: the activity is simply off
+      if (setting.provider === AUTO) continue;
       const problem = choiceProblem(setting, providers, meta.label);
       if (problem) problems.push(problem);
       else if (meta.needs === 'terminal' && !AiRouting.capabilities(setting.provider, providers[setting.provider]).terminal) {
@@ -154,24 +163,27 @@ class AiRouting {
     }
 
     const override = taskId ? routing.overrides?.[taskId]?.[activity] : null;
-    const primary = choice?.provider ? { provider: choice.provider, model: choice.model || '', reason: 'Chosen by this automation' }
-      : override?.provider ? { provider: override.provider, model: override.model || '', reason: 'Chosen for this task' }
-        : { provider: setting.provider, model: setting.model || '', reason: `Default for ${meta.label.toLowerCase()}` };
+    const primary = choice?.provider ? { provider: choice.provider, model: choice.model || '', effort: choice.effort || '', reason: 'Chosen by this automation' }
+      : override?.provider ? { provider: override.provider, model: override.model || '', effort: override.effort || '', reason: 'Chosen for this task' }
+        : { provider: setting.provider, model: setting.model || '', effort: setting.effort || '', reason: `Default for ${meta.label.toLowerCase()}` };
+    const auto = primary.provider === AUTO;
     const fallbacks = ((choice?.provider ? choice.fallbacks : setting.fallbacks) || []).filter((fallback) => fallback.provider !== primary.provider);
+    const listed = auto ? PROVIDER_IDS.filter((provider) => providers[provider]).map((provider) => ({ provider, model: '', effort: '' })) : [primary, ...fallbacks];
 
     const context = { providers, permissions, status, restingUntil, restingWhy, now, data };
     const candidates = [], skipped = [];
     const outOfUsage = (provider) => restingUntil[provider] > now && restingWhy[provider] === 'quota';
-    for (const [index, entry] of [primary, ...fallbacks].entries()) {
+    for (const [index, entry] of listed.entries()) {
       const why = AiRouting.blocker(entry.provider, activity, context);
       if (why) { skipped.push({ provider: entry.provider, why, outOfUsage: outOfUsage(entry.provider) }); continue; }
-      const reason = index === 0 ? entry.reason
-        : `Fallback you listed for ${meta.label.toLowerCase()}${skipped.length ? `: ${skipped[skipped.length - 1].why}` : ''}`;
-      candidates.push({ provider: entry.provider, model: entry.model || '', reason });
+      const reason = auto ? `Auto for ${meta.label.toLowerCase()}: the ${candidates.length ? 'next' : 'first'} connected assistant allowed to do it${skipped.length ? ` (${skipped[skipped.length - 1].why})` : ''}`
+        : index === 0 ? entry.reason
+          : `Fallback you listed for ${meta.label.toLowerCase()}${skipped.length ? `: ${skipped[skipped.length - 1].why}` : ''}`;
+      candidates.push({ provider: entry.provider, model: entry.model || '', effort: EFFORT_LEVELS.includes(entry.effort) ? entry.effort : '', reason });
     }
-    if (!choice?.provider && setting?.whenOut === 'any') {
-      const listed = new Set([primary, ...fallbacks].map((entry) => entry.provider));
-      for (const provider of PROVIDER_IDS.filter((id) => !listed.has(id) && providers[id])) {
+    if (!auto && !choice?.provider && setting?.whenOut === 'any') {
+      const named = new Set(listed.map((entry) => entry.provider));
+      for (const provider of PROVIDER_IDS.filter((id) => !named.has(id) && providers[id])) {
         if (AiRouting.blocker(provider, activity, context)) continue;
         candidates.push({ provider, model: '', standby: true, reason: `Stands in for ${meta.label.toLowerCase()}: the assistants you listed are out of usage` });
       }
@@ -216,7 +228,7 @@ class AiRouting {
   static forgetProvider(routing, provider) {
     for (const setting of Object.values(routing.activities)) {
       setting.fallbacks = (setting.fallbacks || []).filter((fallback) => fallback.provider !== provider);
-      if (setting.provider === provider) { const next = setting.fallbacks.shift(); setting.provider = next?.provider || ''; setting.model = next?.model || ''; }
+      if (setting.provider === provider) { const next = setting.fallbacks.shift(); setting.provider = next?.provider || ''; setting.model = next?.model || ''; setting.effort = next?.effort || ''; }
     }
     for (const [taskId, perTask] of Object.entries(routing.overrides || {})) {
       for (const activity of Object.keys(perTask)) if (perTask[activity]?.provider === provider) delete perTask[activity];

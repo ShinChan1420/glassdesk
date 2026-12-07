@@ -46,7 +46,8 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
       } : { connected: false }])),
       routing: ai.routing, permissions: ai.permissions, restingUntil: queue.restingUntil(), restingWhy: queue.restingWhy(),
       problems: Routing.validateRouting(ai.routing, providers()),
-      activities: Routing.ACTIVITIES, providerInfo: Routing.PROVIDERS,
+      activities: Routing.ACTIVITIES,
+      providerInfo: Object.fromEntries(Object.entries(Routing.PROVIDERS).map(([provider, info]) => [provider, { ...info, ...connectors?.[provider]?.catalogue?.() }])),
       // what the email list uses: may the app pre-read new mail, and is the first triage assistant a local CLI (one at a time)
       autoTriage: ai.routing.activities.triage?.mode === 'auto' && !!ai.routing.activities.triage?.provider,
       cli: ai.routing.activities.triage?.provider !== 'claude' || ai.claude?.mode === 'claude-code',
@@ -126,10 +127,11 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
     const clean = {
       version: 1,
       activities: Object.fromEntries(Routing.ACTIVITY_IDS.map((activity) => {
-        const setting = routing?.activities?.[activity] || {};
+        const given = routing?.activities?.[activity] || {};
+        const setting = given.provider === Routing.AUTO ? { ...given, model: '', effort: '', fallbacks: [] } : given;
         return [activity, {
-          provider: String(setting.provider || ''), model: String(setting.model || '').trim(), mode: String(setting.mode || Routing.ACTIVITIES[activity].modes[0]),
-          fallbacks: (setting.fallbacks || []).map((fallback) => ({ provider: String(fallback.provider || ''), model: String(fallback.model || '').trim() })),
+          provider: String(setting.provider || ''), model: String(setting.model || '').trim(), effort: String(setting.effort || ''), mode: String(setting.mode || Routing.ACTIVITIES[activity].modes[0]),
+          fallbacks: (setting.fallbacks || []).map((fallback) => ({ provider: String(fallback.provider || ''), model: String(fallback.model || '').trim(), effort: String(fallback.effort || '') })),
           whenOut: setting.whenOut === 'any' ? 'any' : 'stop', // when every listed assistant is out of usage
         }];
       })),
@@ -219,7 +221,7 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
   // choice: an automation's own provider, model and fallbacks (checked like routing; see Routing.resolve)
   function ask(activity, { signal, taskId, trigger, request, timeoutMilliseconds, choice = null, data = null }) {
     return run(activity, { signal, taskId, trigger, timeoutMilliseconds, choice, data,
-      work: (candidate, attemptSignal) => connectors[candidate.provider].ask(aiConfig()[candidate.provider], request(candidate), { model: candidate.model, key: keyFor(candidate.provider), signal: attemptSignal }) });
+      work: (candidate, attemptSignal) => connectors[candidate.provider].ask(aiConfig()[candidate.provider], request(candidate), { model: candidate.model, effort: candidate.effort, key: keyFor(candidate.provider), signal: attemptSignal }) });
   }
 
   // Email triage. A saved read is reused unless the renderer says it's stale (force) or you asked again.
@@ -228,7 +230,7 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
     const cached = key && aiCache.get(key);
     if (cached && !input.force) return cached.result;
     return queue.request(key || `triage:${now()}`, async (signal) => {
-      const routed = await run('triage', { signal, trigger: input.trigger || 'manual', work: (candidate, attemptSignal) => connectors[candidate.provider].answer(aiConfig()[candidate.provider], input, { model: candidate.model, key: keyFor(candidate.provider), signal: attemptSignal }) });
+      const routed = await run('triage', { signal, trigger: input.trigger || 'manual', work: (candidate, attemptSignal) => connectors[candidate.provider].answer(aiConfig()[candidate.provider], input, { model: candidate.model, effort: candidate.effort, key: keyFor(candidate.provider), signal: attemptSignal }) });
       const result = { ...routed.result, by: Routing.providerName(routed.provider), provider: routed.provider, model: routed.model || 'default', reason: routed.reason, readOn: input.today, fingerprint: input.fingerprint || '' };
       if (key) aiCache.save(key, result);
       return result;
@@ -252,7 +254,7 @@ function createAiService({ getConfig, saveConfig, encrypt, decrypt, connectors, 
       const profile = { modify: !!Routing.ACTIVITIES[activity].modifies && terminal.modify, publish: !!Routing.ACTIVITIES[activity].modifies && terminal.publish };
       const text = typeof prompt === 'function' ? prompt(candidate.provider) : prompt;
       if (typeof text !== 'string' || !text) throw new Error('No prompt for the assistant');
-      const command = await connectors[candidate.provider].terminal(aiConfig()[candidate.provider], { model: candidate.model, prompt: text, profile, cwd: workFolder });
+      const command = await connectors[candidate.provider].terminal(aiConfig()[candidate.provider], { model: candidate.model, effort: candidate.effort, prompt: text, profile, cwd: workFolder });
       openTerminal({ ...command, scriptFolder, workFolder, title });
       return { provider: candidate.provider, by: Routing.providerName(candidate.provider), model: candidate.model || 'default', reason: candidate.reason, profile, skipped: plan.skipped };
     };

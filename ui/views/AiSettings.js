@@ -7,7 +7,7 @@ import { useLoad, useDraft } from '../models/hooks';
 
 const IS_WINDOWS = typeof api.platform !== 'string' || api.platform === 'win32';
 const PROVIDERS = ['claude', 'codex', 'copilot'];
-const NAME = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot' };
+const NAME = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', auto: 'Auto' };
 const ExternalLink = ({ url, children }) => <a href="#" onClick={openLink(url)}>{children}</a>;
 const ai = () => state.config.ai;
 const connected = () => PROVIDERS.filter((provider) => ai().providers[provider]?.connected);
@@ -110,6 +110,15 @@ function ModelField({ provider, value, onChange, id }) {
     <datalist id={`${id}-models`}>{suggestions.map((model) => <option key={model} value={model} />)}</datalist></>;
 }
 
+const EFFORT_NAME = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra (delegates tasks)' };
+// Codex says which levels each model takes; Claude and Copilot share one list
+function EffortField({ provider, model, value, onChange, label }) {
+  const info = ai().providerInfo[provider] || {};
+  const levels = [...new Set([...(info.modelEfforts?.[model] || info.efforts || []), ...(value ? [value] : [])])];
+  return <select aria-label={label} className="field" value={value || ''} disabled={!provider} onChange={(changeEvent) => onChange(changeEvent.target.value)}>
+    <option value="">Default effort</option>{levels.map((level) => <option key={level} value={level}>{EFFORT_NAME[level] || level}</option>)}</select>;
+}
+
 // the handoff rules and checks: both cards load them, with one request between them
 let handoffSettingsRequest = null;
 const handoffSettings = () => (handoffSettingsRequest ||= api.handoffRules().finally(() => { handoffSettingsRequest = null; }));
@@ -147,19 +156,28 @@ export function AiRouting() {
       const fallbackChoices = usable.filter((provider) => provider !== setting.provider && !setting.fallbacks.some((fallback) => fallback.provider === provider));
       const runs = meta.modes.length > 1 && setting.mode === 'auto' ? 'runs automatically' : 'when you ask';
       const then = setting.fallbacks.length ? `then ${setting.fallbacks.map((fallback) => NAME[fallback.provider]).join(', ')}` : 'no fallback';
+      const auto = setting.provider === 'auto';
+      const runsLine = <div className="rule-line"><span className="rule-label">Runs</span>
+        {meta.modes.length > 1 ? <select aria-label={`${meta.label}: when it runs`} className="field" value={setting.mode} onChange={(changeEvent) => change(activity, { mode: changeEvent.target.value })}>
+          <option value="auto">Automatically</option><option value="on-demand">When I ask</option></select> : <span className="rule-note">When you ask (the only way this one runs)</span>}</div>;
       return <FoldCard key={activity} id={activity} folds={folds} off={!setting.provider} title={meta.label}
-        summary={setting.provider ? `${setting.model || 'Default model'} · ${runs} · ${then}` : 'Off: nothing runs for this'}
+        summary={!setting.provider ? 'Off: nothing runs for this' : auto ? `Any allowed assistant · ${runs}`
+          : `${setting.model || 'Default model'}${setting.effort ? ` · ${EFFORT_NAME[setting.effort] || setting.effort} effort` : ''} · ${runs} · ${then}`}
         aside={<span className={classNames('chip', setting.provider ? 'purple' : 'gray')}>{setting.provider ? <>{icons.spark}{NAME[setting.provider]}</> : 'Off'}</span>}>
         <p className="fcard-note">{meta.needs === 'terminal' ? 'Opens in a terminal' : 'Answers in the app'} · sees {meta.data.join(' and ')}</p>
         <div className="rule-line"><span className="rule-label">Assistant</span>
-          <select aria-label={`${meta.label}: assistant`} className="field" value={setting.provider} onChange={(changeEvent) => change(activity, { provider: changeEvent.target.value, model: '' })}>
-            <option value="">Off</option>{usable.map((provider) => <option key={provider} value={provider}>{NAME[provider]}</option>)}</select></div>
-        {setting.provider && <>
+          <select aria-label={`${meta.label}: assistant`} className="field" value={setting.provider} onChange={(changeEvent) => change(activity, { provider: changeEvent.target.value, model: '', effort: '' })}>
+            <option value="">Off</option>{usable.length > 1 && <option value="auto">Auto (any allowed assistant)</option>}{usable.map((provider) => <option key={provider} value={provider}>{NAME[provider]}</option>)}</select></div>
+        {auto && <>
+          <p className="rule-note">Tries {usable.map((provider) => NAME[provider]).join(', then ')} in that order, and uses the first one that's signed in, not resting, and allowed to see {meta.data.join(' and ')}. Each uses its own default model and effort.</p>
+          {runsLine}
+        </>}
+        {setting.provider && !auto && <>
           <div className="rule-line"><span className="rule-label">Model</span>
             <ModelField id={`route-${activity}`} provider={setting.provider} value={setting.model} onChange={(model) => change(activity, { model })} /></div>
-          <div className="rule-line"><span className="rule-label">Runs</span>
-            {meta.modes.length > 1 ? <select aria-label={`${meta.label}: when it runs`} className="field" value={setting.mode} onChange={(changeEvent) => change(activity, { mode: changeEvent.target.value })}>
-              <option value="auto">Automatically</option><option value="on-demand">When I ask</option></select> : <span className="rule-note">When you ask (the only way this one runs)</span>}</div>
+          <div className="rule-line"><span className="rule-label">Effort</span>
+            <EffortField label={`${meta.label}: effort`} provider={setting.provider} model={setting.model} value={setting.effort} onChange={(effort) => change(activity, { effort })} /></div>
+          {runsLine}
           <div className="rule-line"><span className="rule-label">If it fails</span>
             {setting.fallbacks.map((fallback, index) => <span key={fallback.provider} className="chip gray">{index + 1}. {NAME[fallback.provider]}{fallback.model ? ` (${fallback.model})` : ''}
               <button className="chip-x" aria-label={`Remove ${NAME[fallback.provider]}`} onClick={() => change(activity, { fallbacks: setting.fallbacks.filter((other) => other !== fallback) })}>×</button></span>)}
