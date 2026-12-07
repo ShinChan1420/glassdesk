@@ -3,6 +3,7 @@
 // One connector per service (connector/accounts/); this keeps the names the controllers use.
 const MailAccounts = require('./accounts/MailAccounts');
 const JiraConnector = require('./accounts/JiraConnector');
+const MondayConnector = require('./accounts/MondayConnector');
 const SalesforceConnector = require('./accounts/SalesforceConnector');
 const CodeHostConnector = require('./accounts/CodeHostConnector');
 const TokenCache = require('./accounts/TokenCache');
@@ -17,6 +18,7 @@ class AccountConnectors {
     const shared = { ...settings, tokens: new TokenCache() };
     this.mail = new MailAccounts(shared);
     this.jira = new JiraConnector(shared);
+    this.monday = new MondayConnector(shared);
     this.salesforce = new SalesforceConnector(shared);
     this.code = new CodeHostConnector(shared);
   }
@@ -32,6 +34,9 @@ class AccountConnectors {
   jiraFetch(apiPath, options) { return this.jira.request(apiPath, options); }
   connectJira(site, email, token) { return this.jira.connect(site, email, token); }
   disconnectJira() { return this.jira.disconnect(); }
+  mondayQuery(graphql, variables) { return this.monday.query(graphql, variables); }
+  connectMonday(token) { return this.monday.connect(token); }
+  disconnectMonday() { return this.monday.disconnect(); }
   salesforceFetch(apiPath, options) { return this.salesforce.request(apiPath, options); }
   connectSalesforce(clientId, loginUrl) { return this.salesforce.connect(clientId, loginUrl); }
   disconnectSalesforce() { return this.salesforce.disconnect(); }

@@ -128,7 +128,7 @@ const handoffSettings = () => (handoffSettingsRequest ||= api.handoffRules().fin
 const ACTIVITY_NEEDS = { triage: 'email', planning: 'tasks', implementation: 'tasks', review: 'code' };
 const activityAvailable = (activity) => !ACTIVITY_NEEDS[activity] || hasKind(ACTIVITY_NEEDS[activity]);
 // an activity that can't run yet says what it needs and where to set it up: [what, settings tab, button]
-const NEEDS_TEXT = { email: ['Connect a mail account', 'email', 'Set up email'], tasks: ['Connect Asana or Jira', 'tasks', 'Set up tasks'], code: ['Connect GitHub, Bitbucket or Azure DevOps', 'code', 'Set up code'] };
+const NEEDS_TEXT = { email: ['Connect a mail account', 'email', 'Set up email'], tasks: ['Connect Asana, Jira or monday.com', 'tasks', 'Set up tasks'], code: ['Connect GitHub, Bitbucket or Azure DevOps', 'code', 'Set up code'] };
 
 // assistants resting right now: out of usage (until the limit resets) or after a failure
 function Resting() {

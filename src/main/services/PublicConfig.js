@@ -26,6 +26,7 @@ class PublicConfig {
       google: { clientId: config.google.clientId || '', hasSecret: !!config.google.secret },
       microsoft: { clientId: config.microsoft?.clientId || '', tenant: config.microsoft?.tenant || '' },
       jira: { connected: !!config.jira?.token, site: config.jira?.site || '', email: config.jira?.email || '', user: config.jira?.user || null },
+      monday: { connected: !!config.monday?.token, user: config.monday?.user || null, slug: config.monday?.slug || '' },
       salesforce: {
         connected: !!config.salesforce?.refresh, clientId: config.salesforce?.clientId || '', loginUrl: config.salesforce?.loginUrl || '',
         instanceUrl: config.salesforce?.instanceUrl || '', user: config.salesforce?.user || null, port: AccountConnectors.SALESFORCE_PORT,

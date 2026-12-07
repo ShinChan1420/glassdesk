@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import Urgency from '../models/urgency';
 import { state, api, render, store, toast, BusyButton, classNames, icons, Avatar, formatShortDate, isJira, tasksOn, allTasks, dueLabel, dueTone, formatFileSize, openLink } from '../models/core';
 import {
-  loadBoard, myColumns, jiraColumns, homeBoard, allBoards, boardName, openTask, closeTask, moveTask, setDoneView, threadsForTask, openDependencies, taskUrl, timerGid, formatDuration, matchesQuery,
+  loadBoard, myColumns, jiraColumns, mondayColumns, homeBoard, allBoards, boardName, openTask, closeTask, moveTask, setDoneView, threadsForTask, openDependencies, taskUrl, timerGid, formatDuration, matchesQuery,
   startTimer, stopTimer, toggleComplete, loadSections, setSection, addToProject, setCustomField, postComment, saveCommentEdit, htmlLines, pickJiraTransition,
 } from '../controllers/data';
 import { Check, Clock, Resizer, RelatedMail, CommentRow, Composer, UrgencyPicker } from './shared';
@@ -13,14 +13,14 @@ import { HandoffsPanel } from './Handoffs';
 import { loadHandoffs } from '../controllers/handoffs';
 import { codeSnapshot } from '../controllers/context';
 
-const isProject = (boardSource) => boardSource !== 'my' && boardSource !== 'jira';
+const isProject = (boardSource) => !['my', 'jira', 'monday'].includes(boardSource);
 
 // the columns as shown: Me view of a project board keeps my tasks plus other people's that block or wait on mine
 function shownColumns() {
   const query = state.taskQuery.trim();
   const showEveryone = state.teamView || !isProject(state.boardSource);
   const base = state.doneView ? [{ gid: 'done', name: 'Completed in the last 30 days', tasks: state.done?.tasks || [] }]
-    : state.boardSource === 'my' ? myColumns() : state.boardSource === 'jira' ? jiraColumns() : state.board?.columns || [];
+    : state.boardSource === 'my' ? myColumns() : state.boardSource === 'jira' ? jiraColumns() : state.boardSource === 'monday' ? mondayColumns() : state.board?.columns || [];
   return base
     .map((column) => ({ ...column, tasks: column.tasks.filter((task) => (showEveryone || task.mine || task.blocksMe || task.waitsOnMe) && (!query || matchesQuery(task, query))) }))
     .filter((column) => !query || column.tasks.length); // while searching, hide columns with no hits
@@ -71,7 +71,7 @@ let dragGid = null;
 
 function Board({ columns, loading }) {
   const [dropColumnGid, setDropColumnGid] = useState(null);
-  if (!tasksOn()) return <div className="board"><div className="empty big">Connect Asana or Jira in Settings to see your boards.</div></div>;
+  if (!tasksOn()) return <div className="board"><div className="empty big">Connect Asana, Jira or monday.com in Settings to see your boards.</div></div>;
   if (loading || (state.loading && !allTasks().length)) return <div className="board"><div className="empty">Loading board…</div></div>;
   const fixed = (column) => !dragGid || column.gid === 'none' || state.doneView;
   const over = (column) => (dragEvent) => { if (fixed(column)) return; dragEvent.preventDefault(); setDropColumnGid(column.gid); };

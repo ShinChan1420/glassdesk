@@ -26,7 +26,7 @@ const SLICES = {
     categories: null, category: '', categoryProposal: null, // your mail categories and rules; the one shown ('' = all); an AI proposal you haven't answered
   },
   tasks: {
-    tasks: [], jira: [], timer: null, everhourTime: {}, sections: {}, attachments: {}, files: [], drafts: {}, completing: new Set(), taskQuery: '',
+    tasks: [], jira: [], monday: [], timer: null, everhourTime: {}, sections: {}, attachments: {}, files: [], drafts: {}, completing: new Set(), taskQuery: '',
     boardOpened: false, defaultBoard: null, userTaskList: null, mySections: [], boards: [], boardSource: 'my', board: null, taskSelection: null,
     taskDetail: null, teamView: false, doneView: false, done: null,
   },

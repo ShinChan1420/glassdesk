@@ -10,6 +10,7 @@ import { loadEvents } from './calendar';
 import { loadCases } from './cases';
 import { loadTimer } from './everhour';
 import { loadJira } from './jira';
+import { loadMonday } from './monday';
 import { gotoMail, heads, isNoise, loadEmails } from './mail';
 import { backgroundAnalyze, rescore } from './triage';
 import { inInbox } from './categories';
@@ -29,6 +30,7 @@ function noticeNew(storeKey, list, label) {
 function checkNotices() {
   if (state.tasksLoaded) noticeNew('seenTasks', state.tasks, 'Asana task');
   if (state.jiraLoaded) noticeNew('seenJira', state.jira, 'Jira issue');
+  if (state.mondayLoaded) noticeNew('seenMonday', state.monday, 'monday.com item');
   const first = store.get('seenUrgent') === null;
   const told = new Set(store.get('seenUrgent') || []);
   const urgent = heads(state.emails).filter((email) => email.urgency?.level === 'urgent' && email.labelIds.includes('UNREAD') && !isNoise(email) && inInbox(email) && !told.has(email.key));
@@ -40,7 +42,7 @@ function checkNotices() {
 export async function loadAll() {
   if (state.loading) return;
   state.loading = true; state.lastLoad = Date.now(); render();
-  const jobs = [loadEmails(), loadEvents(), loadTasks(), loadJira(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null, codeOn() ? loadCode() : null];
+  const jobs = [loadEmails(), loadEvents(), loadTasks(), loadJira(), loadMonday(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null, codeOn() ? loadCode() : null];
   (await Promise.allSettled(jobs)).forEach((result) => result.status === 'rejected' && toast(errorText(result.reason)));
   state.loading = false;
   rescore(); render();

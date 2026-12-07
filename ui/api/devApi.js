@@ -75,6 +75,7 @@ const config = {
   accounts: [{ id: 'g1', provider: 'google', email: 'sam@example.com', needsReconnect: false, canModify: true }],
   google: { clientId: 'demo.apps.googleusercontent.com', hasSecret: true }, microsoft: { clientId: '', tenant: '' },
   jira: { connected: false, site: '', email: '', user: null },
+  monday: { connected: true, user: { id: '1', name: 'Sam Sample' }, slug: 'sample' },
   salesforce: { connected: false, clientId: '', loginUrl: '', instanceUrl: '', user: null, port: 47890 },
   asana: { connected: true, user: currentUser, workspaces: [{ gid: 'w1', name: 'Example Co' }], workspaceGid: 'w1' },
   everhour: { connected: false, user: null }, github: { connected: true, user: { login: 'samlee', name: 'Sam Lee' } }, mcp: { enabled: false }, ai: sampleAi(),
@@ -171,6 +172,11 @@ const known = {
   wallpaper: () => ok(null), aiCached: (keys) => ok(Object.fromEntries(keys.filter((key) => key.endsWith(':m7')).map((key) => [key, { summary: 'Asks for card details to restore an account', urgency: 'urgent', urgency_reason: 'Threatens suspension', action_needed: 'None', suggestions: [], new_task: { suggested: false, name: '' }, category: '', category_reason: '', looks_like: 'scam', looks_like_reason: 'Sender domain is not the bank\'s and it asks for card details', by: 'Claude', provider: 'claude', model: 'sonnet', readOn: new Date().toDateString() }]))), attachments: () => ok([]), mail, asana, code,
   categories: () => ok(Categories.clean(sampleCategories).setup),
   setCategories: (setup) => { const cleaned = Categories.clean(setup); sampleCategories = cleaned.setup; return ok(cleaned); },
+  mondayConnect: () => ok(config), mondayDisconnect: () => ok(config),
+  monday: (graphql) => ok(/columns\(types: \[people\]\)/.test(graphql) ? { boards: [{ id: '10', name: 'Launch plan', url: 'https://sample.monday.com/boards/10', columns: [{ id: 'person' }] }] }
+    : /^\{ b0:/.test(graphql) ? { b0: [{ items_page: { items: [{ id: '501', name: 'Approve launch budget', url: 'https://sample.monday.com/boards/10/pulses/501', updated_at: new Date().toISOString(),
+      column_values: [{ id: 'status', type: 'status', label: 'Working on it', is_done: false }, { id: 'date4', type: 'date', date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), column: { title: 'Due date' } }] }] } }] }
+    : /settings/.test(graphql) ? { boards: [{ columns: [{ settings: { labels: [{ index: 0, label: 'Working on it' }, { index: 1, label: 'Done', is_done: true }] } }] }] } : { change_simple_column_value: { id: '501' } }),
   planFocus: ({ items }) => ok({ focus: items.slice(1, 4).map((item) => ({ key: item.key, why: 'Sample: due soon' })), upcoming: items.slice(4, 7).map((item) => ({ key: item.key, why: 'Sample: this week' })), notes: '', by: 'Claude', model: 'default' }),
   suggestCategories: () => new Promise((resolve) => setTimeout(() => resolve({
     by: 'Claude', model: 'default', notes: 'Sample proposal', defaultCategory: 'main',

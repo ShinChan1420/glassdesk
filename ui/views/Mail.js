@@ -302,7 +302,7 @@ const threadFiles = (body) => [...new Map([...body.messages].reverse().flatMap((
   .map((attachment) => [`${attachment.name}|${attachment.size}`, attachment])).values()];
 
 function Focus() {
-  if (!tasksOn()) return <div className="empty">Connect Asana or Jira in Settings to see tasks here.</div>;
+  if (!tasksOn()) return <div className="empty">Connect Asana, Jira or monday.com in Settings to see tasks here.</div>;
   const rated = rankedTasks();
   const signalTasks = rated.filter((rankedTask) => rankedTask.signal.signal), noise = rated.filter((rankedTask) => !rankedTask.signal.signal);
   return <>

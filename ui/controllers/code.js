@@ -377,7 +377,7 @@ const linkedGids = (item) => [...new Set([...item.links, ...manualLinks(item)])]
 // tasks whose names share words with the pull request, like the suggestions on an email
 export const suggestedTasks = (item) => {
   const linked = new Set(linkedGids(item));
-  return Urgency.matchTasks({ subject: item.title, snippet: `${item.branch} ${item.text}`.slice(0, 2000) }, allTasks()).filter((task) => !linked.has(task.gid)).slice(0, 5);
+  return Urgency.matchTasks({ subject: item.title, snippet: `${item.branch} ${item.text}`.slice(0, 2000) }, allTasks()).filter((task) => !linked.has(task.gid) && task.source !== 'monday').slice(0, 5); // monday.com items can't take pull request comments yet
 };
 
 let byId = new Map(), byIdFrom = null;

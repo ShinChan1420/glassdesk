@@ -75,6 +75,19 @@
     };
   }
 
+  // a monday.com item in the shape of an Asana task; a date column titled like a due date wins over other dates
+  function mondayTask(board, item) {
+    const values = item.column_values || [];
+    const status = values.find((value) => value.type === 'status');
+    const dates = values.filter((value) => value.type === 'date' && value.date);
+    const due = dates.find((value) => /\b(due|deadline|end)\b/i.test(value.column?.title || '')) || dates.find((value) => /^date$/i.test(value.column?.title || ''));
+    return {
+      gid: `monday:${item.id}`, source: 'monday', name: item.name, due_on: due?.date || null, modified_at: item.updated_at || null, notes: '',
+      projects: [{ gid: `monday:board:${board.id}`, name: board.name }], permalink_url: item.url || `${board.url}/pulses/${item.id}`,
+      status: status?.label || status?.text || 'No status', statusColumn: status?.id || '', boardId: String(board.id), done: !!status?.is_done,
+    };
+  }
+
   // Atlassian Document Format for a plain-text comment: one paragraph per non-empty line
   const toAtlassianDocument = (text) => ({
     type: 'doc', version: 1,
@@ -273,7 +286,7 @@
 
   const api = {
     needsRelist, nextBatch, fillTemplate, asanaHtml, atlassianWithLinks,
-    mailKey, gmailEmail, outlookEmail, outlookLabels, outlookEvent, addressLine, jiraTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
+    mailKey, gmailEmail, outlookEmail, outlookLabels, outlookEvent, addressLine, jiraTask, mondayTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
     PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, githubJobs, bitbucketSteps, azureTimeline, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
   };
   if (typeof module !== 'undefined') module.exports = api; else root.Sources = api;

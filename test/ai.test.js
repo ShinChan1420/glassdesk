@@ -402,3 +402,18 @@ test('focus:plan runs through the queue with a cancel signal', async () => {
   assert.deepStrictEqual(plan.focus, [{ key: 'task:1', why: 'due' }]);
   assert.strictEqual(plan.by, 'Claude');
 });
+
+test('MondayConnector signs in with the token and turns GraphQL errors into errors', async () => {
+  const MondayConnector = require('../src/main/connector/accounts/MondayConnector');
+  const config = {};
+  const connector = new MondayConnector({ getConfig: () => config, saveConfig: () => {}, encrypt: (text) => `enc:${text}`, decrypt: (text) => text.slice(4) });
+  const sent = [];
+  connector.request = async (apiPath, options, settings) => { sent.push({ apiPath, body: JSON.parse(options.body), headers: connector.authHeaders(settings) }); return sent.length === 1 ? { data: { me: { id: 7, name: 'Sam', email: 's@x', account: { slug: 'acme' } } } } : { errors: [{ message: 'Column not found' }] }; };
+  Object.defineProperty(connector, 'config', { get: () => config });
+  await connector.connect(' tok ');
+  assert.deepStrictEqual(config.monday.user, { id: '7', name: 'Sam', email: 's@x' });
+  assert.strictEqual(config.monday.slug, 'acme');
+  assert.strictEqual(sent[0].headers.Authorization, 'tok');
+  assert.ok(sent[0].headers['API-Version']);
+  await assert.rejects(connector.query('{ boards { id } }'), /Column not found/);
+});

@@ -4,6 +4,7 @@ export * from '../api/endpoints';
 export * from './mail';
 export * from './asana';
 export * from './jira';
+export * from './monday';
 export * from './everhour';
 export * from './calendar';
 export * from './triage';

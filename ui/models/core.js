@@ -160,15 +160,16 @@ export const formatShortDate = (date) => {
   if (now - date < 6 * DAY) return date.toLocaleDateString([], { weekday: 'short' });
   return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
 };
-export const allTasks = () => [...state.tasks, ...state.jira]; // Asana tasks and Jira issues, same shape
-// tasks by gid, rebuilt only when state.tasks or state.jira is replaced (so replace those arrays, don't push into them)
+export const allTasks = () => [...state.tasks, ...state.jira, ...state.monday]; // Asana tasks, Jira issues and monday.com items, same shape
+// tasks by gid, rebuilt only when one of those lists is replaced (so replace those arrays, don't push into them)
 let byId = new Map(), byIdFrom = [];
 export const taskById = (gid) => {
-  if (byIdFrom[0] !== state.tasks || byIdFrom[1] !== state.jira) { byId = new Map(allTasks().map((task) => [task.gid, task])); byIdFrom = [state.tasks, state.jira]; }
+  if (byIdFrom[0] !== state.tasks || byIdFrom[1] !== state.jira || byIdFrom[2] !== state.monday) { byId = new Map(allTasks().map((task) => [task.gid, task])); byIdFrom = [state.tasks, state.jira, state.monday]; }
   return byId.get(gid);
 };
 export const isJira = (gid) => String(gid || '').startsWith('jira:');
-export const tasksOn = () => state.config.asana.connected || state.config.jira.connected;
+export const isMonday = (gid) => String(gid || '').startsWith('monday:');
+export const tasksOn = () => state.config.asana.connected || state.config.jira.connected || !!state.config.monday?.connected;
 // which kinds of service you've connected: options about one you haven't are left out (no pull request settings
 // without a code host, no email settings without a mail account…)
 export const connectedKinds = () => ({

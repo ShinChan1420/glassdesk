@@ -15,6 +15,10 @@ contextBridge.exposeInMainWorld('api', {
   jiraConnect: call('jira:connect'),
   jiraDisconnect: call('jira:disconnect'),
   jira: call('jira:fetch'),
+  mondayConnect: call('monday:connect'),
+  mondayDisconnect: call('monday:disconnect'),
+  monday: call('monday:query'), // (graphql, variables) -> data
+
   salesforceConnect: call('sf:connect'),
   salesforceDisconnect: call('sf:disconnect'),
   salesforce: call('sf:fetch'),

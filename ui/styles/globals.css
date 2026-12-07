@@ -643,7 +643,7 @@ body.still .w-more svg { animation: none; }
 .acct-pick { padding: 5px 28px 5px 10px; font-size: 12px; }
 .acct-row { justify-content: space-between; gap: 10px; } .acct-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .row > .acct-btns { display: flex; gap: 6px; flex: none; }
-.badge.jira { background: linear-gradient(135deg, #2684ff, #0052cc); } .badge.sf { background: linear-gradient(135deg, #1ab0f0, #0b6fb7); }
+.badge.jira { background: linear-gradient(135deg, #2684ff, #0052cc); } .badge.monday { background: linear-gradient(135deg, #ff3d57, #6161ff); } .badge.sf { background: linear-gradient(135deg, #1ab0f0, #0b6fb7); }
 .cases { display: grid; grid-template-columns: var(--w-list, 340px) minmax(0, 1fr); gap: 12px; height: 100%; }
 #cases-list { padding: 0 8px 8px; }
 .status-grid .wide { width: 100%; } .status-grid .grow { flex: 1; min-width: 0; }

@@ -155,3 +155,12 @@ console.log('sources tests passed');
   assert.ok(!('recurringEventId' in allDay) && !('hangoutLink' in allDay));
   assert.strictEqual(Sources.outlookEvent(outlook, { id: 'x', isCancelled: true, start: {}, end: {} }).status, 'cancelled');
 }
+
+// a monday.com item: the due-date column wins over other dates; a done status is flagged
+const mondayItem = Sources.mondayTask({ id: 10, name: 'Launch', url: 'https://x.monday.com/boards/10' }, { id: '501', name: 'Approve budget', column_values: [
+  { id: 'status', type: 'status', label: 'Done', is_done: true }, { id: 'd1', type: 'date', date: '2026-12-01', column: { title: 'Start' } }, { id: 'd2', type: 'date', date: '2026-12-11', column: { title: 'Due date' } }] });
+assert.strictEqual(mondayItem.gid, 'monday:501');
+assert.strictEqual(mondayItem.due_on, '2026-12-11');
+assert.strictEqual(mondayItem.done, true);
+assert.strictEqual(mondayItem.statusColumn, 'status');
+assert.strictEqual(mondayItem.permalink_url, 'https://x.monday.com/boards/10/pulses/501');

@@ -66,7 +66,7 @@ You triage one email for a busy professional. You compare it with their open wor
 
 function userContent({ email, tasks, today, categories = [] }) {
   const items = tasks.map((task) => ({
-    id: task.gid, title: task.name, source: task.source === 'jira' ? 'jira' : 'asana',
+    id: task.gid, title: task.name, source: ['jira', 'monday'].includes(task.source) ? task.source : 'asana',
     project: task.projects?.map((project) => project.name).join(', ') || null, status: task.status || null, priority: task.priority || null,
     due: task.due_on || (task.due_at ? task.due_at.slice(0, 10) : null), notes: (task.notes || '').slice(0, 300) || null,
   }));
