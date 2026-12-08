@@ -115,7 +115,7 @@
     for (const [, workItemId] of text.matchAll(AZURE_BOARDS)) refs.add(`azure:${workItemId}`);
     return [...refs];
   }
-  const codeItem = (fields) => ({ comments: null, author: '', branch: '', target: '', created: null, reviewers: [], checks: null, text: '', type: '', due: null, ...fields, links: linkedRefs(`${fields.title} ${fields.branch || ''} ${fields.text || ''}`) });
+  const codeItem = (fields) => ({ comments: null, author: '', branch: '', target: '', created: null, reviewers: [], checks: null, text: '', type: '', due: null, priority: '', ...fields, links: linkedRefs(`${fields.title} ${fields.branch || ''} ${fields.text || ''}`) });
 
   // what needs you comes first: a review asked of you outranks the pull request's own state
   function pullRequestStatus({ merged, closed, reviewRequested, draft, changesRequested, checksFailing, approved }) {
@@ -149,8 +149,15 @@
     return codeItem({
       id: `github:issue:${repo}#${node.number}`, host: 'github', kind: 'issue', number: node.number, title: node.title, repo, url: node.url, updated: node.updatedAt,
       author: node.author?.login || '', text: node.body || '', comments: node.comments?.totalCount || 0, status: lower(node.state) === 'closed' ? 'Closed' : 'Open', ref: { repo, number: node.number },
+      due: node.milestone?.dueOn || null, priority: githubPriority((node.labels?.nodes || []).map((label) => label.name)),
     });
   }
+
+  // GitHub has no priority field: teams use labels like P1 or "priority: high"
+  const githubPriority = (labels) => {
+    const label = labels.find((name) => /\b(p[0-4]|priority|critical|urgent|blocker)\b/i.test(name));
+    return !label ? '' : /\b(p[01]|critical|urgent|blocker|high)\b/i.test(label) ? 'High' : label;
+  };
 
   const GITHUB_RUN = { in_progress: 'Running', queued: 'Queued', waiting: 'Queued', requested: 'Queued', pending: 'Queued' };
   const GITHUB_CONCLUSION = { success: 'Succeeded', neutral: 'Succeeded', skipped: 'Succeeded', cancelled: 'Cancelled' }; // anything else is a failure
@@ -255,8 +262,18 @@
       id: `azure:${workItem.id}`, host: 'azure', kind: 'issue', number: workItem.id, title: fields['System.Title'] || '', repo: project, type: fields['System.WorkItemType'] || '',
       url: `https://dev.azure.com/${org}/${encodeURIComponent(project)}/_workitems/edit/${workItem.id}`, updated: fields['System.ChangedDate'], status: fields['System.State'] || '',
       due: fields['Microsoft.VSTS.Scheduling.DueDate'] || fields['Microsoft.VSTS.Scheduling.TargetDate'] || null, ref: { project, id: workItem.id, type: fields['System.WorkItemType'] || '' },
+      priority: AZURE_PRIORITY[fields['Microsoft.VSTS.Common.Priority']] || '',
     });
   }
+  const AZURE_PRIORITY = { 1: 'Highest', 2: 'High', 3: 'Medium', 4: 'Low' };
+
+  // open issues and work items assigned to you, in the shape of an Asana task; Azure due dates are UTC times of a local day, GitHub's are Pacific midnight
+  const ISSUE_DONE = /^(closed|done|removed|completed)$/i;
+  const issueTasks = (items) => items.filter((item) => item.kind === 'issue' && item.mine && !item.done && !ISSUE_DONE.test(item.status)).map((item) => ({
+    gid: item.id, source: item.host, name: item.host === 'azure' ? `${item.type} ${item.number} ${item.title}` : `#${item.number} ${item.title}`,
+    due_on: !item.due ? null : item.host === 'github' ? item.due.slice(0, 10) : new Date(item.due).toLocaleDateString('en-CA'), modified_at: item.updated || null, notes: (item.text || '').slice(0, 2000),
+    projects: [{ gid: `${item.host}:repo:${item.repo}`, name: item.repo }], permalink_url: item.url, status: item.status, priority: item.priority,
+  }));
 
   // ---------- status comments on tasks: {placeholders} filled in, [label](url) turned into real links ----------
   const fillTemplate = (template, values) => String(template).replace(/\{(\w+)\}/g, (whole, name) => (name in values ? values[name] : whole));
@@ -287,7 +304,7 @@
   const api = {
     needsRelist, nextBatch, fillTemplate, asanaHtml, atlassianWithLinks,
     mailKey, gmailEmail, outlookEmail, outlookLabels, outlookEvent, addressLine, jiraTask, mondayTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
-    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, githubJobs, bitbucketSteps, azureTimeline, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem,
+    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, githubJobs, bitbucketSteps, azureTimeline, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem, issueTasks,
   };
   if (typeof module !== 'undefined') module.exports = api; else root.Sources = api;
 })(this);

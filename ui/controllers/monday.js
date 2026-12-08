@@ -25,9 +25,10 @@ export async function loadMonday() {
   state.mondayLoaded = true;
 }
 
-export function mondayColumns() {
+export const mondayColumns = () => statusColumns(state.monday);
+export function statusColumns(tasks) {
   const columns = new Map();
-  for (const task of state.monday) {
+  for (const task of tasks) {
     if (!columns.has(task.status)) columns.set(task.status, { gid: task.status, name: task.status, tasks: [] });
     columns.get(task.status).tasks.push(task);
   }

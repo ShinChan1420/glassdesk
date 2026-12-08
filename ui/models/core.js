@@ -3,6 +3,7 @@ import { useSelector } from 'react-redux';
 import { produce } from 'immer';
 import { store as reduxStore, readField, writeFields, redraw, fieldNames, refreshRequested } from './store';
 import Urgency from './urgency';
+import Sources from './sources';
 // window.api comes from preload.js; in a plain browser (npm run dev:ui) a fake one with sample data stands in, never in a build
 export const api = window.api || (process.env.NODE_ENV !== 'production' ? require('../api/devApi').default : undefined);
 
@@ -160,16 +161,23 @@ export const formatShortDate = (date) => {
   if (now - date < 6 * DAY) return date.toLocaleDateString([], { weekday: 'short' });
   return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
 };
-export const allTasks = () => [...state.tasks, ...state.jira, ...state.monday]; // Asana tasks, Jira issues and monday.com items, same shape
+// GitHub issues and Azure work items assigned to you come from the Code tab's load
+let issues = [], issuesFrom = null;
+const issueTasks = () => { if (issuesFrom !== state.code.items) { issuesFrom = state.code.items; issues = Sources.issueTasks(issuesFrom); } return issues; };
+export const allTasks = () => [...state.tasks, ...state.jira, ...state.monday, ...issueTasks()]; // all in the shape of an Asana task
 // tasks by gid, rebuilt only when one of those lists is replaced (so replace those arrays, don't push into them)
 let byId = new Map(), byIdFrom = [];
 export const taskById = (gid) => {
-  if (byIdFrom[0] !== state.tasks || byIdFrom[1] !== state.jira || byIdFrom[2] !== state.monday) { byId = new Map(allTasks().map((task) => [task.gid, task])); byIdFrom = [state.tasks, state.jira, state.monday]; }
+  const lists = [state.tasks, state.jira, state.monday, issueTasks()];
+  if (lists.some((list, index) => list !== byIdFrom[index])) { byId = new Map(allTasks().map((task) => [task.gid, task])); byIdFrom = lists; }
   return byId.get(gid);
 };
 export const isJira = (gid) => String(gid || '').startsWith('jira:');
 export const isMonday = (gid) => String(gid || '').startsWith('monday:');
-export const tasksOn = () => state.config.asana.connected || state.config.jira.connected || !!state.config.monday?.connected;
+export const isIssue = (gid) => /^(github:issue:|azure:\d)/.test(String(gid || ''));
+export const takesComments = (gid) => !isMonday(gid) && !isIssue(gid); // only Asana and Jira take pull request comments
+export const issuesOn = () => !!(state.config.github?.connected || state.config.azure?.connected);
+export const tasksOn = () => state.config.asana.connected || state.config.jira.connected || !!state.config.monday?.connected || issuesOn();
 // which kinds of service you've connected: options about one you haven't are left out (no pull request settings
 // without a code host, no email settings without a mail account…)
 export const connectedKinds = () => ({

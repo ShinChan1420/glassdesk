@@ -25,11 +25,11 @@ const Analysis = zod.object({
 // One set of instructions for every assistant (Claude, Codex, Copilot): plain headings, numbered
 // decisions with explicit rules, and inputs in tagged blocks, so any model reads it the same way.
 const SYSTEM = `# Role
-You triage one email for a busy professional. You compare it with their open work items (Asana tasks and Jira issues) and give advice. You never act: the user decides what to do.
+You triage one email for a busy professional. You compare it with their open work items (tasks, issues and tickets from their trackers) and give advice. You never act: the user decides what to do.
 
 # Inputs
 - <today>: today's date.
-- <work_items>: a JSON array of open work items. Fields: id, title, source ("asana" or "jira"), project, status, priority, due (YYYY-MM-DD or null), notes (first 300 characters).
+- <work_items>: a JSON array of open work items. Fields: id, title, source ("asana", "jira", "monday", "github" or "azure"), project, status, priority, due (YYYY-MM-DD or null), notes (first 300 characters).
 - <email>: one email with its headers and body.
 - <categories>: the user's mail categories (JSON): id, name and a description of what belongs there. May be empty.
 
@@ -66,7 +66,7 @@ You triage one email for a busy professional. You compare it with their open wor
 
 function userContent({ email, tasks, today, categories = [] }) {
   const items = tasks.map((task) => ({
-    id: task.gid, title: task.name, source: ['jira', 'monday'].includes(task.source) ? task.source : 'asana',
+    id: task.gid, title: task.name, source: ['jira', 'monday', 'github', 'azure'].includes(task.source) ? task.source : 'asana',
     project: task.projects?.map((project) => project.name).join(', ') || null, status: task.status || null, priority: task.priority || null,
     due: task.due_on || (task.due_at ? task.due_at.slice(0, 10) : null), notes: (task.notes || '').slice(0, 300) || null,
   }));

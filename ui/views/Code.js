@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Markdown from './Markdown';
-import { state, api, render, store, toast, BusyButton, Avatar, classNames, icons, formatShortDate, openLink, allTasks, taskById } from '../models/core';
+import { state, api, render, store, toast, BusyButton, Avatar, classNames, icons, formatShortDate, openLink, allTasks, taskById, takesComments } from '../models/core';
 import {
   HOST_NAME, CODE_VIEWS, interest, statusesOf, toggleInterest, shownStatuses, isShown, toggleShown, showAllStatuses, openCodeItem, gotoCode, selectedCodeItem, linkedOf, codeForTask, postCodeComment, setIssueStatus,
   setCodeLinks, manualLinks, suggestedTasks, statusComment, commentOnTask, CLOSED_PR, mailForCode, codeForMail, openCodeSettings, markAllRead, starredRepos, toggleStar, closeCodeItem,
@@ -289,7 +289,7 @@ function LinkedTasks({ item }) {
   const hits = query.trim() ? allTasks().filter((task) => !linkedIds.has(task.gid) && matchesQuery(task, query.trim())).slice(0, 8) : [];
   return <><div className="sub">Linked tasks {linked.length || ''}</div>
     {linked.map((target) => <div key={target.id} className="dep"><span className="tdot" /><a href="#" className="dep-name" onClick={(clickEvent) => { clickEvent.preventDefault(); target.open(); }}>{target.name}</a>
-      {item.kind === 'pr' && taskById(target.id) && <button className="link-btn" onClick={() => startDraft(target.id, item.status === 'Merged' ? 'merged' : 'review')} title="Comment on this task with the pull request's status">Post status</button>}
+      {item.kind === 'pr' && taskById(target.id) && takesComments(target.id) && <button className="link-btn" onClick={() => startDraft(target.id, item.status === 'Merged' ? 'merged' : 'review')} title="Comment on this task with the pull request's status">Post status</button>}
       {manual.includes(target.id) ? <button className="link-btn" onClick={() => setCodeLinks(item, manual.filter((gid) => gid !== target.id))}>Unlink</button> : <span className="muted">named in the text</span>}</div>)}
     {draft && <div className="status-post glass-inner">
       <div className="row"><b>Comment on {taskById(draft.gid)?.name}</b><span className="seg mini">{[['review', 'Under review'], ['merged', 'Merged']].map(([which, label]) => <button key={which} className={draft.which === which ? 'on' : ''} onClick={() => startDraft(draft.gid, which)}>{label}</button>)}</span></div>

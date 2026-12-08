@@ -1,14 +1,17 @@
 // Asana: tasks, boards, sections, completing and moving tasks, comments, the Completed view and attachments.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Sources from '../models/sources';
-import { state, api, render, latest, toast, errorText, DAY, taskById, isJira, isMonday, refreshAll, update, setKey } from '../models/core';
+import { state, api, render, latest, toast, errorText, DAY, taskById, allTasks, isJira, isMonday, isIssue, issuesOn, refreshAll, update, setKey } from '../models/core';
 import { loadTaskTime } from './everhour';
 import { JIRA_FIELDS, moveJira, openJira, transitionJira } from './jira';
 import { completeMonday, moveMonday } from './monday';
+import { completeIssue, gotoCode, moveIssue } from './code';
 import { baseSubject, mailNotes } from './mail';
 import { setLinks } from './triage';
 
 // ---------- Asana ----------
+// boards the app builds itself; any other board is an Asana project
+export const OWN_BOARDS = ['my', 'jira', 'monday', 'issues'];
 const DEPENDENCY_FIELDS = ['name', 'completed', 'assignee.name', 'permalink_url'];
 const TASK_FIELDS = ['name,start_on,due_on,due_at,notes,permalink_url,modified_at,projects.name,assignee_section.name,assignee.name,assignee.gid,parent.name,parent.projects.name,custom_fields.name,custom_fields.enum_value.name,custom_fields.enum_value.color',
   ...DEPENDENCY_FIELDS.map((field) => `dependencies.${field}`), ...DEPENDENCY_FIELDS.map((field) => `dependents.${field}`)].join(',');
@@ -54,7 +57,7 @@ export const boardsOf = (task) => (task.projects?.length ? task.projects : task.
 export async function loadBoard(boardSource) {
   if (state.doneView && state.boardSource !== boardSource) { state.boardSource = boardSource; loadDone(); }
   state.boardSource = boardSource;
-  if (['my', 'jira', 'monday'].includes(boardSource)) { render(); return; }
+  if (OWN_BOARDS.includes(boardSource)) { render(); return; }
   state.board = { source: boardSource, loading: true, columns: [] };
   render();
   try {
@@ -96,7 +99,7 @@ export function myColumns() {
 }
 
 // Board order of preference: the default you starred, else your busiest board; My Tasks only as the last resort
-export const homeBoard = () => state.defaultBoard || state.boards[0]?.gid || (state.config.asana.connected ? 'my' : state.config.jira.connected ? 'jira' : state.config.monday?.connected ? 'monday' : 'my');
+export const homeBoard = () => state.defaultBoard || state.boards[0]?.gid || (state.config.asana.connected ? 'my' : state.config.jira.connected ? 'jira' : state.config.monday?.connected ? 'monday' : issuesOn() ? 'issues' : 'my');
 function boardForTask(gid) {
   if (isJira(gid)) return 'jira';
   if (isMonday(gid)) return 'monday';
@@ -106,10 +109,12 @@ function boardForTask(gid) {
   if (state.boardSource !== 'my' && boardGids.has(state.boardSource)) return state.boardSource; // already looking at a board it's on
   return state.boards.find((board) => boardGids.has(board.gid))?.gid || [...boardGids][0] || 'my';
 }
+const ISSUES_BOARD = 'GitHub and Azure: assigned to you';
 export const allBoards = () => [...state.boards, ...(state.config.jira.connected ? [{ gid: 'jira', name: 'Jira: my issues', taskCount: state.jira.length }] : []),
   ...(state.config.monday?.connected ? [{ gid: 'monday', name: 'monday.com: my items', taskCount: state.monday.length }] : []),
+  ...(issuesOn() ? [{ gid: 'issues', name: ISSUES_BOARD, taskCount: allTasks().filter((task) => isIssue(task.gid)).length }] : []),
   ...(state.config.asana.connected ? [{ gid: 'my', name: 'My Tasks', taskCount: state.tasks.length }] : [])]; // My Tasks is always the last choice
-export const boardName = (gid) => allBoards().find((board) => board.gid === gid)?.name || ({ jira: 'Jira: my issues', monday: 'monday.com: my items' }[gid] || 'My Tasks');
+export const boardName = (gid) => allBoards().find((board) => board.gid === gid)?.name || ({ jira: 'Jira: my issues', monday: 'monday.com: my items', issues: ISSUES_BOARD }[gid] || 'My Tasks');
 
 // first visit to Tasks this session opens the default board
 export function showTasks() {
@@ -121,6 +126,7 @@ export function showTasks() {
 export async function gotoTask(gid) {
   if (isMonday(gid)) return openTask(gid);
   if (state.ui.widget) state.ui = await api.widget(false);
+  if (isIssue(gid)) return gotoCode(gid);
   state.view = 'tasks'; state.boardOpened = true;
   const target = boardForTask(gid);
   if (target !== 'my' && (state.boardSource !== target || !state.board || state.board.source !== target)) loadBoard(target); else { state.boardSource = target; render(); }
@@ -132,6 +138,7 @@ export function closeTask() { state.taskSelection = null; state.taskDetail = nul
 
 export async function openTask(gid) {
   if (isMonday(gid)) { const url = taskById(gid)?.permalink_url; if (url) api.open(url); return undefined; } // no detail panel yet: it opens in monday.com
+  if (isIssue(gid)) return gotoCode(gid); // the Code tab has its comments and states
   const isNewest = latest('taskDetail'); // a newer open of any item, or this one again, wins
   if (isJira(gid)) return openJira(gid);
   state.taskSelection = gid; state.files = []; state.taskDetail = { gid, loading: true };
@@ -164,6 +171,7 @@ export async function createTaskFromMail(email, name) {
 export async function moveTask(gid, sectionGid) {
   if (isJira(gid)) return moveJira(gid, sectionGid);
   if (isMonday(gid)) return moveMonday(gid, sectionGid);
+  if (isIssue(gid)) return moveIssue(gid, sectionGid);
   const isMyTasks = state.boardSource === 'my';
   const columns = isMyTasks ? null : state.board.columns;
   const task = state.tasks.find((candidate) => candidate.gid === gid);
@@ -212,6 +220,7 @@ export async function completeTask(gid) {
   try {
     if (isJira(gid)) await transitionJira(gid, (transition) => transition.to?.statusCategory?.key === 'done'); // also drops it from state.jira
     else if (isMonday(gid)) await completeMonday(gid);
+    else if (isIssue(gid)) await completeIssue(gid);
     else await api.asana(`/tasks/${gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: true } }) });
     dropTask(gid);
     if (state.taskSelection === gid) { if (isJira(gid)) openJira(gid); else if (state.taskDetail?.task) update('taskDetail', (detail) => { detail.task.completed = true; }); }
@@ -233,7 +242,7 @@ export async function loadDone() {
   state.done = { source: boardSource, loading: true, tasks: [] }; render();
   try {
     let tasks;
-    if (boardSource === 'monday') tasks = []; // ponytail: no Completed view for monday.com yet
+    if (boardSource === 'monday' || boardSource === 'issues') tasks = []; // ponytail: no Completed view for these yet
     else if (boardSource === 'jira') {
       const response = await api.jira('/search/jql', { method: 'POST', body: JSON.stringify({ jql: `assignee = currentUser() AND statusCategory = Done AND updated >= -${DONE_DAYS}d ORDER BY updated DESC`, fields: JIRA_FIELDS, maxResults: 100 }) });
       tasks = (response.issues || []).map((issue) => ({ ...Sources.jiraTask(state.config.jira.site, issue), completed: true }));
@@ -258,12 +267,13 @@ export async function reopenTask(gid) {
   update('completing', (completing) => { completing.add(gid); });
   try {
     if (isMonday(gid)) throw new Error('reopen it in monday.com');
+    if (isIssue(gid)) throw new Error('reopen it in GitHub or Azure DevOps');
     if (isJira(gid)) await transitionJira(gid, (transition) => transition.to?.statusCategory?.key !== 'done');
     else await api.asana(`/tasks/${gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: false } }) });
     if (state.done) update('done', (done) => { done.tasks = done.tasks.filter((task) => task.gid !== gid); });
     if (state.taskDetail?.task?.gid === gid) update('taskDetail', (detail) => { detail.task.completed = false; });
     toast(`Reopened "${name}"`);
-    if (!['my', 'jira', 'monday'].includes(state.boardSource)) loadBoard(state.boardSource); // back on the open board, in its section
+    if (!OWN_BOARDS.includes(state.boardSource)) loadBoard(state.boardSource); // back on the open board, in its section
     refreshAll(); // and back in My Tasks, Jira, Focus and Priority
   } catch (error) { toast(`Couldn't reopen it: ${errorText(error)}`); }
   update('completing', (completing) => { completing.delete(gid); });

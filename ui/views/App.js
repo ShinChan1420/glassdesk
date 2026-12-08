@@ -142,7 +142,7 @@ function Priority() {
     {open[name] && list.map(renderItem(name))}</>;
   return <section className="prio one">
     <div className="pane glass"><div className="pane-head"><div className="ph-row"><h2>Priority</h2><span className="muted">{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
-      <p className="muted small" style={{ margin: '2px 0 0' }}>Your focus for today, what comes next, then everything else.{!tasksOn() && ' Connect Asana, Jira or monday.com in Settings to see tasks here too.'}</p>
+      <p className="muted small" style={{ margin: '2px 0 0' }}>Your focus for today, what comes next, then everything else.{!tasksOn() && ' Connect Asana, Jira, monday.com or a code host in Settings to see tasks here too.'}</p>
       <div className="pri-plan">
         <span className="muted small" aria-live="polite">{plan ? `Picked by ${plan.by} at ${formatTime(new Date(plan.at))}.${plan.notes ? ' ' + plan.notes : ''}` : 'Picked by due dates, priority and dependencies.'}</span>
         {state.config.ai?.connected && <BusyButton className="btn tiny cc" busy="Planning…" onClick={planFocus}>{icons.spark}{plan ? 'Plan again' : 'Plan my day with AI'}</BusyButton>}</div>

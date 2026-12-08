@@ -1,7 +1,7 @@
 // The Code tab: pull requests, pipeline runs and issues from GitHub, Bitbucket and Azure DevOps.
 import Sources from '../models/sources';
 import Urgency from '../models/urgency';
-import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira, notify, update } from '../models/core';
+import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira, takesComments, notify, update } from '../models/core';
 import { gotoTask } from './asana';
 import { htmlLines } from './jira';
 import { escapeHtml } from '../api/endpoints';
@@ -130,7 +130,7 @@ async function reviewSources(host, allSources, hasPullRequestForMe) {
 
 const GITHUB_PR = 'number title url state isDraft merged createdAt updatedAt body headRefName baseRefName reviewDecision repository { nameWithOwner } author { login } comments { totalCount } reviews { totalCount } '
   + 'latestReviews(first: 20) { nodes { author { login } state } } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } ... on Bot { login } ... on Mannequin { login } } } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }';
-const GITHUB_ISSUE = 'number title url state updatedAt body repository { nameWithOwner } author { login } comments { totalCount }';
+const GITHUB_ISSUE = 'number title url state updatedAt body repository { nameWithOwner } author { login } comments { totalCount } milestone { dueOn } labels(first: 10) { nodes { name } }';
 const githubSearchQuery = (fields) => `query($search: String!, $after: String) { search(query: $search, type: ISSUE, first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ${fields} } } }`;
 // GitHub's search itself stops at 1,000 results
 async function githubSearch(search, fields) {
@@ -189,7 +189,7 @@ async function loadBitbucket() {
   }), ...pipelines.flat()];
 }
 
-const AZURE_FIELDS = ['System.Title', 'System.State', 'System.WorkItemType', 'System.TeamProject', 'System.ChangedDate', 'Microsoft.VSTS.Scheduling.DueDate', 'Microsoft.VSTS.Scheduling.TargetDate', 'Microsoft.VSTS.Scheduling.StartDate'];
+const AZURE_FIELDS = ['System.Title', 'System.State', 'System.WorkItemType', 'System.TeamProject', 'System.ChangedDate', 'Microsoft.VSTS.Scheduling.DueDate', 'Microsoft.VSTS.Scheduling.TargetDate', 'Microsoft.VSTS.Scheduling.StartDate', 'Microsoft.VSTS.Common.Priority'];
 const AZURE_BATCH = 200; // the most ids workitemsbatch takes in one call
 
 async function azureWorkItems(wiql) {
@@ -250,7 +250,7 @@ async function loadCodeNow() {
     items.push(...state.code.items.filter((item) => item.host === hosts[hostIndex])); // a host that failed keeps what it showed
   });
   const stillConnected = new Set(connectedHosts()); // a host disconnected while this load ran stays gone
-  items.splice(0, items.length, ...items.filter((item) => stillConnected.has(item.host)));
+  items.splice(0, items.length, ...new Map(items.filter((item) => stillConnected.has(item.host)).map((item) => [item.id, item])).values()); // a repo listed twice gives its runs twice
   loaded.splice(0, loaded.length, ...loaded.filter((host) => stillConnected.has(host)));
   const sorted = items.sort((firstItem, secondItem) => (new Date(secondItem.updated) || 0) - (new Date(firstItem.updated) || 0));
   update('code', (code) => { code.items = sorted; code.loaded = true; });
@@ -329,7 +329,7 @@ async function runTaskActionsNow(changes) {
     const reviewNow = item.reviewers.length && !CLOSED_PR.includes(item.status) && (isNew ? Date.now() - new Date(item.created) < RECENT_PR : beforeReviewers !== undefined && item.reviewers.length > +beforeReviewers);
     const which = mergedNow && actions.onMerge ? 'merged' : reviewNow && actions.onReview ? 'review' : null;
     if (!which) continue;
-    for (const gid of linkedGids(item).filter((ref) => taskById(ref))) {
+    for (const gid of linkedGids(item).filter((ref) => taskById(ref) && takesComments(ref))) {
       const postKey = `${item.id}|${gid}|${which}`;
       if (posted[postKey]) continue; // posted before these went through the automation engine
       // The engine records the comment before it's sent and settles it from the answer, so it's posted once: the key
@@ -377,7 +377,7 @@ const linkedGids = (item) => [...new Set([...item.links, ...manualLinks(item)])]
 // tasks whose names share words with the pull request, like the suggestions on an email
 export const suggestedTasks = (item) => {
   const linked = new Set(linkedGids(item));
-  return Urgency.matchTasks({ subject: item.title, snippet: `${item.branch} ${item.text}`.slice(0, 2000) }, allTasks()).filter((task) => !linked.has(task.gid) && task.source !== 'monday').slice(0, 5); // monday.com items can't take pull request comments yet
+  return Urgency.matchTasks({ subject: item.title, snippet: `${item.branch} ${item.text}`.slice(0, 2000) }, allTasks()).filter((task) => !linked.has(task.gid) && takesComments(task.gid)).slice(0, 5);
 };
 
 let byId = new Map(), byIdFrom = null;
@@ -482,12 +482,41 @@ export async function postCodeComment(text) {
   openCodeItem(item.id);
 }
 
+async function writeIssueStatus(item, status) {
+  if (item.host === 'github') await api.code('github', `/repos/${item.ref.repo}/issues/${item.ref.number}`, post({ state: status.toLowerCase() }, 'PATCH'));
+  else await azure(`/_apis/wit/workitems/${item.ref.id}?api-version=7.1`, { method: 'PATCH', headers: { 'Content-Type': 'application/json-patch+json' }, body: JSON.stringify([{ op: 'add', path: '/fields/System.State', value: status }]) });
+}
+const setItemStatus = (id, status, done = false) => update('code', (code) => { const item = code.items.find((candidate) => candidate.id === id); if (item) Object.assign(item, { status, done }); });
+
 export async function setIssueStatus(status) {
   const item = selectedCodeItem(), before = item.status;
-  item.status = status; render();
+  setItemStatus(item.id, status); render();
   try {
-    if (item.host === 'github') await api.code('github', `/repos/${item.ref.repo}/issues/${item.ref.number}`, post({ state: status.toLowerCase() }, 'PATCH'));
-    else await azure(`/_apis/wit/workitems/${item.ref.id}?api-version=7.1`, { method: 'PATCH', headers: { 'Content-Type': 'application/json-patch+json' }, body: JSON.stringify([{ op: 'add', path: '/fields/System.State', value: status }]) });
+    await writeIssueStatus(item, status);
     toast(`${item.title}: ${status}`);
-  } catch (error) { item.status = before; render(); toast(`Couldn't change it: ${errorText(error)}`); }
+  } catch (error) { setItemStatus(item.id, before); render(); toast(`Couldn't change it: ${errorText(error)}`); }
 }
+
+// state names differ by Azure process, so ask the work item type which of its states counts as completed
+export async function completeIssue(id) {
+  const item = codeById(id);
+  if (!item) throw new Error('issue not found');
+  const status = item.host === 'github' ? 'Closed'
+    : (await azure(`${inProject(item.ref.project)}/wit/workitemtypes/${encodeURIComponent(item.ref.type)}/states?api-version=7.1`)).value.find((workItemState) => workItemState.category === 'Completed')?.name;
+  if (!status) throw new Error(`${item.type} has no completed state`);
+  await writeIssueStatus(item, status);
+  setItemStatus(id, status, true);
+}
+
+export async function moveIssue(id, status) {
+  const item = codeById(id);
+  if (!item || item.status === status) return;
+  if (item.host === 'github' && !/^(open|closed)$/i.test(status)) { toast('A GitHub issue can only be open or closed'); return; }
+  try {
+    await writeIssueStatus(item, status);
+    setItemStatus(id, status);
+    toast(`Moved to ${status}`);
+  } catch (error) { toast(`Couldn't move it: ${errorText(error)}`); }
+  render();
+}
+

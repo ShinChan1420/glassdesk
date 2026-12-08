@@ -21,7 +21,7 @@ function Chip({ it: calendarItem, day: dayKey }) {
 
 // what each calendar item is, on hover
 const projectNames = (task) => boardsOf(task).map((project) => project.name).filter(Boolean).join(', ');
-const SOURCE_NAME = { jira: 'Jira', monday: 'monday.com' };
+const SOURCE_NAME = { jira: 'Jira', monday: 'monday.com', github: 'GitHub', azure: 'Azure DevOps' };
 const taskTip = (task) => [task.name, `${SOURCE_NAME[task.source] || 'Asana'}  · ${projectNames(task) || 'no project'}`, task.start_on ? dateRange(task) : dueLabel(task),
   task.status && `Status: ${task.status}`, task.assignee?.name && `Assigned to ${task.assignee.name}`, isHiddenTask(task.gid) && 'Hidden on the calendar', 'Click for details'].filter(Boolean).join('\n');
 // the guests besides you, counted the same way here and in the day panel

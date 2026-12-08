@@ -164,3 +164,16 @@ assert.strictEqual(mondayItem.due_on, '2026-12-11');
 assert.strictEqual(mondayItem.done, true);
 assert.strictEqual(mondayItem.statusColumn, 'status');
 assert.strictEqual(mondayItem.permalink_url, 'https://x.monday.com/boards/10/pulses/501');
+
+const githubOpen = { ...Sources.githubIssue({ number: 7, title: 'Fix login', url: 'u', state: 'OPEN', updatedAt: '2026-12-01T00:00:00Z', repository: { nameWithOwner: 'acme/web' }, milestone: { dueOn: '2026-12-12T08:00:00Z' }, labels: { nodes: [{ name: 'bug' }, { name: 'P1' }] } }), mine: true };
+const workItem = { ...Sources.azureWorkItem({ id: 42, fields: { 'System.Title': 'Ship it', 'System.State': 'Active', 'System.WorkItemType': 'Bug', 'System.TeamProject': 'Ops', 'Microsoft.VSTS.Common.Priority': 2 } }, 'org'), mine: true };
+const closedItem = { ...workItem, id: 'azure:43', status: 'Closed' };
+const [githubTask, azureTask, ...others] = Sources.issueTasks([githubOpen, workItem, closedItem, { ...workItem, id: 'azure:44', done: true }]);
+assert.strictEqual(others.length, 0);
+assert.strictEqual(githubTask.gid, 'github:issue:acme/web#7');
+assert.strictEqual(githubTask.priority, 'High');
+assert.strictEqual(githubTask.due_on, '2026-12-12');
+assert.strictEqual(azureTask.name, 'Bug 42 Ship it');
+assert.strictEqual(azureTask.priority, 'High');
+assert.strictEqual(azureTask.source, 'azure');
+console.log('issue task tests passed');
