@@ -74,8 +74,9 @@ export const LevelChip =({ level }) => (['urgent', 'high', 'medium'].includes(le
 const linkClickHandler = (action) => (clickEvent) => { clickEvent.preventDefault(); clickEvent.stopPropagation(); action(); };
 
 // one task in Focus, Priority and the widget
-export const FocusItem = ({ task, signal: urgency, note }) => <a href="#" className="focus-item" onClick={linkClickHandler(() => gotoTask(task.gid))}>
+export const FocusItem = ({ task, signal: urgency, note, code = [] }) => <a href="#" className="focus-item" onClick={linkClickHandler(() => gotoTask(task.gid))}>
   <span className={classNames('tdot', dueClass(task))} /><span><span className="fi-name">{task.name}</span><span className="muted">{urgency.why}{task.projects?.[0] ? ' · ' + task.projects[0].name : ''}</span>
+    {!!code.length && <span className="fi-code">{code.map((need) => need.why).join(' · ')}</span>}
     {note && <span className="fi-note">{note}</span>}</span></a>;
 
 export const TaskRow = ({ task, children }) => <div className="task-row">

@@ -398,6 +398,20 @@ export const linkedOf = (item) => linkedGids(item).map((ref) => {
     default: return state.config.asana.connected && { id: ref, name: `Asana task ${id}`, open: () => gotoTask(ref) };
   }
 }).filter(Boolean);
+// a review asked of you, your pull request sent back or failing, or the newest run on your branch failing
+// ponytail: newest run per branch, so a second failing workflow on a branch hides behind a passing one
+const NEEDS_YOU = { 'Review requested': 'Your review is requested', 'Changes requested': 'Changes requested on your pull request', 'Checks failing': 'Checks failing on your pull request' };
+export function codeNeedsYou() {
+  const branchOf = (item) => `${item.host}|${item.repo}|${item.branch}`, newestRun = new Map(); // items are sorted newest first
+  state.code.items.filter((item) => item.kind === 'run' && item.mine).forEach((run) => { if (!newestRun.has(branchOf(run))) newestRun.set(branchOf(run), run); });
+  // the pull request already says its checks fail, or the branch is finished
+  state.code.items.filter((item) => item.kind === 'pr' && item.mine && ['Checks failing', ...CLOSED_PR].includes(item.status)).forEach((pullRequest) => newestRun.delete(branchOf(pullRequest)));
+  return [
+    ...state.code.items.filter((item) => item.kind === 'pr' && (item.mine ? ['Changes requested', 'Checks failing'].includes(item.status) : item.status === 'Review requested'))
+      .map((item) => ({ item, why: NEEDS_YOU[item.status], tier: item.status === 'Changes requested' ? 1 : 0 })),
+    ...[...newestRun.values()].filter((run) => run.status === 'Failed').map((item) => ({ item, why: `Build failing${item.branch ? ` on ${item.branch}` : ''}`, tier: 0 })),
+  ];
+}
 export const codeForTask = (gid) => state.code.items.filter((item) => linkedGids(item).includes(gid));
 
 // notification emails from the code hosts, matched to an item by its title

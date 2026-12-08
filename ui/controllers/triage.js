@@ -6,6 +6,7 @@ import { eventStart } from './calendar';
 import { aiKey, heads, isNoise, loadBody } from './mail';
 import { listeners, mailChanged, analyzeRequested } from '../models/store';
 import { matchesQuery } from './everhour';
+import { codeOn, codeNeedsYou, codeForTask } from './code';
 import { categorySetup, aiSkipped, aiReadingOf, aiReadOf, inInbox } from './categories';
 
 // ---------- urgency, linking, AI ----------
@@ -59,8 +60,24 @@ export function priorityItems() {
   const tasks = tasksOn() ? rankedTasks(3).map((ranked) => ({ kind: 'task', key: `task:${ranked.task.gid}`, tier: ranked.signal.rank <= 2 ? 0 : 1, order: ranked.signal.rank, ranked })) : [];
   const mails = attentionMail().filter((email) => ['urgent', 'high'].includes(email.urgency.level))
     .map((email) => ({ kind: 'mail', key: `mail:${email.key}`, tier: email.urgency.level === 'urgent' ? 0 : 1, order: -email.urgency.score, email }));
-  return [...tasks, ...mails].sort((first, second) => first.tier - second.tier || (first.kind === second.kind ? first.order - second.order : first.kind === 'task' ? -1 : 1));
+  return [...tasks, ...codeItems(tasks), ...mails].sort((first, second) => first.tier - second.tier || KIND_ORDER[first.kind] - KIND_ORDER[second.kind] || first.order - second.order);
 }
+const KIND_ORDER = { task: 0, code: 1, mail: 2 };
+
+// code work linked to a listed task rides on that task's row; the rest gets rows of its own
+function codeItems(tasks) {
+  if (!codeOn()) return [];
+  const { pinned, delayed } = focusPrefs(), keep = (key) => pinned.includes(key) || delayed[key]; // your choice on its own row stands
+  const needs = codeNeedsYou(), byItem = new Map(needs.filter((need) => !keep(codeKey(need))).map((need) => [need.item, need])), attached = new Set();
+  tasks.filter((entry) => !delayed[entry.key]).forEach((entry) => {
+    entry.code = codeForTask(entry.ranked.task.gid).filter((item) => byItem.has(item)).map((item) => byItem.get(item));
+    entry.code.forEach((need) => { attached.add(need); entry.tier = Math.min(entry.tier, need.tier); });
+  });
+  return needs.filter((need) => !attached.has(need)).map((need) => ({ kind: 'code', key: codeKey(need), tier: need.tier, order: -(Date.parse(need.item.updated) || 0), ...need }));
+}
+const codeKey = (need) => `code:${need.item.id}`;
+const keysOf = (item) => [item.key, ...(item.code || []).map(codeKey)];
+const codeText = (item) => `${item.item.title} ${item.item.repo}`.toLowerCase();
 
 // ---------- today's focus: the top of the priority list, items you lifted first; delayed items wait for their day ----------
 export const FOCUS_SIZE = 5; // ponytail: fixed size, make it a setting if 5 doesn't suit
@@ -95,7 +112,7 @@ export function searchPriority(query) {
   if (!text) return [];
   const items = priorityItems(), keys = new Set(items.map((item) => item.key));
   const others = rankedTasks(9).filter((ranked) => !keys.has(`task:${ranked.task.gid}`)).map(taskItem);
-  return [...items, ...others].filter((item) => (item.kind === 'task' ? matchesQuery(item.ranked.task, text) : `${item.email.subject} ${item.email.fromName}`.toLowerCase().includes(text))).slice(0, 30);
+  return [...items, ...others].filter((item) => (item.kind === 'task' ? matchesQuery(item.ranked.task, text) : item.kind === 'code' ? codeText(item).includes(text) : `${item.email.subject} ${item.email.fromName}`.toLowerCase().includes(text))).slice(0, 30);
 }
 
 function focusCandidate(item) {
@@ -103,17 +120,18 @@ function focusCandidate(item) {
     const read = aiReadOf(item.email);
     return { key: item.key, kind: 'mail', title: item.email.subject, from: item.email.fromName, urgency: item.email.urgency.level, reasons: item.email.urgency.reasons, summary: read?.summary || item.email.snippet, next: read?.action_needed || '' };
   }
+  if (item.kind === 'code') return { key: item.key, kind: 'code', title: item.item.title, repo: item.item.repo, signal: item.why };
   const { task, signal } = item.ranked;
-  return { key: item.key, kind: 'task', title: task.name, due: task.due_at || task.due_on || '', signal: signal.why, priority: state.urgencyOverrides.tasks?.[task.gid] || task.priority || '',
+  return { key: item.key, kind: 'task', title: task.name, ...(item.code?.length ? { code: item.code.map((need) => need.why) } : {}), due: task.due_at || task.due_on || '', signal: signal.why, priority: state.urgencyOverrides.tasks?.[task.gid] || task.priority || '',
     project: task.projects?.[0]?.name || '', blockedBy: openNames(task.dependencies), blocking: openNames(task.dependents) };
 }
 
 export async function planFocus() {
   const { delayed } = focusPrefs();
-  const items = priorityItems().filter((item) => !delayed[item.key]).map(focusCandidate);
-  if (!items.length) { toast('Nothing to plan: no open items that need you'); return; }
-  const plan = await api.planFocus({ today: today(), items });
-  store.set('priorityPlan', { ...plan, day: today(), at: Date.now(), seen: items.slice(0, 40).map((item) => item.key) });
+  const active = priorityItems().filter((item) => !delayed[item.key]);
+  if (!active.length) { toast('Nothing to plan: no open items that need you'); return; }
+  const plan = await api.planFocus({ today: today(), items: active.map(focusCandidate) });
+  store.set('priorityPlan', { ...plan, day: today(), at: Date.now(), seen: active.slice(0, 40).flatMap(keysOf) });
   render();
 }
 
@@ -129,7 +147,7 @@ export function focusPlan() {
   const aiFocus = plan ? pick(plan.focus.map((entry) => entry.key)) : [];
   const focus = [...new Set([...lifted, ...(plan ? aiFocus : active)])].slice(0, Math.max(FOCUS_SIZE, lifted.length));
   const afterFocus = (list) => [...new Set(list)].filter((item) => !focus.includes(item));
-  const seen = new Set(plan?.seen || []), arrived = plan ? active.filter((item) => item.tier === 0 && !seen.has(item.key)) : [];
+  const seen = new Set(plan?.seen || []), arrived = plan ? active.filter((item) => item.tier === 0 && keysOf(item).some((key) => !seen.has(key))) : [];
   const upcoming = plan ? afterFocus([...arrived, ...aiFocus, ...pick(plan.upcoming.map((entry) => entry.key))]) : afterFocus(active).slice(0, 10);
   const notes = new Map([...arrived.map((item) => [item.key, 'New since your plan']), ...[...(plan?.upcoming || []), ...(plan?.focus || [])].map((entry) => [entry.key, entry.why])]);
   return { focus, upcoming, rest: afterFocus(active).filter((item) => !upcoming.includes(item)), delayed: items.filter((item) => delayed[item.key]), plan, noteOf: (key) => notes.get(key) || '' };

@@ -11,7 +11,7 @@ import Tasks from './Tasks';
 import Calendar from './Calendar';
 import Cases from './Cases';
 import Code from './Code';
-import { codeOn, showCode, closeCodeItem } from '../controllers/code';
+import { codeOn, showCode, closeCodeItem, gotoCode } from '../controllers/code';
 import Setup from './Setup';
 import SetupWizard from './SetupWizard';
 import { Clock, Check, FocusItem, LevelChip, LevelSelect, PopMenu, HoverCardLayer, useDialog } from './shared';
@@ -132,11 +132,13 @@ function Priority() {
   const toggle = (name) => { store.set('priorityOpen', { ...open, [name]: !open[name] }); render(); };
   const renderItem = (where) => (item) => {
     const actions = <FocusActions itemKey={item.key} where={where} />, note = noteOf(item.key);
-    return item.kind === 'task'
-      ? <div key={item.key} className={classNames('pri-row', state.completing.has(item.ranked.task.gid) && 'done')}><span className="chip blue pri-kind">Task</span><Check task={item.ranked.task} /><FocusItem {...item.ranked} note={note} />{actions}<LevelSelect kind="tasks" itemKey={item.ranked.task.gid} /></div>
-      : <PriorityMail key={item.key} email={item.email} note={note}>{actions}</PriorityMail>;
+    switch (item.kind) {
+      case 'task': return <div key={item.key} className={classNames('pri-row', state.completing.has(item.ranked.task.gid) && 'done')}><span className="chip blue pri-kind">Task</span><Check task={item.ranked.task} /><FocusItem {...item.ranked} note={note} code={item.code} />{actions}<LevelSelect kind="tasks" itemKey={item.ranked.task.gid} /></div>;
+      case 'code': return <PriorityCode key={item.key} need={item} note={note}>{actions}</PriorityCode>;
+      default: return <PriorityMail key={item.key} email={item.email} note={note}>{actions}</PriorityMail>;
+    }
   };
-  const counts = (list) => { const tasks = list.filter((item) => item.kind === 'task').length, mails = list.length - tasks; return [tasks && `${tasks} task${tasks > 1 ? 's' : ''}`, mails && `${mails} conversation${mails > 1 ? 's' : ''}`].filter(Boolean).join(' · '); };
+  const counts = (list) => Object.entries(KIND_NAMES).map(([kind, name]) => { const count = list.filter((item) => item.kind === kind).length; return count && `${count} ${name}${count > 1 ? 's' : ''}`; }).filter(Boolean).join(' · ');
   const fold = (name, title, list) => !!list.length && <>
     <button className="sub pri-fold" onClick={() => toggle(name)} aria-expanded={!!open[name]}>{icons.chev}{title} · {counts(list)}</button>
     {open[name] && list.map(renderItem(name))}</>;
@@ -146,16 +148,26 @@ function Priority() {
       <div className="pri-plan">
         <span className="muted small" aria-live="polite">{plan ? `Picked by ${plan.by} at ${formatTime(new Date(plan.at))}.${plan.notes ? ' ' + plan.notes : ''}` : 'Picked by due dates, priority and dependencies.'}</span>
         {state.config.ai?.connected && <BusyButton className="btn tiny cc" busy="Planning…" onClick={planFocus}>{icons.spark}{plan ? 'Plan again' : 'Plan my day with AI'}</BusyButton>}</div>
-      <input aria-label="Search tasks and conversations" className="field search" type="search" placeholder="Search all your tasks and conversations" value={query} onChange={(changeEvent) => setQuery(changeEvent.target.value)} /></div>
+      <input aria-label="Search tasks, code and conversations" className="field search" type="search" placeholder="Search all your tasks, code and conversations" value={query} onChange={(changeEvent) => setQuery(changeEvent.target.value)} /></div>
       <div className="scroll">{loading ? <div className="empty">Loading…</div> : results ? <>
         <div className="sub">Results{results.length ? ` · ${counts(results)}` : ''}</div>
-        {results.length ? results.map((item) => renderItem(delayedUntil(item.key) ? 'delayed' : focus.some((entry) => entry.key === item.key) ? 'focus' : 'search')(item)) : <div className="empty">No open task or conversation matches</div>}</> : <>
+        {results.length ? results.map((item) => renderItem(delayedUntil(item.key) ? 'delayed' : focus.some((entry) => entry.key === item.key) ? 'focus' : 'search')(item)) : <div className="empty">No open task, code item or conversation matches</div>}</> : <>
         <div className="sub">Today's focus{focus.length ? ` · ${counts(focus)}` : ''}</div>
         {focus.length ? focus.map(renderItem('focus')) : <div className="empty">Nothing pressing right now. All clear.</div>}
         {!!upcoming.length && <><div className="sub">Upcoming · {counts(upcoming)}</div>{upcoming.map(renderItem('upcoming'))}</>}
         {fold('rest', 'Everything else', rest)}
         {fold('delayed', 'Delayed', delayed)}</>}</div></div>
   </section>;
+}
+
+const KIND_NAMES = { task: 'task', code: 'code item', mail: 'conversation' };
+
+function PriorityCode({ need: { item, why }, note, children }) {
+  return <div className="pri-row"><span className="chip purple pri-kind">{item.kind === 'run' ? 'Build' : 'Pull request'}</span>
+    <a href="#" className="focus-item" onClick={(clickEvent) => { clickEvent.preventDefault(); gotoCode(item.id); }}>
+      <span className={classNames('tdot', item.status === 'Changes requested' ? 'soon' : 'overdue')} /><span><span className="fi-name">{item.title}</span><span className="muted">{why} · {item.repo}</span>
+        {note && <span className="fi-note">{note}</span>}</span></a>
+    {children}</div>;
 }
 
 function PriorityMail({ email, note, children }) {
