@@ -2,6 +2,7 @@
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Sources from '../models/sources';
 import { codeOn, loadCode } from './code';
+import { loadCodeBoards } from './codeBoards';
 import { loadMilestones } from './milestones';
 import { state, api, render, toast, store, loadStore, errorText, accountOf, primaryGoogle, notify, update } from '../models/core';
 import { listeners, refreshRequested } from '../models/store';
@@ -42,7 +43,7 @@ function checkNotices() {
 export async function loadAll() {
   if (state.loading) return;
   state.loading = true; state.lastLoad = Date.now(); render();
-  const jobs = [loadEmails(), loadEvents(), loadTasks(), loadJira(), loadMonday(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null, codeOn() ? loadCode() : null];
+  const jobs = [loadEmails(), loadEvents(), loadTasks(), loadJira(), loadMonday(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null, codeOn() ? loadCode().then(loadCodeBoards) : null];
   (await Promise.allSettled(jobs)).forEach((result) => result.status === 'rejected' && toast(errorText(result.reason)));
   state.loading = false;
   rescore(); render();

@@ -269,11 +269,12 @@
 
   // open issues and work items assigned to you, in the shape of an Asana task; Azure due dates are UTC times of a local day, GitHub's are Pacific midnight
   const ISSUE_DONE = /^(closed|done|removed|completed)$/i;
-  const issueTasks = (items) => items.filter((item) => item.kind === 'issue' && item.mine && !item.done && !ISSUE_DONE.test(item.status)).map((item) => ({
+  const issueTasks = (items) => items.filter((item) => item.kind === 'issue' && item.mine && !item.done && !ISSUE_DONE.test(item.status)).map(issueTask);
+  const issueTask = (item) => ({
     gid: item.id, source: item.host, name: item.host === 'azure' ? `${item.type} ${item.number} ${item.title}` : `#${item.number} ${item.title}`,
     due_on: !item.due ? null : item.host === 'github' ? item.due.slice(0, 10) : new Date(item.due).toLocaleDateString('en-CA'), modified_at: item.updated || null, notes: (item.text || '').slice(0, 2000),
     projects: [{ gid: `${item.host}:repo:${item.repo}`, name: item.repo }], permalink_url: item.url, status: item.status, priority: item.priority,
-  }));
+  });
 
   // ---------- status comments on tasks: {placeholders} filled in, [label](url) turned into real links ----------
   const fillTemplate = (template, values) => String(template).replace(/\{(\w+)\}/g, (whole, name) => (name in values ? values[name] : whole));
@@ -304,7 +305,7 @@
   const api = {
     needsRelist, nextBatch, fillTemplate, asanaHtml, atlassianWithLinks,
     mailKey, gmailEmail, outlookEmail, outlookLabels, outlookEvent, addressLine, jiraTask, mondayTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
-    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, githubJobs, bitbucketSteps, azureTimeline, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem, issueTasks,
+    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, githubJobs, bitbucketSteps, azureTimeline, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem, issueTasks, issueTask,
   };
   if (typeof module !== 'undefined') module.exports = api; else root.Sources = api;
 })(this);

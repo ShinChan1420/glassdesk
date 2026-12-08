@@ -11,7 +11,7 @@ import { codeEvents } from './automation-events';
 export const HOST_NAME = { github: 'GitHub', bitbucket: 'Bitbucket', azure: 'Azure DevOps' };
 export const CODE_VIEWS = [['pr', 'Pull requests'], ['run', 'Pipelines'], ['issue', 'Issues']];
 const KIND_NAME = { pr: 'pull request', run: 'pipeline run', issue: 'issue' };
-const post = (body, method = 'POST') => ({ method, body: JSON.stringify(body) });
+export const post = (body, method = 'POST') => ({ method, body: JSON.stringify(body) });
 
 export const connectedHosts = () => Object.keys(HOST_NAME).filter((host) => state.config[host]?.connected);
 export const codeOn = () => connectedHosts().length > 0;
@@ -72,8 +72,8 @@ async function bitbucketAll(apiPath) {
   }
   return items;
 }
-const azure = (apiPath, requestOptions) => api.code('azure', apiPath, requestOptions);
-const inProject = (project) => `/${encodeURIComponent(project)}/_apis`;
+export const azure = (apiPath, requestOptions) => api.code('azure', apiPath, requestOptions);
+export const inProject = (project) => `/${encodeURIComponent(project)}/_apis`;
 async function azureAll(apiPath) {
   const items = [];
   for (let skip = 0; ; skip += PAGE) {
@@ -190,12 +190,12 @@ async function loadBitbucket() {
   }), ...pipelines.flat()];
 }
 
-const AZURE_FIELDS = ['System.Title', 'System.State', 'System.WorkItemType', 'System.TeamProject', 'System.ChangedDate', 'Microsoft.VSTS.Scheduling.DueDate', 'Microsoft.VSTS.Scheduling.TargetDate', 'Microsoft.VSTS.Scheduling.StartDate', 'Microsoft.VSTS.Common.Priority'];
+const AZURE_FIELDS = ['System.Title', 'System.State', 'System.WorkItemType', 'System.TeamProject', 'System.ChangedDate', 'Microsoft.VSTS.Scheduling.DueDate', 'Microsoft.VSTS.Scheduling.TargetDate', 'Microsoft.VSTS.Scheduling.StartDate', 'Microsoft.VSTS.Common.Priority', 'System.BoardColumn', 'System.AssignedTo'];
 const AZURE_BATCH = 200; // the most ids workitemsbatch takes in one call
 
-async function azureWorkItems(wiql) {
-  const { workItems } = await azure('/_apis/wit/wiql?api-version=7.1', post({ query: wiql }));
-  const ids = workItems.map((workItem) => workItem.id), batches = [];
+const azureWorkItems = async (wiql) => azureItemsById((await azure('/_apis/wit/wiql?api-version=7.1', post({ query: wiql }))).workItems.map((workItem) => workItem.id));
+export async function azureItemsById(ids) {
+  const batches = [];
   for (let index = 0; index < ids.length; index += AZURE_BATCH) batches.push(ids.slice(index, index + AZURE_BATCH));
   return (await Promise.all(batches.map(async (batch) => (await azure('/_apis/wit/workitemsbatch?api-version=7.1', post({ ids: batch, fields: AZURE_FIELDS, errorPolicy: 'omit' }))).value))).flat().filter(Boolean);
 }
@@ -497,11 +497,11 @@ export async function postCodeComment(text) {
   openCodeItem(item.id);
 }
 
-async function writeIssueStatus(item, status) {
+export async function writeIssueStatus(item, status) {
   if (item.host === 'github') await api.code('github', `/repos/${item.ref.repo}/issues/${item.ref.number}`, post({ state: status.toLowerCase() }, 'PATCH'));
   else await azure(`/_apis/wit/workitems/${item.ref.id}?api-version=7.1`, { method: 'PATCH', headers: { 'Content-Type': 'application/json-patch+json' }, body: JSON.stringify([{ op: 'add', path: '/fields/System.State', value: status }]) });
 }
-const setItemStatus = (id, status, done = false) => update('code', (code) => { const item = code.items.find((candidate) => candidate.id === id); if (item) Object.assign(item, { status, done }); });
+export const setItemStatus = (id, status, done = false) => update('code', (code) => { const item = code.items.find((candidate) => candidate.id === id); if (item) Object.assign(item, { status, done }); });
 
 export async function setIssueStatus(status) {
   const item = selectedCodeItem(), before = item.status;
@@ -513,8 +513,7 @@ export async function setIssueStatus(status) {
 }
 
 // state names differ by Azure process, so ask the work item type which of its states counts as completed
-export async function completeIssue(id) {
-  const item = codeById(id);
+export async function completeIssue(id, item = codeById(id)) {
   if (!item) throw new Error('issue not found');
   const status = item.host === 'github' ? 'Closed'
     : (await azure(`${inProject(item.ref.project)}/wit/workitemtypes/${encodeURIComponent(item.ref.type)}/states?api-version=7.1`)).value.find((workItemState) => workItemState.category === 'Completed')?.name;
@@ -561,7 +560,7 @@ export async function repoChoices(gid) {
   return [...choices].sort((first, second) => (choiceKey(second) === last) - (choiceKey(first) === last));
 }
 
-async function githubGraphql(query, variables) {
+export async function githubGraphql(query, variables) {
   const response = await api.code('github', '/graphql', post({ query, variables }));
   if (!response.data || response.errors?.length) throw new Error(`GitHub: ${response.errors?.[0]?.message || 'no answer'}`);
   return response.data;

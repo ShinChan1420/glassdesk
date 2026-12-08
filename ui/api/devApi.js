@@ -144,9 +144,15 @@ const pullRequest = (number, title, extra) => ({ number, title, url: `https://gi
   headRefName: `feature/${number}`, reviewDecision: null, repository: { nameWithOwner: 'acme/web' }, author: { login: 'samlee' }, comments: { totalCount: 1 }, reviews: { totalCount: 0 }, commits: { nodes: [] }, ...extra });
 function code(host, path, requestOptions) {
   if (path === '/graphql') {
-    const { query, variables } = JSON.parse(requestOptions.body), search = variables.search || '';
+    const { query, variables = {} } = JSON.parse(requestOptions.body), search = variables.search || '';
     if (query.includes('repository(owner')) return ok({ data: { repository: { id: 'R1', defaultBranchRef: { target: { oid: 'abc123' } }, ...(variables.withIssue ? { issue: { id: 'I1' } } : {}) } } });
     if (query.includes('createLinkedBranch')) return ok({ data: { createLinkedBranch: { linkedBranch: { id: 'LB1' } } } });
+    if (query.includes('viewer { projectsV2')) return ok({ data: { viewer: { projectsV2: { nodes: [{ id: 'PJ1', title: 'Web roadmap', closed: false }] }, organizations: { nodes: [] } } } });
+    if (query.includes('ProjectV2SingleSelectField')) return ok({ data: { node: { field: { id: 'F1', options: [{ id: 'o1', name: 'Todo' }, { id: 'o2', name: 'In progress' }, { id: 'o3', name: 'Done' }] }, items: { pageInfo: { hasNextPage: false }, nodes: [
+      { id: 'IT1', fieldValueByName: { optionId: 'o2' }, content: { __typename: 'Issue', number: 31, title: 'Footer links broken on mobile', url: 'https://github.com/acme/web/issues/31', updatedAt: daysFromToday(-1), repository: { nameWithOwner: 'acme/web' }, assignees: { nodes: [{ login: 'samlee' }] } } },
+      { id: 'IT2', fieldValueByName: { optionId: 'o1' }, content: { __typename: 'DraftIssue', title: 'Plan the pricing page', updatedAt: daysFromToday(-2), assignees: { nodes: [] } } },
+    ] } } } });
+    if (query.includes('ProjectV2ItemFieldValue')) return ok({ data: { updateProjectV2ItemFieldValue: { clientMutationId: null } } });
     const nodes = search.includes('review-requested') ? [pullRequest(14, 'Fix contact form validation', { author: { login: 'benortiz' } })]
       : search.includes('is:issue') ? [{ number: 31, title: 'Footer links broken on mobile', url: 'https://github.com/acme/web/issues/31', state: 'OPEN', updatedAt: daysFromToday(-1), body: 'Tap targets overlap.', repository: { nameWithOwner: 'acme/web' }, author: { login: 'priya' }, comments: { totalCount: 0 }, milestone: { dueOn: daysFromToday(2) }, labels: { nodes: [{ name: 'P1' }] } }]
       : [pullRequest(12, 'Homepage copy updates', { body: 'For https://app.asana.com/0/p1/t2', reviewDecision: 'APPROVED' }), pullRequest(9, 'Old pricing table', { state: 'MERGED', merged: true })];

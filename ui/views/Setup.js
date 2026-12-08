@@ -212,7 +212,7 @@ function CodeHostCard({ host, badge, title, subtitle, signedIn, steps, children,
 
 const GitHub = () => <CodeHostCard host="github" badge="GH" title="GitHub" subtitle="Your pull requests, reviews asked of you, Actions runs and assigned issues"
   signedIn={(hostConfig) => hostConfig.user?.login} fieldIds={{ token: 'gh-token' }}
-  steps={<><li>Open <ExternalLink url="https://github.com/settings/tokens/new?scopes=repo,read:org&description=Workmate%20Desk">GitHub → New personal access token (classic)</ExternalLink>. The <b>repo</b> and <b>read:org</b> scopes are already ticked. Pick an expiry and click <b>Generate token</b>.</li>
+  steps={<><li>Open <ExternalLink url="https://github.com/settings/tokens/new?scopes=repo,read:org,project&description=Workmate%20Desk">GitHub → New personal access token (classic)</ExternalLink>. The <b>repo</b>, <b>read:org</b> and <b>project</b> scopes are already ticked (<b>project</b> shows your GitHub Projects as boards). Pick an expiry and click <b>Generate token</b>.</li>
     <li>If your company signs in to GitHub through single sign-on, click <b>Configure SSO</b> next to the new token and <b>Authorize</b> it for your organisation.</li>
     <li>Copy the token (it starts with <code>ghp_</code>), paste it below and click <b>Connect GitHub</b>.</li></>}>
   <label className="lbl">Personal access token<input className="field" id="gh-token" type="password" placeholder="ghp_…" spellCheck="false" /></label>
