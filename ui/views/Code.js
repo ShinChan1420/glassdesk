@@ -4,9 +4,10 @@ import { state, api, render, store, toast, BusyButton, Avatar, classNames, icons
 import {
   HOST_NAME, CODE_VIEWS, interest, statusesOf, toggleInterest, shownStatuses, isShown, toggleShown, showAllStatuses, openCodeItem, gotoCode, selectedCodeItem, linkedOf, codeForTask, postCodeComment, setIssueStatus,
   setCodeLinks, manualLinks, suggestedTasks, statusComment, commentOnTask, CLOSED_PR, mailForCode, codeForMail, openCodeSettings, markAllRead, starredRepos, toggleStar, closeCodeItem,
+  codeOn, repoChoices, branchName, lastRepo, startWork, choiceKey,
 } from '../controllers/code';
 import { matchesQuery } from '../controllers/data';
-import { Resizer, CommentRow, Composer, TaskRow, RelatedMail, useDialog } from './shared';
+import { Resizer, CommentRow, Composer, TaskRow, RelatedMail, PopMenu, useDialog } from './shared';
 import { useLoad } from '../models/hooks';
 
 // red: needs you now · orange: soon or waiting on you · green: done · gray: everything else
@@ -185,7 +186,7 @@ function CodeDetail() {
     <h1 className="t-title">{item.title}</h1>
     <div className="detail-meta"><StatusChip status={item.status} /><span className="muted">{meta}</span></div>
     <div className="row"><button className="btn ghost tiny" onClick={openLink(item.url)}>{icons.externalLink}Open in {HOST_NAME[item.host]}</button>
-      {item.kind === 'pr' && <ReviewWithClaude item={item} />}</div>
+      {item.kind === 'pr' && <ReviewWithClaude item={item} />}{item.kind === 'issue' && item.mine && <StartWork key={item.id} gid={item.id} name={item.title} />}</div>
     {item.kind === 'pr' && <PullRequestFacts item={item} />}
     {detail?.states && <div className="status-grid"><label className="lbl inline"><span className="st-label">Status</span>
       <select className="field" value={item.status} onChange={(changeEvent) => setIssueStatus(changeEvent.target.value)}>{[...new Set([item.status, ...detail.states])].map((status) => <option key={status}>{status}</option>)}</select></label></div>}
@@ -328,4 +329,13 @@ export function CodeForTask({ gid }) {
 export function CodeForMail({ email }) {
   const items = codeForMail(email);
   return items.length ? <><div className="sub">In the Code tab</div>{items.map((item) => <CodeLinkRow key={item.id} item={item} />)}</> : null;
+}
+
+// a branch off the repo's default branch, linked to this item; the repo you used last for its project comes first
+export function StartWork({ gid, name }) {
+  const [choices] = useLoad(() => repoChoices(gid), { when: codeOn(), empty: [] });
+  if (!choices?.length) return null;
+  const byKey = new Map(choices.map((choice) => [choiceKey(choice), choice]));
+  return <PopMenu className="start-work" label="Start work" title={`Create branch ${branchName(gid, name)} and start work`} value={lastRepo(gid)}
+    options={[...byKey].map(([key, choice]) => [key, `${choice.repo} · ${HOST_NAME[choice.host]}`])} onPick={(key) => startWork(gid, name, byKey.get(key))} />;
 }

@@ -687,7 +687,7 @@ body.still .w-more svg { animation: none; }
 .pri-row:hover .pop-trigger, .pop-trigger:focus-visible, .pop-trigger[aria-expanded="true"], .pop-trigger.set { opacity: 1; }
 .pop-trigger:hover, .pop-trigger.set { color: var(--text); background: var(--fill); }
 .lv-menu .pop-trigger { min-width: 68px; justify-content: space-between; }
-.pop-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--z-popover); min-width: 128px; padding: 4px; display: flex; flex-direction: column; border-radius: var(--r-md); background: var(--glass); backdrop-filter: blur(24px) saturate(1.6); box-shadow: var(--shadow); border: 1px solid var(--edge-lo); }
+.pop-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--z-popover); min-width: 128px; padding: 4px; display: flex; flex-direction: column; border-radius: var(--r-md); background: var(--glass); backdrop-filter: blur(24px) saturate(1.6); box-shadow: var(--shadow); border: 1px solid var(--edge-lo); max-height: 320px; overflow-y: auto; }
 .pop-list.up { top: auto; bottom: calc(100% + 4px); }
 .pop-opt { text-align: left; font: inherit; font-size: 13px; color: var(--text); background: transparent; border: 0; border-radius: var(--r-sm); padding: 6px 10px; cursor: pointer; white-space: nowrap; }
 .pop-opt:hover, .pop-opt:focus-visible { background: var(--fill); outline: none; }

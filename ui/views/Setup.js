@@ -221,7 +221,7 @@ const GitHub = () => <CodeHostCard host="github" badge="GH" title="GitHub" subti
 const Bitbucket = () => <CodeHostCard host="bitbucket" badge="BB" title="Bitbucket" subtitle="Pull requests you opened or review, and Pipelines runs, in your recently updated repositories"
   signedIn={(hostConfig) => hostConfig.user?.name} fieldIds={{ email: 'bb-email', token: 'bb-token' }}
   steps={<><li>Open <ExternalLink url="https://id.atlassian.com/manage-profile/security/api-tokens">Atlassian API tokens</ExternalLink> and click <b>Create API token with scopes</b>. Name it <i>Workmate Desk</i>, pick an expiry and choose <b>Bitbucket</b>.</li>
-    <li>Tick <Copy>read:user:bitbucket</Copy>, <Copy>read:workspace:bitbucket</Copy>, <Copy>read:repository:bitbucket</Copy>, <Copy>read:pullrequest:bitbucket</Copy>, <Copy>write:pullrequest:bitbucket</Copy> and <Copy>read:pipeline:bitbucket</Copy>, then create the token and copy it.</li>
+    <li>Tick <Copy>read:user:bitbucket</Copy>, <Copy>read:workspace:bitbucket</Copy>, <Copy>read:repository:bitbucket</Copy>, <Copy>read:pullrequest:bitbucket</Copy>, <Copy>write:pullrequest:bitbucket</Copy>, <Copy>read:pipeline:bitbucket</Copy> and <Copy>write:repository:bitbucket</Copy> (for Start work branches), then create the token and copy it.</li>
     <li>Enter your Atlassian account email and the token below, then click <b>Connect Bitbucket</b>.</li></>}>
   <label className="lbl">Atlassian email<input className="field" id="bb-email" defaultValue={state.config.bitbucket?.email} spellCheck="false" /></label>
   <label className="lbl">API token<input className="field" id="bb-token" type="password" spellCheck="false" /></label>

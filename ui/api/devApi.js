@@ -144,7 +144,9 @@ const pullRequest = (number, title, extra) => ({ number, title, url: `https://gi
   headRefName: `feature/${number}`, reviewDecision: null, repository: { nameWithOwner: 'acme/web' }, author: { login: 'samlee' }, comments: { totalCount: 1 }, reviews: { totalCount: 0 }, commits: { nodes: [] }, ...extra });
 function code(host, path, requestOptions) {
   if (path === '/graphql') {
-    const search = JSON.parse(requestOptions.body).variables.search;
+    const { query, variables } = JSON.parse(requestOptions.body), search = variables.search || '';
+    if (query.includes('repository(owner')) return ok({ data: { repository: { id: 'R1', defaultBranchRef: { target: { oid: 'abc123' } }, ...(variables.withIssue ? { issue: { id: 'I1' } } : {}) } } });
+    if (query.includes('createLinkedBranch')) return ok({ data: { createLinkedBranch: { linkedBranch: { id: 'LB1' } } } });
     const nodes = search.includes('review-requested') ? [pullRequest(14, 'Fix contact form validation', { author: { login: 'benortiz' } })]
       : search.includes('is:issue') ? [{ number: 31, title: 'Footer links broken on mobile', url: 'https://github.com/acme/web/issues/31', state: 'OPEN', updatedAt: daysFromToday(-1), body: 'Tap targets overlap.', repository: { nameWithOwner: 'acme/web' }, author: { login: 'priya' }, comments: { totalCount: 0 }, milestone: { dueOn: daysFromToday(2) }, labels: { nodes: [{ name: 'P1' }] } }]
       : [pullRequest(12, 'Homepage copy updates', { body: 'For https://app.asana.com/0/p1/t2', reviewDecision: 'APPROVED' }), pullRequest(9, 'Old pricing table', { state: 'MERGED', merged: true })];

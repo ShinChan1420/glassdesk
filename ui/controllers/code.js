@@ -3,7 +3,8 @@ import Sources from '../models/sources';
 import Urgency from '../models/urgency';
 import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira, takesComments, notify, update } from '../models/core';
 import { gotoTask } from './asana';
-import { htmlLines } from './jira';
+import { htmlLines, openJira, transitionJira } from './jira';
+import { startTimer } from './everhour';
 import { escapeHtml } from '../api/endpoints';
 import { codeEvents } from './automation-events';
 
@@ -534,3 +535,102 @@ export async function moveIssue(id, status) {
   render();
 }
 
+
+// ---------- start work: a branch for a task or issue, linked to it, and the item moved to In Progress ----------
+export const choiceKey = (choice) => `${choice.host}|${choice.repo}`;
+const memoryKey = (gid) => (taskById(gid) || state.taskDetail?.task)?.projects?.[0]?.gid || 'any';
+export const lastRepo = (gid) => (store.get('workRepos') || {})[memoryKey(gid)] || '';
+const slug = (text) => String(text).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 40).replace(/-+$/, '');
+export function branchName(gid, name) {
+  const issue = codeById(gid), key = issue ? String(issue.number) : isJira(gid) ? gid.slice(5) : '';
+  return `feature/${[key, slug(issue ? issue.title : String(name).replace(key, ''))].filter(Boolean).join('-') || `task-${gid}`}`;
+}
+
+const azureRepos = new Map(); // project -> promise of its repositories, once per session
+const reposIn = (project) => {
+  if (!azureRepos.has(project)) azureRepos.set(project, azure(`${inProject(project)}/git/repositories?api-version=7.1`)
+    .then((response) => response.value.filter((repo) => !repo.isDisabled).map((repo) => ({ host: 'azure', repo: `${project}/${repo.name}`, id: repo.id, project }))).catch(() => { azureRepos.delete(project); return []; }));
+  return azureRepos.get(project);
+};
+export async function repoChoices(gid) {
+  const issue = codeById(gid), hosts = new Set(connectedHosts()), last = lastRepo(gid);
+  if (issue?.host === 'github') return [{ host: 'github', repo: issue.repo }];
+  const sources = (host) => (hosts.has(host) ? state.code.sources[host] || [] : []);
+  const choices = issue?.host === 'azure' ? await reposIn(issue.ref.project)
+    : [...sources('github').map((repo) => ({ host: 'github', repo })), ...sources('bitbucket').map((repo) => ({ host: 'bitbucket', repo })), ...(await pool(sources('azure'), 4, reposIn)).flat().filter(Boolean)];
+  return [...choices].sort((first, second) => (choiceKey(second) === last) - (choiceKey(first) === last));
+}
+
+async function githubGraphql(query, variables) {
+  const response = await api.code('github', '/graphql', post({ query, variables }));
+  if (!response.data || response.errors?.length) throw new Error(`GitHub: ${response.errors?.[0]?.message || 'no answer'}`);
+  return response.data;
+}
+// an issue's own branch goes through createLinkedBranch, so GitHub shows it on the issue
+async function githubBranch(repo, branch, issueNumber) {
+  const [owner, name] = repo.split('/');
+  const { repository } = await githubGraphql('query($owner: String!, $name: String!, $number: Int!, $withIssue: Boolean!) { repository(owner: $owner, name: $name) { id defaultBranchRef { target { oid } } issue(number: $number) @include(if: $withIssue) { id } } }',
+    { owner, name, number: issueNumber || 0, withIssue: !!issueNumber });
+  if (!repository?.defaultBranchRef) throw new Error(`${repo} has no default branch yet`);
+  const oid = repository.defaultBranchRef.target.oid;
+  if (repository.issue) await githubGraphql('mutation($input: CreateLinkedBranchInput!) { createLinkedBranch(input: $input) { linkedBranch { id } } }', { input: { issueId: repository.issue.id, oid, name: branch, repositoryId: repository.id } });
+  else await api.code('github', `/repos/${repo}/git/refs`, post({ ref: `refs/heads/${branch}`, sha: oid }));
+}
+async function bitbucketBranch(repo, branch) {
+  const main = (await api.code('bitbucket', `/repositories/${repo}`)).mainbranch?.name;
+  if (!main) throw new Error(`${repo} has no main branch yet`);
+  await api.code('bitbucket', `/repositories/${repo}/refs/branches`, post({ name: branch, target: { hash: main } }));
+}
+// returns a warning when the branch exists but the work item link failed
+async function azureBranch(choice, branch, workItem) {
+  const base = `${inProject(choice.project)}/git/repositories/${choice.id}`, repository = await azure(`${base}?api-version=7.1`);
+  const head = (await azure(`${base}/refs?filter=${encodeURIComponent(String(repository.defaultBranch).replace(/^refs\//, ''))}&api-version=7.1`)).value.find((ref) => ref.name === repository.defaultBranch);
+  if (!head) throw new Error(`${choice.repo} has no default branch yet`);
+  const [result] = (await azure(`${base}/refs?api-version=7.1`, post([{ name: `refs/heads/${branch}`, oldObjectId: '0'.repeat(40), newObjectId: head.objectId }]))).value;
+  if (!result?.success) throw new Error(`Azure DevOps: ${result?.customMessage || result?.updateStatus || 'branch not created'}`);
+  if (!workItem) return '';
+  try {
+    await azure(`/_apis/wit/workitems/${workItem.ref.id}?api-version=7.1`, { method: 'PATCH', headers: { 'Content-Type': 'application/json-patch+json' },
+      body: JSON.stringify([{ op: 'add', path: '/relations/-', value: { rel: 'ArtifactLink', url: `vstfs:///Git/Ref/${repository.project.id}%2F${repository.id}%2FGB${encodeURIComponent(branch)}`, attributes: { name: 'Branch' } } }]) });
+    return '';
+  } catch (error) { return `couldn't link it to the work item: ${errorText(error)}`; }
+}
+
+// Jira and Azure only; returns the new status, or '' when it already was in progress or has no such state
+async function moveToInProgress(gid, issue) {
+  if (isJira(gid)) {
+    if ((taskById(gid) || state.taskDetail?.task)?.statusCat === 'indeterminate') return '';
+    const { transitions } = await api.jira(`/issue/${encodeURIComponent(gid.slice(5))}/transitions`);
+    const started = transitions.filter((transition) => transition.to?.statusCategory?.key === 'indeterminate');
+    const pick = started.find((transition) => /progress/i.test(transition.to?.name || '')) || started[0];
+    return pick ? transitionJira(gid, (transition) => transition.id === pick.id) : '';
+  }
+  if (issue?.host !== 'azure') return '';
+  const states = (await azure(`${inProject(issue.ref.project)}/wit/workitemtypes/${encodeURIComponent(issue.ref.type)}/states?api-version=7.1`)).value;
+  const status = states.find((workItemState) => workItemState.category === 'InProgress')?.name;
+  if (!status || states.some((workItemState) => workItemState.name === issue.status && workItemState.category === 'InProgress')) return '';
+  await writeIssueStatus(issue, status);
+  setItemStatus(issue.id, status);
+  return status;
+}
+
+export async function startWork(gid, name, choice) {
+  const issue = codeById(gid), branch = branchName(gid, name);
+  toast(`Creating ${branch}…`);
+  let warning = '';
+  try {
+    switch (choice.host) {
+      case 'github': await githubBranch(choice.repo, branch, issue?.host === 'github' ? issue.number : null); break;
+      case 'bitbucket': await bitbucketBranch(choice.repo, branch); break;
+      default: warning = await azureBranch(choice, branch, issue?.host === 'azure' ? issue : null);
+    }
+  } catch (error) { toast(`Couldn't create the branch: ${errorText(error)}`); return; }
+  store.set('workRepos', { ...(store.get('workRepos') || {}), [memoryKey(gid)]: choiceKey(choice) });
+  const moved = await moveToInProgress(gid, issue).catch(() => '');
+  if (isJira(gid) && state.taskSelection === gid) openJira(gid);
+  if (/^\d+$/.test(gid) && state.config.everhour?.connected && !state.timer) await startTimer(gid).catch(() => {}); // Everhour tracks Asana tasks; a running timer stays
+  const command = `git fetch && git checkout ${branch}`;
+  const copied = await api.copyText(command).then(() => true, () => false);
+  toast(`Created ${branch} in ${choice.repo}${moved ? `, moved to ${moved}` : ''}${warning ? `, but ${warning}` : ''}. ${copied ? 'Copied' : 'Run'}: ${command}`);
+  render();
+}
