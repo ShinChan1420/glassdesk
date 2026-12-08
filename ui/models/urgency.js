@@ -105,6 +105,17 @@
     return { level, score: MANUAL_SCORE[level], reasons: [threadLevel ? 'Set by you' : 'Your rule for this sender'], manual: threadLevel ? 'thread' : 'sender', auto: automaticScore };
   }
 
-  const api = { tokens, matchTasks, scoreEmail, taskSignal, isAsanaNotification, isNotification, dueDate, daysUntil, applyOverride, HIGH_PRIORITY };
+  // a task worth a look although nothing is due: your pull request merged while it stays open, or it sits in progress
+  // with no recent change and nothing in code
+  const QUIET_DAYS = 5, IN_PROGRESS = /\b(in progress|doing|active|working)\b/i; // by name: Jira's in-progress category also holds Blocked and Waiting
+  function nudge(task, { merged = false, hasCode = false, now = new Date() } = {}) {
+    if (task.completed) return '';
+    if (merged) return 'Its pull request merged: done?';
+    const quiet = Math.floor((now - Date.parse(task.modified_at)) / DAY);
+    const inProgress = IN_PROGRESS.test(task.status || task.assignee_section?.name || '');
+    return inProgress && quiet >= QUIET_DAYS && !hasCode ? `In progress, quiet for ${quiet} days, no branch or pull request: still on it?` : '';
+  }
+
+  const api = { nudge, tokens, matchTasks, scoreEmail, taskSignal, isAsanaNotification, isNotification, dueDate, daysUntil, applyOverride, HIGH_PRIORITY };
   if (typeof module !== 'undefined') module.exports = api; else root.Urgency = api;
 })(this);

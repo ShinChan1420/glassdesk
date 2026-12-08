@@ -413,6 +413,19 @@ export function codeNeedsYou() {
     ...[...newestRun.values()].filter((run) => run.status === 'Failed').map((item) => ({ item, why: `Build failing${item.branch ? ` on ${item.branch}` : ''}`, tier: 0 })),
   ];
 }
+// one pass over code items: gids any item names, and per gid your merged pull requests unless one of yours is still open
+export function codeLinks() {
+  const coded = new Set(), merged = new Map(), stillOpen = new Set();
+  for (const item of state.code.items) {
+    const gids = linkedGids(item);
+    gids.forEach((gid) => coded.add(gid));
+    if (item.kind !== 'pr' || !item.mine) continue;
+    if (item.status === 'Merged') gids.forEach((gid) => merged.set(gid, [...(merged.get(gid) || []), item]));
+    else if (!CLOSED_PR.includes(item.status)) gids.forEach((gid) => stillOpen.add(gid));
+  }
+  stillOpen.forEach((gid) => merged.delete(gid));
+  return { coded, merged };
+}
 export const codeForTask = (gid) => state.code.items.filter((item) => linkedGids(item).includes(gid));
 
 // notification emails from the code hosts, matched to an item by its title

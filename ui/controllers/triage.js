@@ -1,12 +1,12 @@
 // Triage: urgency scores, email-to-task links and AI reads of email.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Urgency from '../models/urgency';
-import { state, api, render, toast, errorText, pool, DAY, allTasks, taskById, update, setKey, dropKey, tasksOn, store } from '../models/core';
+import { state, api, render, toast, errorText, pool, DAY, allTasks, taskById, update, setKey, dropKey, tasksOn, store, isJira } from '../models/core';
 import { eventStart } from './calendar';
 import { aiKey, heads, isNoise, loadBody } from './mail';
 import { listeners, mailChanged, analyzeRequested } from '../models/store';
 import { matchesQuery } from './everhour';
-import { codeOn, codeNeedsYou, codeForTask } from './code';
+import { codeOn, codeNeedsYou, codeForTask, codeForMail, codeLinks } from './code';
 import { categorySetup, aiSkipped, aiReadingOf, aiReadOf, inInbox } from './categories';
 
 // ---------- urgency, linking, AI ----------
@@ -58,9 +58,10 @@ export const attentionMail = () => heads(state.emails).filter((email) => email.u
 // conversations; Soon: tasks due this week and high-priority conversations. -> [{ kind, tier, ... }]
 export function priorityItems() {
   const tasks = tasksOn() ? rankedTasks(3).map((ranked) => ({ kind: 'task', key: `task:${ranked.task.gid}`, tier: ranked.signal.rank <= 2 ? 0 : 1, order: ranked.signal.rank, ranked })) : [];
-  const mails = attentionMail().filter((email) => ['urgent', 'high'].includes(email.urgency.level))
-    .map((email) => ({ kind: 'mail', key: `mail:${email.key}`, tier: email.urgency.level === 'urgent' ? 0 : 1, order: -email.urgency.score, email }));
-  return [...tasks, ...codeItems(tasks), ...mails].sort((first, second) => first.tier - second.tier || KIND_ORDER[first.kind] - KIND_ORDER[second.kind] || first.order - second.order);
+  const code = codeItems(tasks), nudges = nudgedTasks(tasks);
+  const mails = foldNotifications([...tasks, ...nudges, ...code], attentionMail().filter((email) => ['urgent', 'high'].includes(email.urgency.level))
+    .map((email) => ({ kind: 'mail', key: `mail:${email.key}`, tier: email.urgency.level === 'urgent' ? 0 : 1, order: -email.urgency.score, email })));
+  return [...tasks, ...nudges, ...code, ...mails].sort((first, second) => first.tier - second.tier || KIND_ORDER[first.kind] - KIND_ORDER[second.kind] || first.order - second.order);
 }
 const KIND_ORDER = { task: 0, code: 1, mail: 2 };
 
@@ -76,7 +77,42 @@ function codeItems(tasks) {
   return needs.filter((need) => !attached.has(need)).map((need) => ({ kind: 'code', key: codeKey(need), tier: need.tier, order: -(Date.parse(need.item.updated) || 0), ...need }));
 }
 const codeKey = (need) => `code:${need.item.id}`;
-const keysOf = (item) => [item.key, ...(item.code || []).map(codeKey)];
+const keysOf = (item) => [item.key, ...(item.code || []).map(codeKey), ...(item.foldedKeys || [])];
+// tasks worth a look even when nothing is due (Urgency.nudge); a listed task with a merged pull request says so on its row
+// ponytail: the 3 quietest stalled tasks, so a long Jira backlog can't flood the list
+const MERGED = 'Its pull request merged: done?', STALLED_MAX = 3;
+function nudgedTasks(listed) {
+  if (!codeOn()) return [];
+  const { coded, merged } = codeLinks(), listedGids = new Set(listed.map((entry) => entry.ranked.task.gid)), now = new Date();
+  listed.filter((entry) => merged.has(entry.ranked.task.gid)).forEach((entry) => { entry.code = [...(entry.code || []), { item: merged.get(entry.ranked.task.gid)[0], why: MERGED, tier: 1 }]; });
+  const nudged = allTasks().filter((task) => !listedGids.has(task.gid) && state.urgencyOverrides.tasks?.[task.gid] !== 'normal').flatMap((task) => {
+    const why = Urgency.nudge(task, { merged: merged.has(task.gid), hasCode: coded.has(task.gid), now });
+    return why ? [{ kind: 'task', key: `task:${task.gid}`, tier: why === MERGED ? 0 : 1, order: 2, ranked: { task, signal: { signal: true, why, rank: 2 } } }] : [];
+  });
+  const stalled = nudged.filter((entry) => entry.tier === 1).sort((first, second) => Date.parse(first.ranked.task.modified_at) - Date.parse(second.ranked.task.modified_at));
+  return [...nudged.filter((entry) => entry.tier === 0), ...stalled.slice(0, STALLED_MAX)];
+}
+
+// a notification email about something already on the list folds into that row
+// mail about a delayed row stays a row of its own, so it can't hide in the Delayed fold
+const JIRA_SENDER = /^jira@/i;
+function foldNotifications(all, mails) {
+  const { delayed } = focusPrefs(), listed = all.filter((entry) => !delayed[entry.key]), byKey = new Map(listed.map((entry) => [entry.key, entry]));
+  const ownerOf = (email) => {
+    for (const item of codeForMail(email)) {
+      const owner = byKey.get(`code:${item.id}`) || byKey.get(`task:${item.id}`) || listed.find((entry) => entry.code?.some((need) => need.item === item));
+      if (owner) return owner;
+    }
+    return JIRA_SENDER.test(email.fromAddress || '') ? listed.find((entry) => entry.kind === 'task' && isJira(entry.ranked.task.gid) && new RegExp(`\\b${entry.ranked.task.gid.slice(5)}\\b`).test(email.subject || '')) : null;
+  };
+  return mails.filter((mail) => {
+    const owner = ownerOf(mail.email);
+    if (owner) Object.assign(owner, { folded: (owner.folded || 0) + 1, foldedKeys: [...(owner.foldedKeys || []), mail.key], tier: Math.min(owner.tier, mail.tier) });
+    return !owner;
+  });
+}
+export const foldedText = (count) => (count ? `${count} notification email${count > 1 ? 's' : ''} folded in` : '');
+
 const codeText = (item) => `${item.item.title} ${item.item.repo}`.toLowerCase();
 
 // ---------- today's focus: the top of the priority list, items you lifted first; delayed items wait for their day ----------

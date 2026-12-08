@@ -3,7 +3,7 @@ import { Provider } from 'react-redux';
 import { state, api, render, useRender, reduxStore, classNames, formatTime, formatShortDate, sameDay, DAY, icons, Avatar, tasksOn, openLink, store, BusyButton } from '../models/core';
 import {
   boot, loadAll, leaveSetup, closeTask, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, groupOf, aiKey, groupUnread, visibleEmails, openMail,
-  focusPlan, planFocus, searchPriority, liftFocus, releaseFocus, delayFocus, isPinned, delayedUntil,
+  focusPlan, planFocus, searchPriority, foldedText, liftFocus, releaseFocus, delayFocus, isPinned, delayedUntil,
   timerGid, stopTimer, eventStart, eventEnd, declined, isHiddenEvent,
 } from '../controllers/data';
 import Mail from './Mail';
@@ -133,8 +133,8 @@ function Priority() {
   const renderItem = (where) => (item) => {
     const actions = <FocusActions itemKey={item.key} where={where} />, note = noteOf(item.key);
     switch (item.kind) {
-      case 'task': return <div key={item.key} className={classNames('pri-row', state.completing.has(item.ranked.task.gid) && 'done')}><span className="chip blue pri-kind">Task</span><Check task={item.ranked.task} /><FocusItem {...item.ranked} note={note} code={item.code} />{actions}<LevelSelect kind="tasks" itemKey={item.ranked.task.gid} /></div>;
-      case 'code': return <PriorityCode key={item.key} need={item} note={note}>{actions}</PriorityCode>;
+      case 'task': return <div key={item.key} className={classNames('pri-row', state.completing.has(item.ranked.task.gid) && 'done')}><span className="chip blue pri-kind">Task</span><Check task={item.ranked.task} /><FocusItem {...item.ranked} note={note} code={item.code} folded={item.folded} />{actions}<LevelSelect kind="tasks" itemKey={item.ranked.task.gid} /></div>;
+      case 'code': return <PriorityCode key={item.key} need={item} note={note} folded={item.folded}>{actions}</PriorityCode>;
       default: return <PriorityMail key={item.key} email={item.email} note={note}>{actions}</PriorityMail>;
     }
   };
@@ -162,10 +162,11 @@ function Priority() {
 
 const KIND_NAMES = { task: 'task', code: 'code item', mail: 'conversation' };
 
-function PriorityCode({ need: { item, why }, note, children }) {
+function PriorityCode({ need: { item, why }, note, folded, children }) {
   return <div className="pri-row"><span className="chip purple pri-kind">{item.kind === 'run' ? 'Build' : 'Pull request'}</span>
     <a href="#" className="focus-item" onClick={(clickEvent) => { clickEvent.preventDefault(); gotoCode(item.id); }}>
       <span className={classNames('tdot', item.status === 'Changes requested' ? 'soon' : 'overdue')} /><span><span className="fi-name">{item.title}</span><span className="muted">{why} · {item.repo}</span>
+        {!!folded && <span className="fi-code">{foldedText(folded)}</span>}
         {note && <span className="fi-note">{note}</span>}</span></a>
     {children}</div>;
 }

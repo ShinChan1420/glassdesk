@@ -2,7 +2,7 @@
 import { useRef, useState, useEffect, useLayoutEffect } from 'react';
 import { state, api, render, store, shownAddress, SignInButton, BusyButton, classNames, icons, Avatar, URGENCY_TONE, capitalize, formatFileSize, dueLabel, dueClass, setKey } from '../models/core';
 import { problemsWith } from '../controllers/accountProblems';
-import { loadAll, completeTask, reopenTask, gotoMail, gotoTask, threadsForTask, elapsed, formatClock, addFiles, setUrgency } from '../controllers/data';
+import { loadAll, completeTask, reopenTask, gotoMail, gotoTask, threadsForTask, elapsed, formatClock, addFiles, setUrgency, foldedText } from '../controllers/data';
 import { useTicker } from '../models/hooks';
 
 // ticks every second, like Everhour, without redrawing the rest of the app
@@ -74,9 +74,9 @@ export const LevelChip =({ level }) => (['urgent', 'high', 'medium'].includes(le
 const linkClickHandler = (action) => (clickEvent) => { clickEvent.preventDefault(); clickEvent.stopPropagation(); action(); };
 
 // one task in Focus, Priority and the widget
-export const FocusItem = ({ task, signal: urgency, note, code = [] }) => <a href="#" className="focus-item" onClick={linkClickHandler(() => gotoTask(task.gid))}>
+export const FocusItem = ({ task, signal: urgency, note, code = [], folded = 0 }) => <a href="#" className="focus-item" onClick={linkClickHandler(() => gotoTask(task.gid))}>
   <span className={classNames('tdot', dueClass(task))} /><span><span className="fi-name">{task.name}</span><span className="muted">{urgency.why}{task.projects?.[0] ? ' · ' + task.projects[0].name : ''}</span>
-    {!!code.length && <span className="fi-code">{code.map((need) => need.why).join(' · ')}</span>}
+    {!!(code.length || folded) && <span className="fi-code">{[...code.map((need) => need.why), foldedText(folded)].filter(Boolean).join(' · ')}</span>}
     {note && <span className="fi-note">{note}</span>}</span></a>;
 
 export const TaskRow = ({ task, children }) => <div className="task-row">
