@@ -211,7 +211,10 @@ export async function loadSections(projectGid) {
 const boardCopies = (gid) => [state.tasks.find((candidate) => candidate.gid === gid), ...(state.board?.columns || []).flatMap((column) => column.tasks.filter((candidate) => candidate.gid === gid))].filter(Boolean);
 
 // boards, Focus and Priority only show open tasks
+// tasks completed while a task load is in flight: that load's older answer must not bring them back
+export const completedDuringLoad = new Set();
 function dropTask(gid) {
+  completedDuringLoad.add(gid);
   state.tasks = state.tasks.filter((task) => task.gid !== gid);
   (state.board?.columns || []).forEach((column) => { column.tasks = column.tasks.filter((task) => task.gid !== gid); });
 }
