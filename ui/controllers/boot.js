@@ -2,14 +2,16 @@
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Sources from '../models/sources';
 import { codeOn, loadCode } from './code';
+import { loadCodeBoards } from './codeBoards';
 import { loadMilestones } from './milestones';
 import { state, api, render, toast, store, loadStore, errorText, accountOf, primaryGoogle, notify, update } from '../models/core';
 import { listeners, refreshRequested } from '../models/store';
-import { gotoTask, homeBoard, loadBoard, loadTasks, showTasks } from './asana';
+import { gotoTask, homeBoard, loadBoard, loadTasks, showTasks, completedDuringLoad } from './asana';
 import { loadEvents } from './calendar';
 import { loadCases } from './cases';
 import { loadTimer } from './everhour';
 import { loadJira } from './jira';
+import { loadMonday } from './monday';
 import { gotoMail, heads, isNoise, loadEmails } from './mail';
 import { backgroundAnalyze, rescore } from './triage';
 import { inInbox } from './categories';
@@ -29,6 +31,7 @@ function noticeNew(storeKey, list, label) {
 function checkNotices() {
   if (state.tasksLoaded) noticeNew('seenTasks', state.tasks, 'Asana task');
   if (state.jiraLoaded) noticeNew('seenJira', state.jira, 'Jira issue');
+  if (state.mondayLoaded) noticeNew('seenMonday', state.monday, 'monday.com item');
   const first = store.get('seenUrgent') === null;
   const told = new Set(store.get('seenUrgent') || []);
   const urgent = heads(state.emails).filter((email) => email.urgency?.level === 'urgent' && email.labelIds.includes('UNREAD') && !isNoise(email) && inInbox(email) && !told.has(email.key));
@@ -37,10 +40,32 @@ function checkNotices() {
 }
 
 // ---------- load everything ----------
+// each source draws as it lands, so tasks don't wait for a slow mailbox or code host
+const drawWhenDone = (job) => job && Promise.resolve(job).then(() => { rescore(); render(); });
+
+// one task load at a time, shared by the full refresh and the every-minute task refresh
+let taskLoad = null;
+const loadTaskLists = () => (taskLoad ||= (async () => {
+  completedDuringLoad.clear();
+  const results = await Promise.allSettled([loadTasks(), loadJira(), loadMonday()]);
+  const open = (task) => !completedDuringLoad.has(task.gid);
+  if (completedDuringLoad.size) Object.assign(state, { tasks: state.tasks.filter(open), jira: (state.jira || []).filter(open), monday: (state.monday || []).filter(open) });
+  taskLoad = null;
+  const failed = results.find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+})());
+
+// tasks change more often than a full refresh comes round; errors wait for the next full refresh to be shown
+async function loadTaskSources() {
+  if (state.loading || taskLoad) return;
+  await loadTaskLists().catch(() => {});
+  rescore(); render(); checkNotices();
+}
+
 export async function loadAll() {
   if (state.loading) return;
   state.loading = true; state.lastLoad = Date.now(); render();
-  const jobs = [loadEmails(), loadEvents(), loadTasks(), loadJira(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null, codeOn() ? loadCode() : null];
+  const jobs = [loadEmails(), loadEvents(), loadTaskLists(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null, codeOn() ? loadCode().then(loadCodeBoards) : null].map(drawWhenDone);
   (await Promise.allSettled(jobs)).forEach((result) => result.status === 'rejected' && toast(errorText(result.reason)));
   state.loading = false;
   rescore(); render();
@@ -103,8 +128,9 @@ export async function boot() {
   render();
   if (state.config.accounts.length) loadAll();
   // refresh only while the window is visible; catch up when it comes back
-  const refreshDue = () => state.config.accounts.length && state.view !== 'setup' && !document.hidden && Date.now() - state.lastLoad > 3 * 60 * 1000;
-  setInterval(() => { if (refreshDue()) loadAll(); }, 60 * 1000);
+  const active = () => state.config.accounts.length && state.view !== 'setup' && !document.hidden;
+  const refreshDue = () => active() && Date.now() - state.lastLoad > 3 * 60 * 1000;
+  setInterval(() => { if (refreshDue()) loadAll(); else if (active()) loadTaskSources(); }, 60 * 1000);
   document.addEventListener('visibilitychange', () => {
     if (refreshDue()) loadAll();
     // timer changes made elsewhere (Everhour web, the dock, Claude Code): re-read when the window comes back

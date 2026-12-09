@@ -1,6 +1,6 @@
 // The app's settings: kept in the encrypted database (models/Database.js); tokens and keys inside are encrypted again
 // on their own with the operating system's key store.
-const DEFAULTS = { google: {}, microsoft: {}, jira: {}, salesforce: {}, asana: {}, ai: {}, ui: {}, links: {}, urgency: { threads: {}, senders: {} }, muted: ['asana.com', 'everhour.com'] };
+const DEFAULTS = { google: {}, microsoft: {}, jira: {}, monday: {}, salesforce: {}, asana: {}, ai: {}, ui: {}, links: {}, urgency: { threads: {}, senders: {} }, muted: ['asana.com', 'everhour.com'] };
 const PROVIDERS = ['claude', 'codex', 'copilot'];
 
 class ConfigStore {

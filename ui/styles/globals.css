@@ -494,6 +494,9 @@ body.still .scroll-hint svg { animation: none; }
 .w-ev .w-when { flex: none; min-width: 64px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .w-ev-name { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-ev.first .w-ev-name { font: 600 15px var(--display); }
+.pri-meet { display: flex; flex-wrap: wrap; gap: 0 18px; padding: 0 4px 6px; }
+.pri-meet .w-ev { padding: 4px 0; }
+.pri-meet .w-ev .w-when { min-width: 0; }
 .count.blue { color: var(--blue-text); } .count.orange { color: var(--orange-text); }
 .timer-pill .tp-name { max-width: 140px; }
 
@@ -643,7 +646,7 @@ body.still .w-more svg { animation: none; }
 .acct-pick { padding: 5px 28px 5px 10px; font-size: 12px; }
 .acct-row { justify-content: space-between; gap: 10px; } .acct-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .row > .acct-btns { display: flex; gap: 6px; flex: none; }
-.badge.jira { background: linear-gradient(135deg, #2684ff, #0052cc); } .badge.sf { background: linear-gradient(135deg, #1ab0f0, #0b6fb7); }
+.badge.jira { background: linear-gradient(135deg, #2684ff, #0052cc); } .badge.monday { background: linear-gradient(135deg, #ff3d57, #6161ff); } .badge.sf { background: linear-gradient(135deg, #1ab0f0, #0b6fb7); }
 .cases { display: grid; grid-template-columns: var(--w-list, 340px) minmax(0, 1fr); gap: 12px; height: 100%; }
 #cases-list { padding: 0 8px 8px; }
 .status-grid .wide { width: 100%; } .status-grid .grow { flex: 1; min-width: 0; }
@@ -680,10 +683,29 @@ body.still .w-more svg { animation: none; }
 .pri-mail .chips { margin-top: 4px; }
 .pri-row > .pri-mail { flex: 1; min-width: 0; }
 /* per-row priority menu: quiet until set or hovered */
-.lv-select { flex: none; align-self: center; font: inherit; font-size: 12px; color: var(--text2); background: transparent; border: 1px solid var(--hair); border-radius: 8px; padding: 2px 4px; opacity: .55; transition: opacity .15s; }
-.pri-row:hover .lv-select, .lv-select:focus, .lv-select.set { opacity: 1; }
-.lv-select.set { color: var(--text); background: var(--fill); }
-.lv-select option { color: #1d1d1f; }
+.pop-menu { position: relative; flex: none; align-self: center; display: inline-flex; }
+.pop-trigger { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font: inherit; font-size: 12px; color: var(--text2); background: transparent; border: 1px solid var(--hair); border-radius: 8px; padding: 2px 6px 2px 8px; opacity: .55; transition: opacity .15s, background .15s; cursor: pointer; }
+.pop-trigger svg { width: 12px; height: 12px; transition: transform .15s; }
+.pop-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.pri-row:hover .pop-trigger, .pop-trigger:focus-visible, .pop-trigger[aria-expanded="true"], .pop-trigger.set { opacity: 1; }
+.pop-trigger:hover, .pop-trigger.set { color: var(--text); background: var(--fill); }
+.lv-menu .pop-trigger { min-width: 68px; justify-content: space-between; }
+.pop-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--z-popover); min-width: 128px; padding: 4px; display: flex; flex-direction: column; border-radius: var(--r-md); background: var(--glass); backdrop-filter: blur(24px) saturate(1.6); box-shadow: var(--shadow); border: 1px solid var(--edge-lo); max-height: 320px; overflow-y: auto; }
+.pop-list.up { top: auto; bottom: calc(100% + 4px); }
+.pop-opt { text-align: left; font: inherit; font-size: 13px; color: var(--text); background: transparent; border: 0; border-radius: var(--r-sm); padding: 6px 10px; cursor: pointer; white-space: nowrap; }
+.pop-opt:hover, .pop-opt:focus-visible { background: var(--fill); outline: none; }
+.pop-opt[aria-checked="true"] { background: var(--sel); color: var(--blue-text); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .pop-trigger svg { transition: none; } }
+.pri-act { flex: none; align-self: center; opacity: .55; transition: opacity .15s; }
+.pri-row:hover .pri-act, .pri-act:focus-visible, .pri-act.on { opacity: 1; }
+.pri-back { flex: none; align-self: center; }
+.fi-note { font-size: 12px; color: var(--purple-text); }
+.fi-code { font-size: 12px; color: var(--orange-text); }
+.pri-plan { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.pri-fold { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; cursor: pointer; font-family: inherit; }
+.pri-fold:hover { color: var(--text2); }
+.pri-fold .chev { width: 12px; height: 12px; transition: transform .15s; }
+.pri-fold[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .tb-back { margin-right: 4px; }
 @media (max-width: 900px) { .prio { grid-template-columns: 1fr; overflow-y: auto; } }
 
@@ -723,6 +745,8 @@ body.still .w-more svg { animation: none; }
 
 /* Appearance: text colour and panel opacity */
 .field::placeholder { color: var(--text3); }
+/* Chromium paints a value picked from a datalist as autofilled (light background, dark text); keep the field's own look */
+.field:-webkit-autofill, .field:autofill { -webkit-text-fill-color: var(--text); caret-color: var(--text); transition: background-color 0s 600000s, color 0s 600000s; }
 .text-swatches { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .text-swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--hair); padding: 0; }
 .text-swatch.on { box-shadow: 0 0 0 2px var(--blue); }
@@ -1049,7 +1073,7 @@ pre.copyable .copy-tag { position: absolute; top: 6px; right: 8px; }
 .flow-chip svg, .flow svg { width: 14px; height: 14px; vertical-align: -2px; }
 .acct-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
 .acct-btns .confirm-inline { justify-content: flex-end; } .acct-btns .confirm-text { flex-basis: 100%; text-align: right; }
-.seg.mini button { min-height: 24px; } .lv-select { min-height: 24px; }
+.seg.mini button { min-height: 24px; }
 
 /* the rule editor (Settings → Email → Categories). Each rule folds to one summary row: on/off, number, name, its
    conditions in words, where the mail goes. Unfolded, labels sit beside their controls; move and remove are at the

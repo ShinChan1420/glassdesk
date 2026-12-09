@@ -74,8 +74,9 @@
     return { score, level, reasons };
   }
 
-  // Jira's own priority field (Asana tasks have none)
+  // the tracker's own priority field (Asana tasks have none)
   const HIGH_PRIORITY = /highest|high|critical|blocker/i;
+  const TRACKER = { jira: 'Jira', github: 'GitHub', azure: 'Azure DevOps' };
 
   // Noise filter: keep tasks that need attention now, hide the rest. A manual level always wins.
   function taskSignal(task, linkedGids, now = new Date(), manual = '') {
@@ -90,7 +91,7 @@
     if (daysUntilDue !== null && daysUntilDue < 0) return { signal: true, why: 'Overdue', rank: 0 };
     if (daysUntilDue !== null && daysUntilDue <= 1) return { signal: true, why: daysUntilDue === 0 ? 'Due today' : 'Due tomorrow', rank: 1 };
     if (linkedGids.has(task.gid)) return { signal: true, why: 'Linked to email', rank: 2 };
-    if (HIGH_PRIORITY.test(task.priority || '')) return { signal: true, why: `${task.priority} priority in Jira`, rank: 2 };
+    if (HIGH_PRIORITY.test(task.priority || '')) return { signal: true, why: `${task.priority} priority in ${TRACKER[task.source] || 'Jira'}`, rank: 2 };
     if (daysUntilDue !== null && daysUntilDue <= 7) return { signal: true, why: `Due in ${daysUntilDue} days`, rank: 3 };
     if (task.modified_at && now - new Date(task.modified_at) < 2 * DAY) return { signal: true, why: 'Recently active', rank: 4 };
     return { signal: false, why: daysUntilDue === null ? 'No due date' : `Due in ${daysUntilDue} days`, rank: 9 };
@@ -104,6 +105,17 @@
     return { level, score: MANUAL_SCORE[level], reasons: [threadLevel ? 'Set by you' : 'Your rule for this sender'], manual: threadLevel ? 'thread' : 'sender', auto: automaticScore };
   }
 
-  const api = { tokens, matchTasks, scoreEmail, taskSignal, isAsanaNotification, isNotification, dueDate, daysUntil, applyOverride, HIGH_PRIORITY };
+  // a task worth a look although nothing is due: your pull request merged while it stays open, or it sits in progress
+  // with no recent change and nothing in code
+  const QUIET_DAYS = 5, IN_PROGRESS = /\b(in progress|doing|active|working)\b/i; // by name: Jira's in-progress category also holds Blocked and Waiting
+  function nudge(task, { merged = false, hasCode = false, now = new Date() } = {}) {
+    if (task.completed) return '';
+    if (merged) return 'Its pull request merged: done?';
+    const quiet = Math.floor((now - Date.parse(task.modified_at)) / DAY);
+    const inProgress = IN_PROGRESS.test(task.status || task.assignee_section?.name || '');
+    return inProgress && quiet >= QUIET_DAYS && !hasCode ? `In progress, quiet for ${quiet} days, no branch or pull request: still on it?` : '';
+  }
+
+  const api = { nudge, tokens, matchTasks, scoreEmail, taskSignal, isAsanaNotification, isNotification, dueDate, daysUntil, applyOverride, HIGH_PRIORITY };
   if (typeof module !== 'undefined') module.exports = api; else root.Urgency = api;
 })(this);

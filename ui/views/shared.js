@@ -2,7 +2,7 @@
 import { useRef, useState, useEffect, useLayoutEffect } from 'react';
 import { state, api, render, store, shownAddress, SignInButton, BusyButton, classNames, icons, Avatar, URGENCY_TONE, capitalize, formatFileSize, dueLabel, dueClass, setKey } from '../models/core';
 import { problemsWith } from '../controllers/accountProblems';
-import { loadAll, completeTask, reopenTask, gotoMail, gotoTask, threadsForTask, elapsed, formatClock, addFiles, setUrgency } from '../controllers/data';
+import { loadAll, completeTask, reopenTask, gotoMail, gotoTask, threadsForTask, elapsed, formatClock, addFiles, setUrgency, foldedText } from '../controllers/data';
 import { useTicker } from '../models/hooks';
 
 // ticks every second, like Everhour, without redrawing the rest of the app
@@ -32,17 +32,52 @@ export function UrgencyPicker({ kind, itemKey, label, autoLevel }) {
     <button key={level} className={classNames(currentLevel === level && 'on', level && 'lv-' + level)} onClick={() => setUrgency(kind, itemKey, level)}>{!level && autoLevel ? `Auto (${autoLevel})` : levelLabel}</button>)}</div></div>;
 }
 
-// the same choice as a compact menu for list rows
-export const LevelSelect = ({ kind, itemKey }) => <select className={classNames('lv-select', state.urgencyOverrides[kind]?.[itemKey] && 'set')} title="Set priority" aria-label="Priority"
-  value={state.urgencyOverrides[kind]?.[itemKey] || ''} onChange={(changeEvent) => setUrgency(kind, itemKey, changeEvent.target.value)}>{LEVELS.map(([level, levelLabel]) => <option key={level} value={level}>{levelLabel}</option>)}</select>;
+// a compact menu in the app's own style: a native <select> opens a white system list
+export function PopMenu({ label, title, value = '', options, onPick, className }) {
+  const [open, setOpen] = useState(false), [up, setUp] = useState(false);
+  const wrapRef = useRef(null), triggerRef = useRef(null), listRef = useRef(null);
+  const items = () => [...(listRef.current?.querySelectorAll('[role="menuitemradio"]') || [])];
+  const close = (refocus) => { setOpen(false); if (refocus) triggerRef.current?.focus(); };
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const floor = listRef.current.closest('.scroll')?.getBoundingClientRect().bottom ?? window.innerHeight;
+    if (listRef.current.getBoundingClientRect().bottom > floor - 8) setUp(true);
+    (items().find((item) => item.getAttribute('aria-checked') === 'true') || items()[0])?.focus();
+    const onPointer = (pointerEvent) => { if (!wrapRef.current?.contains(pointerEvent.target)) setOpen(false); };
+    document.addEventListener('mousedown', onPointer);
+    return () => document.removeEventListener('mousedown', onPointer);
+  }, [open]);
+  const onKey = (keyEvent) => {
+    if (!open) return;
+    const list = items(), at = list.indexOf(document.activeElement);
+    if (keyEvent.key === 'ArrowDown' || keyEvent.key === 'ArrowUp') { keyEvent.preventDefault(); list[(at + (keyEvent.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus(); }
+    else if (keyEvent.key === 'Escape') close(true);
+    else if (keyEvent.key === 'Tab') setOpen(false);
+    else return;
+    keyEvent.stopPropagation();
+  };
+  return <span className={classNames('pop-menu', className)} ref={wrapRef} onKeyDown={onKey}>
+    <button ref={triggerRef} type="button" className={classNames('pop-trigger', value && 'set')} aria-haspopup="menu" aria-expanded={open} aria-label={title} title={title}
+      onClick={() => { setUp(false); setOpen(!open); }}>{label}{icons.down}</button>
+    {open && <div ref={listRef} className={classNames('pop-list glass', up && 'up')} role="menu" aria-label={title}>
+      {options.map(([id, text]) => <button key={id} type="button" role="menuitemradio" aria-checked={id === value} className="pop-opt" onClick={() => { close(true); onPick(id); }}>{text}</button>)}</div>}
+  </span>;
+}
+
+export const LevelSelect = ({ kind, itemKey }) => {
+  const level = state.urgencyOverrides[kind]?.[itemKey] || '';
+  return <PopMenu className="lv-menu" title="Set priority" value={level} label={LEVELS.find(([id]) => id === level)?.[1] || 'Auto'} options={LEVELS} onPick={(picked) => setUrgency(kind, itemKey, picked)} />;
+};
 
 export const LevelChip =({ level }) => (['urgent', 'high', 'medium'].includes(level) ? <span className={classNames('chip', URGENCY_TONE[level])}>{capitalize(level)}</span> : null);
 
 const linkClickHandler = (action) => (clickEvent) => { clickEvent.preventDefault(); clickEvent.stopPropagation(); action(); };
 
 // one task in Focus, Priority and the widget
-export const FocusItem = ({ task, signal: urgency }) => <a href="#" className="focus-item" onClick={linkClickHandler(() => gotoTask(task.gid))}>
-  <span className={classNames('tdot', dueClass(task))} /><span><span className="fi-name">{task.name}</span><span className="muted">{urgency.why}{task.projects?.[0] ? ' · ' + task.projects[0].name : ''}</span></span></a>;
+export const FocusItem = ({ task, signal: urgency, note, code = [], folded = 0 }) => <a href="#" className="focus-item" onClick={linkClickHandler(() => gotoTask(task.gid))}>
+  <span className={classNames('tdot', dueClass(task))} /><span><span className="fi-name">{task.name}</span><span className="muted">{urgency.why}{task.projects?.[0] ? ' · ' + task.projects[0].name : ''}</span>
+    {!!(code.length || folded) && <span className="fi-code">{[...code.map((need) => need.why), foldedText(folded)].filter(Boolean).join(' · ')}</span>}
+    {note && <span className="fi-note">{note}</span>}</span></a>;
 
 export const TaskRow = ({ task, children }) => <div className="task-row">
   <span className={classNames('tdot', dueClass(task))} />

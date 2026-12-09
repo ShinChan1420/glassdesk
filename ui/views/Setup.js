@@ -154,6 +154,22 @@ function Jira() {
   </Card>;
 }
 
+function Monday() {
+  const mondayConfig = state.config.monday || {};
+  const disconnect = async () => { state.config = await api.mondayDisconnect(); state.monday = []; state.mondayLoaded = false; if (state.boardSource === 'monday') state.boardSource = 'my'; render(); };
+  return <Card badge="M" badgeClassName="monday" title="monday.com" subtitle="Items assigned to you, alongside your other tasks" status={<Status on={mondayConfig.connected} />}>
+    {mondayConfig.connected ? <div className="row"><span>Signed in as <b>{mondayConfig.user?.name}</b>{mondayConfig.slug && <> on <b>{mondayConfig.slug}.monday.com</b></>}</span>
+      <ConfirmButton className="btn ghost" confirm="Disconnect monday.com? You'll need your API token again to get it back." busy="Disconnecting…" onConfirm={disconnect}>Disconnect</ConfirmButton></div> : <>
+      <details className="help" open={!state.fromSettings}><summary>Step by step: connect monday.com (1 minute)</summary><ol className="steps">
+        <li>In monday.com, click your profile picture, then <b>Developers</b>. Open <b>My access tokens</b> and click <b>Show</b>, then copy the token.</li>
+        <li>Paste it below and click <b>Connect monday.com</b>.</li>
+      </ol><p className="hint">The token acts as you: status changes you make here appear in monday.com under your name. Workmate Desk reads your 50 most recently used boards.</p></details>
+      <label className="lbl">API token<input className="field" id="m-token" type="password" spellCheck="false" /></label>
+      <div className="row end"><WaitButton className="btn primary" busy="Checking…" onClick={connect(() => api.mondayConnect(fieldValue('m-token')))}>Connect monday.com</WaitButton></div>
+    </>}
+  </Card>;
+}
+
 function Salesforce() {
   const salesforceConfig = state.config.salesforce;
   const disconnect = async () => {
@@ -196,7 +212,7 @@ function CodeHostCard({ host, badge, title, subtitle, signedIn, steps, children,
 
 const GitHub = () => <CodeHostCard host="github" badge="GH" title="GitHub" subtitle="Your pull requests, reviews asked of you, Actions runs and assigned issues"
   signedIn={(hostConfig) => hostConfig.user?.login} fieldIds={{ token: 'gh-token' }}
-  steps={<><li>Open <ExternalLink url="https://github.com/settings/tokens/new?scopes=repo,read:org&description=Workmate%20Desk">GitHub → New personal access token (classic)</ExternalLink>. The <b>repo</b> and <b>read:org</b> scopes are already ticked. Pick an expiry and click <b>Generate token</b>.</li>
+  steps={<><li>Open <ExternalLink url="https://github.com/settings/tokens/new?scopes=repo,read:org,project&description=Workmate%20Desk">GitHub → New personal access token (classic)</ExternalLink>. The <b>repo</b>, <b>read:org</b> and <b>project</b> scopes are already ticked (<b>project</b> shows your GitHub Projects as boards). Pick an expiry and click <b>Generate token</b>.</li>
     <li>If your company signs in to GitHub through single sign-on, click <b>Configure SSO</b> next to the new token and <b>Authorize</b> it for your organisation.</li>
     <li>Copy the token (it starts with <code>ghp_</code>), paste it below and click <b>Connect GitHub</b>.</li></>}>
   <label className="lbl">Personal access token<input className="field" id="gh-token" type="password" placeholder="ghp_…" spellCheck="false" /></label>
@@ -205,7 +221,7 @@ const GitHub = () => <CodeHostCard host="github" badge="GH" title="GitHub" subti
 const Bitbucket = () => <CodeHostCard host="bitbucket" badge="BB" title="Bitbucket" subtitle="Pull requests you opened or review, and Pipelines runs, in your recently updated repositories"
   signedIn={(hostConfig) => hostConfig.user?.name} fieldIds={{ email: 'bb-email', token: 'bb-token' }}
   steps={<><li>Open <ExternalLink url="https://id.atlassian.com/manage-profile/security/api-tokens">Atlassian API tokens</ExternalLink> and click <b>Create API token with scopes</b>. Name it <i>Workmate Desk</i>, pick an expiry and choose <b>Bitbucket</b>.</li>
-    <li>Tick <Copy>read:user:bitbucket</Copy>, <Copy>read:workspace:bitbucket</Copy>, <Copy>read:repository:bitbucket</Copy>, <Copy>read:pullrequest:bitbucket</Copy>, <Copy>write:pullrequest:bitbucket</Copy> and <Copy>read:pipeline:bitbucket</Copy>, then create the token and copy it.</li>
+    <li>Tick <Copy>read:user:bitbucket</Copy>, <Copy>read:workspace:bitbucket</Copy>, <Copy>read:repository:bitbucket</Copy>, <Copy>read:pullrequest:bitbucket</Copy>, <Copy>write:pullrequest:bitbucket</Copy>, <Copy>read:pipeline:bitbucket</Copy> and <Copy>write:repository:bitbucket</Copy> (for Start work branches), then create the token and copy it.</li>
     <li>Enter your Atlassian account email and the token below, then click <b>Connect Bitbucket</b>.</li></>}>
   <label className="lbl">Atlassian email<input className="field" id="bb-email" defaultValue={state.config.bitbucket?.email} spellCheck="false" /></label>
   <label className="lbl">API token<input className="field" id="bb-token" type="password" spellCheck="false" /></label>
@@ -380,9 +396,9 @@ function General() {
     </Card></>;
 }
 
-const SECTIONS = [
+export const SECTIONS = [
   ['email', 'Email', () => <><Accounts /><MailCategories /><MailSettings /></>],
-  ['tasks', 'Tasks', () => <><Asana /><Jira /><Salesforce /><CalendarMilestones /></>],
+  ['tasks', 'Tasks', () => <><Asana /><Jira /><Monday /><Salesforce /><CalendarMilestones /></>],
   ['code', 'Code', () => <><GitHub /><Bitbucket /><AzureDevOps /><CodeWatch /><PullRequestTasks /></>],
   ['ai', 'AI assistants', () => <><AiAssistants /><AiRouting /><AiPermissions /><HandoffRules /><HandoffChecks /><McpConnection /></>],
   ['automations', 'Automations', () => <AutomationsSettings />],
@@ -418,4 +434,4 @@ export default function Setup() {
 }
 
 // the setup cards, shared with the first-run wizard (SetupWizard.js)
-export { Accounts, Asana, Jira, Salesforce, GitHub, Bitbucket, AzureDevOps, Everhour, McpConnection, TeamImport };
+export { Accounts, Asana, Jira, Monday, Salesforce, GitHub, Bitbucket, AzureDevOps, Everhour, McpConnection, TeamImport };

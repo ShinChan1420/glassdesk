@@ -155,3 +155,25 @@ console.log('sources tests passed');
   assert.ok(!('recurringEventId' in allDay) && !('hangoutLink' in allDay));
   assert.strictEqual(Sources.outlookEvent(outlook, { id: 'x', isCancelled: true, start: {}, end: {} }).status, 'cancelled');
 }
+
+// a monday.com item: the due-date column wins over other dates; a done status is flagged
+const mondayItem = Sources.mondayTask({ id: 10, name: 'Launch', url: 'https://x.monday.com/boards/10' }, { id: '501', name: 'Approve budget', column_values: [
+  { id: 'status', type: 'status', label: 'Done', is_done: true }, { id: 'd1', type: 'date', date: '2026-12-01', column: { title: 'Start' } }, { id: 'd2', type: 'date', date: '2026-12-11', column: { title: 'Due date' } }] });
+assert.strictEqual(mondayItem.gid, 'monday:501');
+assert.strictEqual(mondayItem.due_on, '2026-12-11');
+assert.strictEqual(mondayItem.done, true);
+assert.strictEqual(mondayItem.statusColumn, 'status');
+assert.strictEqual(mondayItem.permalink_url, 'https://x.monday.com/boards/10/pulses/501');
+
+const githubOpen = { ...Sources.githubIssue({ number: 7, title: 'Fix login', url: 'u', state: 'OPEN', updatedAt: '2026-12-01T00:00:00Z', repository: { nameWithOwner: 'acme/web' }, milestone: { dueOn: '2026-12-12T08:00:00Z' }, labels: { nodes: [{ name: 'bug' }, { name: 'P1' }] } }), mine: true };
+const workItem = { ...Sources.azureWorkItem({ id: 42, fields: { 'System.Title': 'Ship it', 'System.State': 'Active', 'System.WorkItemType': 'Bug', 'System.TeamProject': 'Ops', 'Microsoft.VSTS.Common.Priority': 2 } }, 'org'), mine: true };
+const closedItem = { ...workItem, id: 'azure:43', status: 'Closed' };
+const [githubTask, azureTask, ...others] = Sources.issueTasks([githubOpen, workItem, closedItem, { ...workItem, id: 'azure:44', done: true }]);
+assert.strictEqual(others.length, 0);
+assert.strictEqual(githubTask.gid, 'github:issue:acme/web#7');
+assert.strictEqual(githubTask.priority, 'High');
+assert.strictEqual(githubTask.due_on, '2026-12-12');
+assert.strictEqual(azureTask.name, 'Bug 42 Ship it');
+assert.strictEqual(azureTask.priority, 'High');
+assert.strictEqual(azureTask.source, 'azure');
+console.log('issue task tests passed');

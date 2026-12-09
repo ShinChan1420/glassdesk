@@ -2,6 +2,7 @@
 // MCP servers and exec-policy rules are skipped, nothing is saved, and --output-schema holds the answer to the schema.
 // Its read-only sandbox (no writes, no network) is the operating system's: checked directly with codex-cli 0.160.0.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const AiConnector = require('../../interfaces/AiConnector');
 const { AiError } = require('../../models/AiError');
@@ -11,6 +12,15 @@ const ExecutionProfiles = require('./ExecutionProfiles');
 class CodexConnector extends AiConnector {
   constructor(options = {}) { super('codex', options); }
 
+  // the models Codex itself lists, and each one's effort levels, from the catalogue it caches after sign-in
+  catalogue() {
+    try {
+      const cache = JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'models_cache.json'), 'utf8'));
+      const listed = cache.models.filter((model) => model.visibility === 'list');
+      return { modelSuggestions: listed.map((model) => model.slug), modelEfforts: Object.fromEntries(listed.map((model) => [model.slug, (model.supported_reasoning_levels || []).map((level) => level.effort)])) };
+    } catch { return null; }
+  }
+
   async detect() { try { return { installed: true, version: await this.cliVersion(this.cli()) }; } catch { return { installed: false, version: '' }; } }
 
   async authStatus(_config, { signal } = {}) {
@@ -18,7 +28,7 @@ class CodexConnector extends AiConnector {
     return code === 0 ? { ready: true, detail: '' } : { ready: false, detail: CliRunner.lastLine(error) || CliRunner.lastLine(out) || 'run codex login in a terminal' };
   }
 
-  ask(_config, request, { model, signal } = {}) {
+  ask(_config, request, { model, effort, signal } = {}) {
     return CliRunner.inTemporaryDirectory(async (temporaryFolder) => {
       const schemaFile = path.join(temporaryFolder, 'schema.json'), answerFile = path.join(temporaryFolder, 'answer.json');
       fs.writeFileSync(schemaFile, request.jsonSchema);
@@ -26,7 +36,7 @@ class CodexConnector extends AiConnector {
       const off = request.access === 'read' ? ExecutionProfiles.CODEX_TOOLS_OFF.filter((feature) => feature !== 'shell_tool' && feature !== 'unified_exec') : ExecutionProfiles.CODEX_TOOLS_OFF;
       const workFolder = request.access === 'read' && request.cwd ? request.cwd : temporaryFolder;
       const { code, out, error } = await CliRunner.run(this.cli(), ['exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
-        '--sandbox', 'read-only', '-C', workFolder, ...AiConnector.modelArguments('-m', model), '-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"', '--color', 'never',
+        '--sandbox', 'read-only', '-C', workFolder, ...AiConnector.modelArguments('-m', model), '-c', `model_reasoning_effort="${effort || 'low'}"`, '-c', 'web_search="disabled"', '--color', 'never',
         ...off.flatMap((feature) => ['--disable', feature]), '--output-schema', schemaFile, '-o', answerFile, '-'], `${request.system}\n\n${request.prompt}`, { provider: 'codex', cwd: workFolder, signal });
       if (code !== 0 || !fs.existsSync(answerFile)) throw CliRunner.failure('codex', CliRunner.lastLine(error) || CliRunner.lastLine(out) || `exited with ${code}`);
       let data;
@@ -35,8 +45,8 @@ class CodexConnector extends AiConnector {
     });
   }
 
-  async terminal(_config, { model, prompt, profile }) {
-    return { ...this.cli(), args: [...ExecutionProfiles.terminal('codex', profile), ...AiConnector.modelArguments('-m', model), prompt] };
+  async terminal(_config, { model, effort, prompt, profile }) {
+    return { ...this.cli(), args: [...ExecutionProfiles.terminal('codex', profile), ...AiConnector.modelArguments('-m', model), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), prompt] };
   }
 }
 

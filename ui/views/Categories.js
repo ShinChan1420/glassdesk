@@ -157,7 +157,7 @@ function SuggestWithAi() {
     <div className="sub">Suggest with AI</div>
     <p className="hint" style={{ marginTop: 0 }}>Say how you want your mail sorted, in your own words. The AI looks at the sender, subject and preview of your recent mail (not the bodies), proposes categories and rules, and asks you wherever mail could fit two categories. You review it before anything changes.</p>
     <textarea aria-label="How you want your mail sorted" className="field" rows={3} value={words} placeholder={'e.g. "Mail from people I work with goes to Focus, newsletters to Reading, receipts to Receipts"'} onChange={(changeEvent) => setWords(changeEvent.target.value)} />
-    <div className="row end"><BusyButton className="btn primary" busy="Asking the AI…" onClick={() => suggestCategories(words, heads(state.emails))}>Suggest categories and rules</BusyButton></div>
+    <div className="row end" style={{ marginTop: 12 }}><BusyButton className="btn primary" busy="Asking the AI…" onClick={() => suggestCategories(words, heads(state.emails))}>Suggest categories and rules</BusyButton></div>
     {proposal && <div className="ctx-box proposal">
       <b>The AI's proposal</b> <span className="muted small">by {proposal.by}{proposal.model !== 'default' ? ` (${proposal.model})` : ''}: nothing is applied yet</span>
       <ul className="steps">{proposal.categories.map((category) => <li key={category.id}><b>{category.name}</b>{proposal.defaultCategory === category.id ? ' (default)' : ''}{category.noAi ? ' (no AI: costs no tokens)' : ''}: {category.description}</li>)}</ul>

@@ -67,7 +67,7 @@ function sampleAi() {
   const providers = Object.fromEntries(['claude', 'codex', 'copilot'].map((provider) => [provider, aiProviders[provider] ? { connected: true, mode: provider === 'claude' ? 'claude-code' : 'cli', version: 'v1.0.0', ready: true, detail: '', capabilities: { answer: true, terminal: true } } : { connected: false }]));
   for (const provider of Object.keys(aiProviders)) aiPermissions[provider] ||= { share: { email: true, tasks: true, code: true }, terminal: { launch: provider === 'claude', modify: provider === 'claude', publish: false } };
   return { connected: Object.keys(aiProviders).length > 0, providers, routing: aiRouting, permissions: aiPermissions, restingUntil: {}, problems: [], activities: AI_ACTIVITIES,
-    providerInfo: { claude: { label: 'Claude', modelSuggestions: ['opus', 'sonnet', 'haiku'] }, codex: { label: 'Codex', modelSuggestions: [] }, copilot: { label: 'Copilot', modelSuggestions: ['auto'] } },
+    providerInfo: { claude: { label: 'Claude', modelSuggestions: ['opus', 'sonnet', 'haiku'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }, codex: { label: 'Codex', modelSuggestions: ['gpt-6.2-sol', 'gpt-6-luna'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'], modelEfforts: { 'gpt-6.2-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], 'gpt-6-luna': ['low', 'medium', 'high'] } }, copilot: { label: 'Copilot', modelSuggestions: ['auto'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } },
     autoTriage: aiRouting.activities.triage.mode === 'auto', cli: true };
 }
 
@@ -75,6 +75,7 @@ const config = {
   accounts: [{ id: 'g1', provider: 'google', email: 'sam@example.com', needsReconnect: false, canModify: true }],
   google: { clientId: 'demo.apps.googleusercontent.com', hasSecret: true }, microsoft: { clientId: '', tenant: '' },
   jira: { connected: false, site: '', email: '', user: null },
+  monday: { connected: true, user: { id: '1', name: 'Sam Sample' }, slug: 'sample' },
   salesforce: { connected: false, clientId: '', loginUrl: '', instanceUrl: '', user: null, port: 47890 },
   asana: { connected: true, user: currentUser, workspaces: [{ gid: 'w1', name: 'Example Co' }], workspaceGid: 'w1' },
   everhour: { connected: false, user: null }, github: { connected: true, user: { login: 'samlee', name: 'Sam Lee' } }, mcp: { enabled: false }, ai: sampleAi(),
@@ -143,9 +144,17 @@ const pullRequest = (number, title, extra) => ({ number, title, url: `https://gi
   headRefName: `feature/${number}`, reviewDecision: null, repository: { nameWithOwner: 'acme/web' }, author: { login: 'samlee' }, comments: { totalCount: 1 }, reviews: { totalCount: 0 }, commits: { nodes: [] }, ...extra });
 function code(host, path, requestOptions) {
   if (path === '/graphql') {
-    const search = JSON.parse(requestOptions.body).variables.search;
+    const { query, variables = {} } = JSON.parse(requestOptions.body), search = variables.search || '';
+    if (query.includes('repository(owner')) return ok({ data: { repository: { id: 'R1', defaultBranchRef: { target: { oid: 'abc123' } }, ...(variables.withIssue ? { issue: { id: 'I1' } } : {}) } } });
+    if (query.includes('createLinkedBranch')) return ok({ data: { createLinkedBranch: { linkedBranch: { id: 'LB1' } } } });
+    if (query.includes('viewer { projectsV2')) return ok({ data: { viewer: { projectsV2: { nodes: [{ id: 'PJ1', title: 'Web roadmap', closed: false }] }, organizations: { nodes: [] } } } });
+    if (query.includes('ProjectV2SingleSelectField')) return ok({ data: { node: { field: { id: 'F1', options: [{ id: 'o1', name: 'Todo' }, { id: 'o2', name: 'In progress' }, { id: 'o3', name: 'Done' }] }, items: { pageInfo: { hasNextPage: false }, nodes: [
+      { id: 'IT1', fieldValueByName: { optionId: 'o2' }, content: { __typename: 'Issue', number: 31, title: 'Footer links broken on mobile', url: 'https://github.com/acme/web/issues/31', updatedAt: daysFromToday(-1), repository: { nameWithOwner: 'acme/web' }, assignees: { nodes: [{ login: 'samlee' }] } } },
+      { id: 'IT2', fieldValueByName: { optionId: 'o1' }, content: { __typename: 'DraftIssue', title: 'Plan the pricing page', updatedAt: daysFromToday(-2), assignees: { nodes: [] } } },
+    ] } } } });
+    if (query.includes('ProjectV2ItemFieldValue')) return ok({ data: { updateProjectV2ItemFieldValue: { clientMutationId: null } } });
     const nodes = search.includes('review-requested') ? [pullRequest(14, 'Fix contact form validation', { author: { login: 'benortiz' } })]
-      : search.includes('is:issue') ? [{ number: 31, title: 'Footer links broken on mobile', url: 'https://github.com/acme/web/issues/31', state: 'OPEN', updatedAt: daysFromToday(-1), body: 'Tap targets overlap.', repository: { nameWithOwner: 'acme/web' }, author: { login: 'priya' }, comments: { totalCount: 0 } }]
+      : search.includes('is:issue') ? [{ number: 31, title: 'Footer links broken on mobile', url: 'https://github.com/acme/web/issues/31', state: 'OPEN', updatedAt: daysFromToday(-1), body: 'Tap targets overlap.', repository: { nameWithOwner: 'acme/web' }, author: { login: 'priya' }, comments: { totalCount: 0 }, milestone: { dueOn: daysFromToday(2) }, labels: { nodes: [{ name: 'P1' }] } }]
       : [pullRequest(12, 'Homepage copy updates', { body: 'For https://app.asana.com/0/p1/t2', reviewDecision: 'APPROVED' }), pullRequest(9, 'Old pricing table', { state: 'MERGED', merged: true })];
     return ok({ data: { search: { pageInfo: { hasNextPage: false }, nodes } } });
   }
@@ -171,6 +180,12 @@ const known = {
   wallpaper: () => ok(null), aiCached: (keys) => ok(Object.fromEntries(keys.filter((key) => key.endsWith(':m7')).map((key) => [key, { summary: 'Asks for card details to restore an account', urgency: 'urgent', urgency_reason: 'Threatens suspension', action_needed: 'None', suggestions: [], new_task: { suggested: false, name: '' }, category: '', category_reason: '', looks_like: 'scam', looks_like_reason: 'Sender domain is not the bank\'s and it asks for card details', by: 'Claude', provider: 'claude', model: 'sonnet', readOn: new Date().toDateString() }]))), attachments: () => ok([]), mail, asana, code,
   categories: () => ok(Categories.clean(sampleCategories).setup),
   setCategories: (setup) => { const cleaned = Categories.clean(setup); sampleCategories = cleaned.setup; return ok(cleaned); },
+  mondayConnect: () => ok(config), mondayDisconnect: () => ok(config),
+  monday: (graphql) => ok(/columns\(types: \[people\]\)/.test(graphql) ? { boards: [{ id: '10', name: 'Launch plan', url: 'https://sample.monday.com/boards/10', columns: [{ id: 'person' }] }] }
+    : /^\{ b0:/.test(graphql) ? { b0: [{ items_page: { items: [{ id: '501', name: 'Approve launch budget', url: 'https://sample.monday.com/boards/10/pulses/501', updated_at: new Date().toISOString(),
+      column_values: [{ id: 'status', type: 'status', label: 'Working on it', is_done: false }, { id: 'date4', type: 'date', date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), column: { title: 'Due date' } }] }] } }] }
+    : /settings/.test(graphql) ? { boards: [{ columns: [{ settings: { labels: [{ index: 0, label: 'Working on it' }, { index: 1, label: 'Done', is_done: true }] } }] }] } : { change_simple_column_value: { id: '501' } }),
+  planFocus: ({ items }) => ok({ focus: items.slice(1, 4).map((item) => ({ key: item.key, why: 'Sample: due soon' })), upcoming: items.slice(4, 7).map((item) => ({ key: item.key, why: 'Sample: this week' })), notes: '', by: 'Claude', model: 'default' }),
   suggestCategories: () => new Promise((resolve) => setTimeout(() => resolve({
     by: 'Claude', model: 'default', notes: 'Sample proposal', defaultCategory: 'main',
     categories: [{ id: 'focus', name: 'Focus', description: 'Clients and anything urgent' }, { id: 'main', name: 'Main', description: 'Everything else' }, { id: 'reading', name: 'Reading', description: 'Newsletters' }, { id: 'ad', name: 'Ad', description: 'Promotions' }],

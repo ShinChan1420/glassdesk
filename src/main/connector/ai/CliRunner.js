@@ -21,8 +21,12 @@ class CliRunner {
       const executablePath = path.join(directory, `${name}.exe`);
       if (fs.existsSync(executablePath)) return { command: executablePath };
       const shim = path.join(directory, `${name}.cmd`);
-      const launcherMatch = fs.existsSync(shim) && fs.readFileSync(shim, 'utf8').match(/"%dp0%\\([^"]+?\.(exe|js|mjs|cjs))"/i);
-      if (launcherMatch && fs.existsSync(path.join(directory, launcherMatch[1]))) return launcherMatch[2].toLowerCase() === 'exe' ? { command: path.join(directory, launcherMatch[1]) } : { command: 'node', prefixArguments: [path.join(directory, launcherMatch[1])] };
+      // npm's launcher names "%dp0%\node.exe" before the script when node.exe sits beside it (nvm for Windows)
+      const launcherMatch = fs.existsSync(shim) && [...fs.readFileSync(shim, 'utf8').matchAll(/"%dp0%\\([^"]+?\.(exe|js|mjs|cjs))"/gi)].find((match) => match[1].toLowerCase() !== 'node.exe');
+      if (!launcherMatch || !fs.existsSync(path.join(directory, launcherMatch[1]))) continue;
+      if (launcherMatch[2].toLowerCase() === 'exe') return { command: path.join(directory, launcherMatch[1]) };
+      const besideNode = path.join(directory, 'node.exe');
+      return { command: fs.existsSync(besideNode) ? besideNode : 'node', prefixArguments: [path.join(directory, launcherMatch[1])] };
     }
     return null;
   }
@@ -56,6 +60,27 @@ class CliRunner {
       try { remove(); } catch { setTimeout(() => { try { remove(); } catch {} }, 2000).unref?.(); }
     }
   }
+
+  // every top-level JSON object in a CLI's reply, in order: models sometimes wrap the answer in prose, a code fence or an echoed schema
+  static jsonObjects(text) {
+    const source = String(text || ''), objects = [];
+    for (let start = source.indexOf('{'); start !== -1;) {
+      let depth = 0, inString = false, escaped = false, end = -1;
+      for (let index = start; index < source.length && end === -1; index++) {
+        const character = source[index];
+        if (inString) { if (escaped) escaped = false; else if (character === '\\') escaped = true; else if (character === '"') inString = false; }
+        else if (character === '"') inString = true;
+        else if (character === '{') depth++;
+        else if (character === '}' && --depth === 0) end = index;
+      }
+      let parsed;
+      try { parsed = end === -1 ? undefined : JSON.parse(source.slice(start, end + 1)); } catch {}
+      if (parsed && typeof parsed === 'object') { objects.push(parsed); start = source.indexOf('{', end + 1); } else start = source.indexOf('{', start + 1);
+    }
+    return objects;
+  }
+
+  static snippet(text) { const flat = String(text || '').replace(/\s+/g, ' ').trim(); return flat.length > 160 ? `${flat.slice(0, 160)}…` : flat; }
 
   static lastLine(text) { return String(text || '').trim().split('\n').pop()?.trim() || ''; }
   // a failed run -> an AiError whose code says whether it was a sign-in, quota or other problem

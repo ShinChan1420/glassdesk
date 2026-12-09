@@ -9,6 +9,9 @@ import { accountFailed, accountWorked } from './accountProblems';
 export const eventStart = (calendarEvent) => new Date(calendarEvent.start.dateTime || calendarEvent.start.date + 'T00:00:00');
 export const eventEnd = (calendarEvent) => new Date(calendarEvent.end.dateTime || calendarEvent.end.date + 'T00:00:00');
 export const declined = (calendarEvent) => calendarEvent.attendees?.some((attendee) => attendee.self && attendee.responseStatus === 'declined');
+// timed meetings in the next 24 hours, not declined or hidden
+export const upcomingMeetings = (now = new Date()) => state.events.filter((calendarEvent) => eventEnd(calendarEvent) > now && eventStart(calendarEvent) - now < DAY && !calendarEvent.start.date && !declined(calendarEvent) && !isHiddenEvent(calendarEvent))
+  .sort((firstEvent, secondEvent) => eventStart(firstEvent) - eventStart(secondEvent));
 // events hidden in Workmate Desk (by single event or whole recurring series); your calendars are never changed
 export const isHiddenEvent = (calendarEvent) => state.hiddenEvents.ids.includes(calendarEvent.id) || (!!calendarEvent.recurringEventId && state.hiddenEvents.series.includes(calendarEvent.recurringEventId));
 // hiding a task only takes it off the calendar

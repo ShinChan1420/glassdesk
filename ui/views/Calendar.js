@@ -21,7 +21,8 @@ function Chip({ it: calendarItem, day: dayKey }) {
 
 // what each calendar item is, on hover
 const projectNames = (task) => boardsOf(task).map((project) => project.name).filter(Boolean).join(', ');
-const taskTip = (task) => [task.name, `${isJira(task.gid) ? 'Jira issue' : 'Asana task'} · ${projectNames(task) || 'no project'}`, task.start_on ? dateRange(task) : dueLabel(task),
+const SOURCE_NAME = { jira: 'Jira', monday: 'monday.com', github: 'GitHub', azure: 'Azure DevOps' };
+const taskTip = (task) => [task.name, `${SOURCE_NAME[task.source] || 'Asana'}  · ${projectNames(task) || 'no project'}`, task.start_on ? dateRange(task) : dueLabel(task),
   task.status && `Status: ${task.status}`, task.assignee?.name && `Assigned to ${task.assignee.name}`, isHiddenTask(task.gid) && 'Hidden on the calendar', 'Click for details'].filter(Boolean).join('\n');
 // the guests besides you, counted the same way here and in the day panel
 export const otherGuests = (calendarEvent) => (calendarEvent.attendees || []).filter((attendee) => !attendee.self);
@@ -196,11 +197,11 @@ function DayItem({ it: calendarItem }) {
   }
   const task = calendarItem.task;
   return <div className={classNames('day-item task', dueClass(task), open && 'open')} style={{ '--pc': projectColour(task) }} {...pressable(pick(calendarItem))} aria-expanded={open}>
-    <span className="bar" /><div><div className="di-time">{task.start_on ? dateRange(task) : task.due_at ? formatTime(new Date(task.due_at)) : 'Due'} · {isJira(task.gid) ? 'Jira' : 'Asana'}</div><div className="di-title">{task.name}</div>
+    <span className="bar" /><div><div className="di-time">{task.start_on ? dateRange(task) : task.due_at ? formatTime(new Date(task.due_at)) : 'Due'} · {SOURCE_NAME[task.source] || 'Asana'}</div><div className="di-title">{task.name}</div>
       {open && <div className="di-detail" onClick={keep}>
         {!!task.projects?.length && <p className="muted">{task.projects.map((project) => project.name).join(', ')}</p>}
         {task.notes && <p className="desc">{task.notes.slice(0, 500)}</p>}
-        <div className="row"><button className="btn tiny" onClick={withoutCollapsing(() => gotoTask(task.gid))}>Open task</button><button className="btn tiny ghost" onClick={openLink(task.permalink_url)}>{icons.externalLink}{isJira(task.gid) ? 'Jira' : 'Asana'}</button>
+        <div className="row"><button className="btn tiny" onClick={withoutCollapsing(() => gotoTask(task.gid))}>Open task</button><button className="btn tiny ghost" onClick={openLink(task.permalink_url)}>{icons.externalLink}{SOURCE_NAME[task.source] || 'Asana'}</button>
           <button className="btn tiny ghost" onClick={withoutCollapsing(() => hideTask(task.gid, !isHiddenTask(task.gid)))}>{isHiddenTask(task.gid) ? 'Show on calendar' : 'Hide on calendar'}</button></div>
         <RelatedMail gid={task.gid} />
       </div>}</div></div>;

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { state, shownAddress, store, render, classNames, icons } from '../models/core';
 import { leaveSetup } from '../controllers/data';
 import { AiAssistants } from './AiSettings';
-import { Accounts, Asana, Jira, Salesforce, GitHub, Bitbucket, AzureDevOps, Everhour, McpConnection, importTeamSetup } from './Setup';
+import { Accounts, Asana, Jira, Monday, Salesforce, GitHub, Bitbucket, AzureDevOps, Everhour, McpConnection, importTeamSetup } from './Setup';
 
 const config = () => state.config;
 const mailboxes = (provider) => config().accounts.filter((account) => account.provider === provider);
@@ -18,6 +18,7 @@ const OPTIONS = {
   outlook: { label: 'Outlook', badge: 'O', blurb: 'Outlook or Microsoft 365', count: () => mailboxes('microsoft').length, who: () => mailboxes('microsoft').map((account) => shownAddress(account.email)), card: () => <Accounts only="microsoft" /> },
   asana: { label: 'Asana', badge: 'A', blurb: 'Tasks and boards', count: () => +!!config().asana?.connected, who: () => [config().asana?.user?.name].filter(Boolean), card: () => <Asana /> },
   jira: { label: 'Jira', badge: 'J', blurb: 'Jira Cloud issues', count: () => +!!config().jira?.connected, who: () => [config().jira?.site].filter(Boolean), card: () => <Jira /> },
+  monday: { label: 'monday.com', badge: 'M', blurb: 'Items on your monday.com boards', count: () => +!!config().monday?.connected, who: () => [config().monday?.user?.name].filter(Boolean), card: () => <Monday /> },
   salesforce: { label: 'Salesforce', badge: 'SF', blurb: 'Your open cases', count: () => +!!config().salesforce?.connected, who: () => [config().salesforce?.user?.name].filter(Boolean), card: () => <Salesforce /> },
   github: { label: 'GitHub', badge: 'GH', blurb: 'Pull requests, Actions and issues', count: () => +!!config().github?.connected, who: () => [config().github?.user?.login].filter(Boolean), card: () => <GitHub /> },
   bitbucket: { label: 'Bitbucket', badge: 'BB', blurb: 'Pull requests and Pipelines', count: () => +!!config().bitbucket?.connected, who: () => [config().bitbucket?.user?.name].filter(Boolean), card: () => <Bitbucket /> },
@@ -33,7 +34,7 @@ const STEPS = [
   { id: 'mail', title: 'Mail', required: true, noun: 'email', question: 'Which email do you want to add?',
     intro: 'Setup takes about 10 minutes and you only do it once; every key stays on this computer, encrypted by your operating system. Start with a mailbox: you can add as many as you like, Gmail and Outlook together in one inbox.',
     options: ['gmail', 'outlook'] },
-  { id: 'tasks', title: 'Tasks', noun: 'task tool', question: 'Which task tool do you use?', intro: 'Where your work is tracked. Optional: skip it if you don\'t use one.', options: ['asana', 'jira', 'salesforce'] },
+  { id: 'tasks', title: 'Tasks', noun: 'task tool', question: 'Which task tool do you use?', intro: 'Where your work is tracked. Optional: skip it if you don\'t use one.', options: ['asana', 'jira', 'monday', 'salesforce'] },
   { id: 'code', title: 'Code', noun: 'code host', question: 'Where is your code?', intro: 'Pull requests, pipelines and issues. Optional.', options: ['github', 'bitbucket', 'azure'] },
   { id: 'time', title: 'Time tracking', noun: 'time tracker', question: 'Do you track time in Everhour?', intro: 'Start and stop timers from tasks, the widget and the dock. Optional.', options: ['everhour'] },
   { id: 'ai', title: 'AI assistants', noun: 'assistant', question: 'Which assistant do you want to use?', intro: 'Assistants read new mail and help plan, implement and review. Workmate Desk reuses the ones already signed in on this computer. Optional.', options: ['claude', 'codex', 'copilot', 'claudeCode'] },

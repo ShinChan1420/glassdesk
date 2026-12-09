@@ -52,4 +52,15 @@ assert.deepStrictEqual(Urgency.taskSignal(task('o', 'old', '2026-11-01'), linked
 assert.strictEqual(Urgency.applyOverride(auto, '', 'high').manual, 'sender');
 assert.strictEqual(Urgency.applyOverride(auto, '', '').level, 'urgent');
 
+// nudges: merged work first, then quiet in-progress work with nothing in code
+const nudgeNow = new Date('2026-12-08T09:00:00Z');
+assert.strictEqual(Urgency.nudge({ status: 'To do' }, { merged: true, now: nudgeNow }), 'Its pull request merged: done?');
+assert.match(Urgency.nudge({ status: 'In Progress', statusCat: 'indeterminate', modified_at: '2026-12-01T09:00:00Z' }, { now: nudgeNow }), /quiet for 7 days/);
+assert.strictEqual(Urgency.nudge({ status: 'Blocked', statusCat: 'indeterminate', modified_at: '2026-12-01T09:00:00Z' }, { now: nudgeNow }), '');
+assert.strictEqual(Urgency.nudge({ status: 'Inactive', modified_at: '2026-12-01T09:00:00Z' }, { now: nudgeNow }), '');
+assert.strictEqual(Urgency.nudge({ assignee_section: { name: 'Doing' }, modified_at: '2026-12-01T09:00:00Z' }, { hasCode: true, now: nudgeNow }), '');
+assert.strictEqual(Urgency.nudge({ status: 'Active', modified_at: '2026-12-06T09:00:00Z' }, { now: nudgeNow }), '');
+assert.strictEqual(Urgency.nudge({ status: 'To do', modified_at: '2026-11-01T09:00:00Z' }, { now: nudgeNow }), '');
+assert.strictEqual(Urgency.nudge({ completed: true }, { merged: true, now: nudgeNow }), '');
+
 console.log('urgency tests passed');

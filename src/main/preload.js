@@ -15,6 +15,10 @@ contextBridge.exposeInMainWorld('api', {
   jiraConnect: call('jira:connect'),
   jiraDisconnect: call('jira:disconnect'),
   jira: call('jira:fetch'),
+  mondayConnect: call('monday:connect'),
+  mondayDisconnect: call('monday:disconnect'),
+  monday: call('monday:query'), // (graphql, variables) -> data
+
   salesforceConnect: call('sf:connect'),
   salesforceDisconnect: call('sf:disconnect'),
   salesforce: call('sf:fetch'),
@@ -49,6 +53,7 @@ contextBridge.exposeInMainWorld('api', {
   setFilters: call('filters:set'),
   categories: call('categories:get'),
   setCategories: call('categories:set'), // (setup) -> { setup, problems }
+  planFocus: call('focus:plan'), // ({ today, items }) -> { focus, upcoming, notes, by, model }
   suggestCategories: call('categories:suggest'), // ({ words, current, sample }) -> a proposal with questions
   setUrgency: call('urgency:set'),
   setLinks: call('links:set'),

@@ -54,7 +54,7 @@ test('a task override beats the default, and the reason says so', () => {
   routing.overrides = { 'jira:OPS-1': { planning: { provider: 'copilot', model: 'auto' } } };
   const permissions = Object.fromEntries(Object.keys(connected).map((provider) => [provider, Routing.defaultPermissions(provider, connected[provider])]));
   const plan = Routing.resolve('planning', { routing, providers: connected, permissions, taskId: 'jira:OPS-1' });
-  assert.deepStrictEqual(plan.candidates[0], { provider: 'copilot', model: 'auto', reason: 'Chosen for this task' });
+  assert.deepStrictEqual(plan.candidates[0], { provider: 'copilot', model: 'auto', effort: '', reason: 'Chosen for this task' });
   assert.strictEqual(Routing.resolve('planning', { routing, providers: connected, permissions }).candidates[0].reason, 'Default for planning');
 });
 
@@ -288,7 +288,7 @@ test('routing and permissions persist across a restart and bad settings are refu
   // "restart": the config goes through JSON (as the database stores it) into a new service
   const restarted = makeService({ ai: JSON.parse(JSON.stringify(config.ai)) });
   const state = restarted.service.publicState();
-  assert.deepStrictEqual(state.routing.activities.planning, { provider: 'codex', model: 'gpt-test', mode: 'on-demand', fallbacks: [{ provider: 'claude', model: 'sonnet' }], whenOut: 'stop' });
+  assert.deepStrictEqual(state.routing.activities.planning, { provider: 'codex', model: 'gpt-test', effort: '', mode: 'on-demand', fallbacks: [{ provider: 'claude', model: 'sonnet', effort: '' }], whenOut: 'stop' });
   assert.deepStrictEqual(state.permissions.copilot, { share: { email: false, tasks: true, code: true }, terminal: { launch: true, modify: true, publish: false } });
   assert.deepStrictEqual(state.routing.overrides['1234'].implementation, { provider: 'claude', model: 'opus' });
   assert.deepStrictEqual(state.problems, []);
@@ -332,4 +332,88 @@ test('reset times in out-of-usage messages', () => {
   assert.strictEqual(at('rate limited, try again in 2h 13m'), '12:13');
   assert.strictEqual(at('try again in 45 minutes'), '10:45');
   assert.strictEqual(at('429 Too Many Requests'), null);
+});
+
+test('Codex models and their effort levels come from the catalogue Codex caches, without hidden models', () => {
+  const CodexConnector = require('../src/main/connector/ai/CodexConnector');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-codex-'));
+  fs.writeFileSync(path.join(home, 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-a', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'ultra' }] }, { slug: 'gpt-hidden', visibility: 'hide' }] }));
+  const saved = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  try {
+    assert.deepStrictEqual(new CodexConnector().catalogue(), { modelSuggestions: ['gpt-a'], modelEfforts: { 'gpt-a': ['low', 'ultra'] } });
+    process.env.CODEX_HOME = path.join(home, 'missing');
+    assert.strictEqual(new CodexConnector().catalogue(), null);
+  } finally { if (saved === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = saved; }
+});
+
+test('effort travels with the chosen model, and an unknown level is refused before it reaches a command line', () => {
+  const providers = { claude: { mode: 'claude-code' }, codex: {} };
+  const permissions = { claude: Routing.defaultPermissions('claude', providers.claude), codex: Routing.defaultPermissions('codex', providers.codex) };
+  const routing = { activities: { planning: { provider: 'codex', model: 'gpt-a', effort: 'high', mode: 'on-demand', fallbacks: [{ provider: 'claude', model: '', effort: 'max' }] } }, overrides: {} };
+  const { candidates } = Routing.resolve('planning', { routing, providers, permissions });
+  assert.deepStrictEqual(candidates.map((candidate) => [candidate.provider, candidate.effort]), [['codex', 'high'], ['claude', 'max']]);
+  routing.activities.planning.effort = 'high" --yolo';
+  assert.match(Routing.validateRouting(routing, providers).join(' '), /isn't an effort level/);
+  assert.strictEqual(Routing.resolve('planning', { routing, providers, permissions }).candidates[0].effort, '');
+});
+
+test('Auto routing uses the first connected assistant allowed to do the activity and says why', () => {
+  const providers = { claude: { mode: 'claude-code' }, codex: {}, copilot: {} };
+  const permissions = {
+    claude: { share: { email: false, tasks: false, code: true } },
+    codex: { share: { email: false, tasks: true, code: true } },
+    copilot: { share: { email: true, tasks: true, code: false } },
+  };
+  const routing = { activities: { triage: { provider: 'auto', model: '', mode: 'auto', fallbacks: [] } }, overrides: {} };
+  assert.deepStrictEqual(Routing.validateRouting(routing, providers), []);
+  const { candidates, skipped } = Routing.resolve('triage', { routing, providers, permissions, trigger: 'auto' });
+  assert.deepStrictEqual(candidates.map((candidate) => candidate.provider), ['copilot']);
+  assert.match(candidates[0].reason, /^Auto for email triage/);
+  assert.deepStrictEqual(skipped.map((entry) => entry.provider), ['claude', 'codex']);
+});
+
+test('a CLI reply with prose, an echoed schema or braces inside strings still yields its JSON answer', () => {
+  const CliRunner = require('../src/main/connector/ai/CliRunner');
+  const reply = 'Here is the schema you gave me: {"type":"object","properties":{}}\n```json\n{"summary":"Uses {braces} and \\"quotes\\"","urgency":"high"}\n```\nDone {not json}.';
+  assert.deepStrictEqual(CliRunner.jsonObjects(reply), [{ type: 'object', properties: {} }, { summary: 'Uses {braces} and "quotes"', urgency: 'high' }]);
+  assert.deepStrictEqual(CliRunner.jsonObjects('no answer at all'), []);
+  assert.strictEqual(CliRunner.snippet(`  a\n\n${'x'.repeat(200)}`).length, 161);
+});
+
+test('FocusPrompt keeps only known keys, each once, at most 5 in focus', () => {
+  const FocusPrompt = require('../src/main/connector/ai/FocusPrompt');
+  const items = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((key) => ({ key, kind: 'task', title: key }));
+  const plan = FocusPrompt.tidy({ focus: ['a', 'x', 'a', 'b', 'c', 'd', 'e', 'f'].map((key) => ({ key, why: 'w' })), upcoming: [{ key: 'b', why: 'dup' }, { key: 'g', why: 'next' }], notes: 'n' }, items);
+  assert.deepStrictEqual(plan.focus.map((pick) => pick.key), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepStrictEqual(plan.upcoming, [{ key: 'g', why: 'next' }]);
+  assert.match(FocusPrompt.userContent({ today: 'Mon', items }), /<items>/);
+  assert.strictEqual(FocusPrompt.request({ today: 'Mon', items }).access, 'none');
+});
+
+test('focus:plan runs through the queue with a cancel signal', async () => {
+  const AiController = require('../src/main/controllers/AiController');
+  const asked = [];
+  const ai = { queue: new AiQueue({}), ask: async (activity, options) => { asked.push({ activity, options }); return { provider: 'claude', model: '', result: { focus: [{ key: 'task:1', why: 'due' }], upcoming: [], notes: '' } }; } };
+  const routes = new AiController({ ai, aiReads: {}, publicConfig: {} }).routes();
+  const plan = await routes['focus:plan']({ today: 'Mon', items: [{ key: 'task:1', kind: 'task', title: 't' }, { key: 'mail:a', kind: 'mail', title: 'm' }] });
+  assert.ok(asked[0].options.signal instanceof AbortSignal);
+  assert.deepStrictEqual(asked[0].options.data, ['tasks', 'email']);
+  assert.deepStrictEqual(plan.focus, [{ key: 'task:1', why: 'due' }]);
+  assert.strictEqual(plan.by, 'Claude');
+});
+
+test('MondayConnector signs in with the token and turns GraphQL errors into errors', async () => {
+  const MondayConnector = require('../src/main/connector/accounts/MondayConnector');
+  const config = {};
+  const connector = new MondayConnector({ getConfig: () => config, saveConfig: () => {}, encrypt: (text) => `enc:${text}`, decrypt: (text) => text.slice(4) });
+  const sent = [];
+  connector.request = async (apiPath, options, settings) => { sent.push({ apiPath, body: JSON.parse(options.body), headers: connector.authHeaders(settings) }); return sent.length === 1 ? { data: { me: { id: 7, name: 'Sam', email: 's@x', account: { slug: 'acme' } } } } : { errors: [{ message: 'Column not found' }] }; };
+  Object.defineProperty(connector, 'config', { get: () => config });
+  await connector.connect(' tok ');
+  assert.deepStrictEqual(config.monday.user, { id: '7', name: 'Sam', email: 's@x' });
+  assert.strictEqual(config.monday.slug, 'acme');
+  assert.strictEqual(sent[0].headers.Authorization, 'tok');
+  assert.ok(sent[0].headers['API-Version']);
+  await assert.rejects(connector.query('{ boards { id } }'), /Column not found/);
 });

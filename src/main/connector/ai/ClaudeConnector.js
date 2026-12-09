@@ -61,13 +61,13 @@ class ClaudeConnector extends AiConnector {
     return ClaudeConnector.#usesCli(config) ? this.#askCli(request, options) : this.#askApi(request, options);
   }
 
-  async #askApi(request, { model, key, signal } = {}) {
+  async #askApi(request, { model, effort, key, signal } = {}) {
     if (request.access === 'read') throw new AiError('UNSUPPORTED', 'can only read files through Claude Code', { provider: 'claude' });
     let response;
     try {
       response = await this.#anthropic(key).beta.messages.parse({
         model: model || DEFAULT_API_MODEL, max_tokens: 8000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-        output_config: { effort: 'low', format: betaZodOutputFormat(request.schema) },
+        output_config: { effort: effort || 'low', format: betaZodOutputFormat(request.schema) },
         system: request.system, messages: [{ role: 'user', content: request.prompt }],
       }, { signal });
     } catch (error) { if (signal?.aborted) throw signal.reason; throw CliRunner.failure('claude', error.message); }
@@ -78,9 +78,9 @@ class ClaudeConnector extends AiConnector {
 
   // Untrusted input: tools off ('none') or reading the working folder only ('read'); the user's CLAUDE.md, hooks,
   // plugins, MCP servers and saved settings are skipped
-  async #askCli(request, { model, signal } = {}) {
+  async #askCli(request, { model, effort, signal } = {}) {
     const { code, out, error } = await CliRunner.run(await this.#cli(), [...ExecutionProfiles.claudeHeadless(request.access), '-p', '--safe-mode', '--no-session-persistence',
-      ...AiConnector.modelArguments('--model', model), '--output-format', 'json', '--json-schema', request.jsonSchema, '--system-prompt', request.system], request.prompt,
+      ...AiConnector.modelArguments('--model', model), ...AiConnector.modelArguments('--effort', effort), '--output-format', 'json', '--json-schema', request.jsonSchema, '--system-prompt', request.system], request.prompt,
     { provider: 'claude', env: ExecutionProfiles.claudeEnvironment(), signal, ...(request.cwd ? { cwd: request.cwd } : {}) });
     let cliResult;
     try { cliResult = JSON.parse(out); } catch { throw CliRunner.failure('claude', CliRunner.lastLine(error) || 'returned no answer'); }
@@ -90,9 +90,9 @@ class ClaudeConnector extends AiConnector {
     return this.finish(request, data);
   }
 
-  async terminal(config, { model, prompt, profile }) {
+  async terminal(config, { model, effort, prompt, profile }) {
     if (!ClaudeConnector.#usesCli(config)) throw new AiError('UNSUPPORTED', 'can only work in a terminal through Claude Code', { provider: 'claude' });
-    return { ...(await this.#cli()), args: [...ExecutionProfiles.terminal('claude', profile), ...AiConnector.modelArguments('--model', model), prompt] };
+    return { ...(await this.#cli()), args: [...ExecutionProfiles.terminal('claude', profile), ...AiConnector.modelArguments('--model', model), ...AiConnector.modelArguments('--effort', effort), prompt] };
   }
 }
 

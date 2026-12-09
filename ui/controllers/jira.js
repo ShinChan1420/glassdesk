@@ -15,9 +15,9 @@ export async function loadJira() {
     if (!nextPageToken || response.isLast) break;
   }
   state.jira = issues.map((issue) => Sources.jiraTask(state.config.jira.site, issue));
-  // every project you can see, so a key named in a pull request can link to an issue that isn't yours
-  state.jiraProjectKeys = new Set((await api.jira('/project').catch(() => [])).map((project) => project.key));
   state.jiraLoaded = true;
+  // every project you can see, so a key named in a pull request can link to an issue that isn't yours; not awaited, so issues show first
+  api.jira('/project').then((projects) => { state.jiraProjectKeys = new Set(projects.map((project) => project.key)); render(); }).catch(() => {});
 }
 
 // one column per status, in workflow order: to do, in progress, then done
