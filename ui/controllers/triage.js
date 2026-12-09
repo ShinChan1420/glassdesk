@@ -171,6 +171,12 @@ export async function planFocus() {
   render();
 }
 
+// tasks sort ahead of mail in a tier, so a long overdue backlog would push every conversation out of sight
+const seatMail = (list, size, seats, isMail) => {
+  const reserved = list.filter(isMail).slice(0, Math.max(0, Math.min(seats, size)));
+  return [...reserved, ...list.filter((item) => !reserved.includes(item))].slice(0, Math.max(0, size));
+};
+
 // Today's focus: what you lifted, then the AI's pick for today (or, without one, the top by tier and dependencies).
 // Upcoming: anything pressing that arrived after the plan, then the AI's other picks (or the next 10). Everything else and
 // delayed items fold away.
@@ -181,10 +187,11 @@ export function focusPlan() {
   const active = items.filter((item) => !delayed[item.key]);
   const lifted = pinned.map((key) => byKey.get(key) || outsideItem(key)).filter((item) => item && !delayed[item.key]);
   const aiFocus = plan ? pick(plan.focus.map((entry) => entry.key)) : [];
-  const focus = [...new Set([...lifted, ...(plan ? aiFocus : active)])].slice(0, Math.max(FOCUS_SIZE, lifted.length));
+  const focus = plan ? [...new Set([...lifted, ...aiFocus])].slice(0, Math.max(FOCUS_SIZE, lifted.length))
+    : [...lifted, ...seatMail(active.filter((item) => !lifted.includes(item)), FOCUS_SIZE - lifted.length, 1, (item) => item.kind === 'mail' && item.tier === 0)];
   const afterFocus = (list) => [...new Set(list)].filter((item) => !focus.includes(item));
   const seen = new Set(plan?.seen || []), arrived = plan ? active.filter((item) => item.tier === 0 && keysOf(item).some((key) => !seen.has(key))) : [];
-  const upcoming = plan ? afterFocus([...arrived, ...aiFocus, ...pick(plan.upcoming.map((entry) => entry.key))]) : afterFocus(active).slice(0, 10);
+  const upcoming = plan ? afterFocus([...arrived, ...aiFocus, ...pick(plan.upcoming.map((entry) => entry.key))]) : seatMail(afterFocus(active), 10, 3, (item) => item.kind === 'mail');
   const notes = new Map([...arrived.map((item) => [item.key, 'New since your plan']), ...[...(plan?.upcoming || []), ...(plan?.focus || [])].map((entry) => [entry.key, entry.why])]);
   return { focus, upcoming, rest: afterFocus(active).filter((item) => !upcoming.includes(item)), delayed: items.filter((item) => delayed[item.key]), plan, noteOf: (key) => notes.get(key) || '' };
 }

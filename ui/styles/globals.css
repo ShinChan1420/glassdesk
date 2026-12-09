@@ -494,6 +494,9 @@ body.still .scroll-hint svg { animation: none; }
 .w-ev .w-when { flex: none; min-width: 64px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .w-ev-name { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-ev.first .w-ev-name { font: 600 15px var(--display); }
+.pri-meet { display: flex; flex-wrap: wrap; gap: 0 18px; padding: 0 4px 6px; }
+.pri-meet .w-ev { padding: 4px 0; }
+.pri-meet .w-ev .w-when { min-width: 0; }
 .count.blue { color: var(--blue-text); } .count.orange { color: var(--orange-text); }
 .timer-pill .tp-name { max-width: 140px; }
 

@@ -203,3 +203,18 @@ test('options follow what you connected: no code options without a code host, no
   state.config = { ...state.config, github: { connected: true }, jira: { connected: true } };
   assert.strictEqual(core.hasKind('code') && core.hasKind('tasks'), true);
 });
+
+test('Priority: an urgent conversation gets a seat in focus and Upcoming, however long the overdue backlog', async () => {
+  freshState();
+  state.config.asana.connected = true;
+  state.tasks = Array.from({ length: 15 }, (_, index) => ({ gid: `t${index}`, name: `Late ${index}`, due_on: '2020-01-01', completed: false }));
+  await data.loadEmails();
+  const [urgentMail, highMail] = ['Work one', 'Work two'].map((subject) => state.emails.find((email) => email.subject === subject));
+  state.urgencyOverrides = { threads: { [urgentMail.key]: 'urgent', [highMail.key]: 'high' }, senders: {}, tasks: {} };
+  data.rescore();
+  const { focus, upcoming } = data.focusPlan();
+  assert.strictEqual(focus.length, 5);
+  assert.deepStrictEqual(focus.filter((item) => item.kind === 'mail').map((item) => item.email.key), [urgentMail.key], 'one seat in focus');
+  assert.strictEqual(upcoming[0].email?.key, highMail.key, 'high mail leads Upcoming');
+  assert.strictEqual(upcoming.length, 10);
+});

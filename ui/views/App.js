@@ -1,10 +1,10 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Provider } from 'react-redux';
-import { state, api, render, useRender, reduxStore, classNames, formatTime, formatShortDate, sameDay, DAY, icons, Avatar, tasksOn, openLink, store, BusyButton } from '../models/core';
+import { state, api, render, useRender, reduxStore, classNames, formatTime, formatShortDate, sameDay, icons, Avatar, tasksOn, openLink, store, BusyButton } from '../models/core';
 import {
   boot, loadAll, leaveSetup, closeTask, gotoMail, gotoTask, showTasks, showCases, rankedTasks, attentionMail, groupOf, aiKey, groupUnread, visibleEmails, openMail,
   focusPlan, planFocus, searchPriority, foldedText, liftFocus, releaseFocus, delayFocus, isPinned, delayedUntil,
-  timerGid, stopTimer, eventStart, eventEnd, declined, isHiddenEvent,
+  timerGid, stopTimer, eventStart, upcomingMeetings,
 } from '../controllers/data';
 import Mail from './Mail';
 import Tasks from './Tasks';
@@ -128,6 +128,7 @@ function Priority() {
   const [query, setQuery] = useState('');
   const results = query.trim() ? searchPriority(query) : null;
   const loading = state.loading && !state.emails.length && !focus.length;
+  const now = new Date(), meetings = upcomingMeetings(now);
   const open = store.get('priorityOpen') || {};
   const toggle = (name) => { store.set('priorityOpen', { ...open, [name]: !open[name] }); render(); };
   const renderItem = (where) => (item) => {
@@ -152,6 +153,9 @@ function Priority() {
       <div className="scroll">{loading ? <div className="empty">Loading…</div> : results ? <>
         <div className="sub">Results{results.length ? ` · ${counts(results)}` : ''}</div>
         {results.length ? results.map((item) => renderItem(delayedUntil(item.key) ? 'delayed' : focus.some((entry) => entry.key === item.key) ? 'focus' : 'search')(item)) : <div className="empty">No open task, code item or conversation matches</div>}</> : <>
+        {!!meetings.length && <><div className="sub">Meetings · next 24 hours</div><div className="pri-meet">{meetings.map((calendarEvent) => <span key={calendarEvent.id} className="w-ev">
+          <span className="w-when">{meetingWhen(calendarEvent, now)}</span><span className="w-ev-name">{calendarEvent.summary || '(busy)'}</span>
+          {calendarEvent.hangoutLink && <button className="btn tiny" onClick={openLink(calendarEvent.hangoutLink)}>Join</button>}</span>)}</div></>}
         <div className="sub">Today's focus{focus.length ? ` · ${counts(focus)}` : ''}</div>
         {focus.length ? focus.map(renderItem('focus')) : <div className="empty">Nothing pressing right now. All clear.</div>}
         {!!upcoming.length && <><div className="sub">Upcoming · {counts(upcoming)}</div>{upcoming.map(renderItem('upcoming'))}</>}
@@ -196,17 +200,18 @@ function WList({ items, row: renderRow, empty }) {
 }
 const atEnd = (listElement) => listElement.scrollTop + listElement.clientHeight >= listElement.scrollHeight - 4;
 
+const meetingWhen = (calendarEvent, now) => {
+  const minutes = Math.round((eventStart(calendarEvent) - now) / 60000);
+  return minutes <= 0 ? 'Now' : minutes < 60 ? `in ${minutes} min` : sameDay(eventStart(calendarEvent), now) ? formatTime(eventStart(calendarEvent)) : `Tomorrow ${formatTime(eventStart(calendarEvent))}`;
+};
+
 function Widget() {
   const widgetRef = useRef(null);
   const now = new Date();
-  // everything still to come in the next 24 hours (not all-day, declined or hidden by you)
-  const upcoming = state.events.filter((calendarEvent) => eventEnd(calendarEvent) > now && eventStart(calendarEvent) - now < DAY && !calendarEvent.start.date && !declined(calendarEvent) && !isHiddenEvent(calendarEvent)).sort((firstEvent, secondEvent) => eventStart(firstEvent) - eventStart(secondEvent));
+  const upcoming = upcomingMeetings(now);
   const urgent = attentionMail();
   const dueTasks = rankedTasks(3);
-  const when = (calendarEvent) => {
-    const minutes = Math.round((eventStart(calendarEvent) - now) / 60000);
-    return minutes <= 0 ? 'Now' : minutes < 60 ? `in ${minutes} min` : sameDay(eventStart(calendarEvent), now) ? formatTime(eventStart(calendarEvent)) : `Tomorrow ${formatTime(eventStart(calendarEvent))}`;
-  };
+  const when = (calendarEvent) => meetingWhen(calendarEvent, now);
   const markMore = () => { const widgetSection = widgetRef.current; if (widgetSection) widgetSection.classList.toggle('has-more', widgetSection.scrollTop + widgetSection.clientHeight < widgetSection.scrollHeight - 4); };
   const fitListHeights = () => {
     widgetRef.current?.querySelectorAll('.w-list.scrolls').forEach((listElement) => {
