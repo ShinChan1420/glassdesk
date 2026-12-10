@@ -43,10 +43,17 @@ function checkNotices() {
 // each source draws as it lands, so tasks don't wait for a slow mailbox or code host
 const drawWhenDone = (job) => job && Promise.resolve(job).then(() => { rescore(); render(); });
 
+// Tasks opened before your boards were known fell back to My Tasks: once they are, move to the home board unless you went elsewhere
+const openHomeBoard = () => {
+  if (!state.homeBoardPending || homeBoard() === 'my') return;
+  state.homeBoardPending = false;
+  if (state.view === 'tasks' && state.boardSource === 'my' && !state.pickedBoard) loadBoard(homeBoard());
+};
+
 // one task load at a time, shared by the full refresh and the every-minute task refresh
 let taskLoad = null;
 const loadTaskLists = () => (taskLoad ||= (async () => {
-  const results = await Promise.allSettled([loadTasks(), loadJira(), loadMonday()]);
+  const results = await Promise.allSettled([loadTasks().then(openHomeBoard), loadJira(), loadMonday()]);
   const open = (task) => !recentlyCompleted(task.gid);
   Object.assign(state, { tasks: state.tasks.filter(open), jira: (state.jira || []).filter(open), monday: (state.monday || []).filter(open) });
   taskLoad = null;
@@ -64,14 +71,13 @@ async function loadTaskSources() {
 export async function loadAll() {
   if (state.loading) return;
   state.loading = true; state.lastLoad = Date.now(); render();
-  const jobs = [loadEmails(), loadEvents(), loadTaskLists(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null, codeOn() ? loadCode().then(() => { loadCodeBoards(); }) : null].map(drawWhenDone);
+  const jobs = [loadEmails(), loadEvents(), loadTaskLists(), loadTimer(), state.config.salesforce.connected && state.cases.loaded ? loadCases() : null,
+    issuesOn() ? loadIssues() : null, codeOn() ? loadCode().then(() => { loadCodeBoards(); }) : null].map(drawWhenDone);
   (await Promise.allSettled(jobs)).forEach((result) => result.status === 'rejected' && toast(errorText(result.reason)));
   state.loading = false;
   rescore(); render();
   // after boards, Jira and Code: milestones come from their projects; they change rarely, so at most every 30 minutes
   if (state.milestones && Date.now() - (state.milestones.at || 0) > 30 * 60 * 1000) loadMilestones();
-  // Tasks opened before boards loaded fell back to My Tasks: move to the real home board unless you picked one
-  if (state.view === 'tasks' && state.boardSource === 'my' && !state.pickedBoard && homeBoard() !== 'my') loadBoard(homeBoard());
   checkNotices();
   backgroundAnalyze();
 }

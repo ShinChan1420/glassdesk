@@ -246,15 +246,17 @@ const byUpdated = (firstItem, secondItem) => (new Date(secondItem.updated) || 0)
 const keepCompleted = (item) => (recentlyCompleted(item.id) && codeById(item.id)) || item;
 
 const LOADERS = { github: loadGithub, bitbucket: loadBitbucket, azure: loadAzure };
-let loadingCode = null, codeLoads = 0;
-export const loadCode = () => (loadingCode ||= loadCodeNow().finally(() => { loadingCode = null; }));
+let loadingCode = null, codeLoadsDone = 0;
+export const loadCode = () => (loadingCode ||= loadCodeNow().finally(() => { loadingCode = null; codeLoadsDone++; }));
 
-// just your issues and work items, quietly, for the every-minute task refresh; a full load brings pull requests and builds
-export async function loadIssues() {
-  const hosts = connectedHosts().filter((host) => host === 'github' || host === 'azure'), startedAfter = codeLoads;
-  if (!hosts.length || loadingCode) return;
+// just your issues and work items, quietly: ahead of the slow full load, and for the every-minute task refresh
+let loadingIssues = null;
+export const loadIssues = () => (loadingIssues ||= loadIssuesNow().finally(() => { loadingIssues = null; }));
+async function loadIssuesNow() {
+  const hosts = connectedHosts().filter((host) => host === 'github' || host === 'azure'), startedAfter = codeLoadsDone;
+  if (!hosts.length) return;
   const results = await Promise.allSettled(hosts.map((host) => (host === 'github' ? githubIssues() : azureIssues())));
-  if (loadingCode || codeLoads !== startedAfter) return; // a full load ran meanwhile: its answer is newer
+  if (codeLoadsDone !== startedAfter) return; // a full load landed meanwhile: its answer is newer
   const fresh = hosts.filter((host, index) => results[index].status === 'fulfilled' && connectedHosts().includes(host));
   if (!fresh.length) return;
   const issues = results.flatMap((result, index) => (fresh.includes(hosts[index]) ? result.value : [])).map(keepCompleted);
@@ -262,7 +264,6 @@ export async function loadIssues() {
 }
 
 async function loadCodeNow() {
-  codeLoads++;
   const hosts = connectedHosts(), items = [];
   if (!hosts.length) { update('code', (code) => { code.items = []; }); return; }
   const loaded = [];

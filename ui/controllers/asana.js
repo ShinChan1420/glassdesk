@@ -121,7 +121,7 @@ export const boardName = (gid) => allBoards().find((board) => board.gid === gid)
 // first visit to Tasks this session opens the default board
 export function showTasks() {
   state.view = 'tasks';
-  if (!state.boardOpened) { state.boardOpened = true; if (homeBoard() !== 'my') { loadBoard(homeBoard()); return; } }
+  if (!state.boardOpened) { state.boardOpened = true; if (homeBoard() !== 'my') { loadBoard(homeBoard()); return; } state.homeBoardPending = true; }
   render();
 }
 
@@ -129,7 +129,7 @@ export async function gotoTask(gid) {
   if (isMonday(gid)) return openTask(gid);
   if (state.ui.widget) state.ui = await api.widget(false);
   if (isIssue(gid)) return gotoCode(gid);
-  state.view = 'tasks'; state.boardOpened = true;
+  state.view = 'tasks'; state.boardOpened = true; state.homeBoardPending = false;
   const target = boardForTask(gid);
   if (target !== 'my' && (state.boardSource !== target || !state.board || state.board.source !== target)) loadBoard(target); else { state.boardSource = target; render(); }
   openTask(gid);
