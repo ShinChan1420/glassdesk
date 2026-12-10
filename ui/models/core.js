@@ -164,6 +164,11 @@ export const formatShortDate = (date) => {
 // GitHub issues and Azure work items assigned to you come from the Code tab's load
 let issues = [], issuesFrom = null;
 const issueTasks = () => { if (issuesFrom !== state.code.items) { issuesFrom = state.code.items; issues = Sources.issueTasks(issuesFrom); } return issues; };
+// tasks and issues you completed in the last 2 minutes: an older load, or a search index that lags, must not bring them back
+const completedAt = new Map();
+export const markCompleted = (gid) => completedAt.set(gid, Date.now());
+export const unmarkCompleted = (gid) => completedAt.delete(gid);
+export const recentlyCompleted = (gid) => Date.now() - (completedAt.get(gid) || 0) < 2 * 60 * 1000;
 export const allTasks = () => [...state.tasks, ...state.jira, ...state.monday, ...issueTasks()]; // all in the shape of an Asana task
 // tasks by gid, rebuilt only when one of those lists is replaced (so replace those arrays, don't push into them)
 let byId = new Map(), byIdFrom = [];

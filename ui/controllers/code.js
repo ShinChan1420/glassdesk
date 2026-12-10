@@ -1,7 +1,7 @@
 // The Code tab: pull requests, pipeline runs and issues from GitHub, Bitbucket and Azure DevOps.
 import Sources from '../models/sources';
 import Urgency from '../models/urgency';
-import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira, takesComments, notify, update } from '../models/core';
+import { state, api, render, latest, toast, store, errorText, pool, DAY, taskById, allTasks, isJira, takesComments, notify, update, markCompleted, unmarkCompleted, recentlyCompleted } from '../models/core';
 import { gotoTask } from './asana';
 import { htmlLines, openJira, transitionJira } from './jira';
 import { startTimer } from './everhour';
@@ -153,7 +153,7 @@ async function loadGithub() {
     githubSearch(`is:pr author:@me updated:>=${sinceDate()}`, `... on PullRequest { ${GITHUB_PR} }`),
     githubSearch('is:pr is:open review-requested:@me archived:false', `... on PullRequest { ${GITHUB_PR} }`),
     githubSearch(`is:pr reviewed-by:@me -author:@me updated:>=${sinceDate()}`, `... on PullRequest { ${GITHUB_PR} }`),
-    githubSearch('is:issue is:open assignee:@me archived:false', `... on Issue { ${GITHUB_ISSUE} }`),
+    githubIssues(),
     reposPromise.then((repoNames) => pool(repoNames, 4, async (repo) => (await api.code('github', `/repos/${repo}/actions/runs?actor=${encodeURIComponent(login)}&created=>=${sinceDate()}&per_page=${runsPerSource()}`)).workflow_runs || [])),
     reposPromise,
   ]);
@@ -162,7 +162,7 @@ async function loadGithub() {
   [...mineOpen, ...mine].forEach((node) => pullRequests.set(node.url, Sources.githubPullRequest(node, false, login)));
   reviewed.forEach((node) => pullRequests.set(node.url, Sources.githubPullRequest(node, false, login)));
   review.forEach((node) => pullRequests.set(node.url, Sources.githubPullRequest(node, true, login)));
-  return [...pullRequests.values(), ...issues.map((node) => ({ ...Sources.githubIssue(node), mine: true })), ...runs.flat().map((run) => ({ ...Sources.githubRun(run), mine: true }))];
+  return [...pullRequests.values(), ...issues, ...runs.flat().map((run) => ({ ...Sources.githubRun(run), mine: true }))];
 }
 
 const BITBUCKET_PR_FIELDS = ['id', 'title', 'state', 'draft', 'updated_on', 'comment_count', 'description', 'author.display_name', 'author.uuid', 'source.branch.name', 'destination.repository.full_name', 'destination.branch.name', 'created_on',
@@ -227,20 +227,42 @@ async function loadAzure() {
       ]))).some((response) => response.value.length > 0))
       .then((swept) => pool([...new Set([...projects, ...swept])], 4, (project) => azurePullRequests(project, user.id))),
     pool(projects, 4, async (project) => (await azure(`${inProject(project)}/build/builds?requestedFor=${user.id}&minTime=${sinceDate()}&$top=${runsPerSource()}&queryOrder=queueTimeDescending&api-version=7.1`)).value),
-    azureWorkItems("SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.State] NOT IN ('Closed', 'Done', 'Removed', 'Completed') ORDER BY [System.ChangedDate] DESC"),
+    azureIssues(),
   ]);
   const unique = [...new Map(pullRequests.flat().map((pullRequest) => [pullRequest.pullRequestId, pullRequest])).values()];
   // the list has no comment count, so read it for open pull requests: new comments can then notify you
   const counts = new Map(await pool(unique.filter((pullRequest) => String(pullRequest.status).toLowerCase() === 'active'), 4, async (pullRequest) => [pullRequest.pullRequestId, (await azureTextComments(pullRequest.repository.project.name, pullRequest.repository.id, pullRequest.pullRequestId)).length]));
   return [
     ...unique.map((pullRequest) => Sources.azurePullRequest(pullRequest, org, user.id, counts.has(pullRequest.pullRequestId) ? counts.get(pullRequest.pullRequestId) : codeById(`azure:pr:${pullRequest.pullRequestId}`)?.comments ?? null)),
-    ...builds.flat().map((build) => ({ ...Sources.azureBuild(build), mine: true })), ...workItems.map((workItem) => ({ ...Sources.azureWorkItem(workItem, org), mine: true })),
+    ...builds.flat().map((build) => ({ ...Sources.azureBuild(build), mine: true })), ...workItems,
   ];
 }
 
+const githubIssues = async () => (await githubSearch('is:issue is:open assignee:@me archived:false', `... on Issue { ${GITHUB_ISSUE} }`)).map((node) => ({ ...Sources.githubIssue(node), mine: true }));
+const azureIssues = async () => (await azureWorkItems("SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.State] NOT IN ('Closed', 'Done', 'Removed', 'Completed') ORDER BY [System.ChangedDate] DESC"))
+  .map((workItem) => ({ ...Sources.azureWorkItem(workItem, state.config.azure.org), mine: true }));
+const byUpdated = (firstItem, secondItem) => (new Date(secondItem.updated) || 0) - (new Date(firstItem.updated) || 0);
+// a just-completed issue keeps your copy, in case the host's search still lists it open
+const keepCompleted = (item) => (recentlyCompleted(item.id) && codeById(item.id)) || item;
+
 const LOADERS = { github: loadGithub, bitbucket: loadBitbucket, azure: loadAzure };
-let loadingCode = null;
-export const loadCode = () => (loadingCode ||= loadCodeNow().finally(() => { loadingCode = null; }));
+let loadingCode = null, codeLoadsDone = 0;
+export const loadCode = () => (loadingCode ||= loadCodeNow().finally(() => { loadingCode = null; codeLoadsDone++; }));
+
+// just your issues and work items, quietly: ahead of the slow full load, and for the every-minute task refresh
+let loadingIssues = null;
+export const loadIssues = () => (loadingIssues ||= loadIssuesNow().finally(() => { loadingIssues = null; }));
+async function loadIssuesNow() {
+  const hosts = connectedHosts().filter((host) => host === 'github' || host === 'azure'), startedAfter = codeLoadsDone;
+  if (!hosts.length) return;
+  const results = await Promise.allSettled(hosts.map((host) => (host === 'github' ? githubIssues() : azureIssues())));
+  if (codeLoadsDone !== startedAfter) return; // a full load landed meanwhile: its answer is newer
+  const fresh = hosts.filter((host, index) => results[index].status === 'fulfilled' && connectedHosts().includes(host));
+  if (!fresh.length) return;
+  const issues = results.flatMap((result, index) => (fresh.includes(hosts[index]) ? result.value : [])).map(keepCompleted);
+  update('code', (code) => { code.items = [...code.items.filter((item) => !(item.kind === 'issue' && fresh.includes(item.host))), ...issues].sort(byUpdated); });
+}
+
 async function loadCodeNow() {
   const hosts = connectedHosts(), items = [];
   if (!hosts.length) { update('code', (code) => { code.items = []; }); return; }
@@ -253,9 +275,9 @@ async function loadCodeNow() {
   const stillConnected = new Set(connectedHosts()); // a host disconnected while this load ran stays gone
   items.splice(0, items.length, ...new Map(items.filter((item) => stillConnected.has(item.host)).map((item) => [item.id, item])).values()); // a repo listed twice gives its runs twice
   loaded.splice(0, loaded.length, ...loaded.filter((host) => stillConnected.has(host)));
-  const sorted = items.sort((firstItem, secondItem) => (new Date(secondItem.updated) || 0) - (new Date(firstItem.updated) || 0));
+  const sorted = items.map(keepCompleted).sort(byUpdated);
   update('code', (code) => { code.items = sorted; code.loaded = true; });
-  noticeChanges(loaded, items);
+  noticeChanges(loaded, sorted);
 }
 
 // ---------- what changed since the last refresh: unread dots, and notices for statuses you're interested in ----------
@@ -514,7 +536,10 @@ export async function writeIssueStatus(item, status) {
   if (item.host === 'github') await api.code('github', `/repos/${item.ref.repo}/issues/${item.ref.number}`, post({ state: status.toLowerCase() }, 'PATCH'));
   else await azure(`/_apis/wit/workitems/${item.ref.id}?api-version=7.1`, { method: 'PATCH', headers: { 'Content-Type': 'application/json-patch+json' }, body: JSON.stringify([{ op: 'add', path: '/fields/System.State', value: status }]) });
 }
-export const setItemStatus = (id, status, done = false) => update('code', (code) => { const item = code.items.find((candidate) => candidate.id === id); if (item) Object.assign(item, { status, done }); });
+export const setItemStatus = (id, status, done = false) => {
+  (done || Sources.ISSUE_DONE.test(status) ? markCompleted : unmarkCompleted)(id);
+  update('code', (code) => { const item = code.items.find((candidate) => candidate.id === id); if (item) Object.assign(item, { status, done }); });
+};
 
 export async function setIssueStatus(status) {
   const item = selectedCodeItem(), before = item.status;

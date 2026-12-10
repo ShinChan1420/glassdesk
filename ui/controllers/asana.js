@@ -1,7 +1,7 @@
 // Asana: tasks, boards, sections, completing and moving tasks, comments, the Completed view and attachments.
 // Split out of data.js by feature; functions still change `state` and then call render() (see core.js).
 import Sources from '../models/sources';
-import { state, api, render, latest, toast, errorText, DAY, taskById, allTasks, isJira, isMonday, isIssue, issuesOn, refreshAll, update, setKey } from '../models/core';
+import { state, api, render, latest, toast, errorText, DAY, taskById, allTasks, isJira, isMonday, isIssue, issuesOn, refreshAll, update, setKey, markCompleted, unmarkCompleted } from '../models/core';
 import { loadTaskTime } from './everhour';
 import { JIRA_FIELDS, moveJira, openJira, transitionJira } from './jira';
 import { completeMonday, moveMonday } from './monday';
@@ -121,7 +121,7 @@ export const boardName = (gid) => allBoards().find((board) => board.gid === gid)
 // first visit to Tasks this session opens the default board
 export function showTasks() {
   state.view = 'tasks';
-  if (!state.boardOpened) { state.boardOpened = true; if (homeBoard() !== 'my') { loadBoard(homeBoard()); return; } }
+  if (!state.boardOpened) { state.boardOpened = true; if (homeBoard() !== 'my') { loadBoard(homeBoard()); return; } state.homeBoardPending = true; }
   render();
 }
 
@@ -129,7 +129,7 @@ export async function gotoTask(gid) {
   if (isMonday(gid)) return openTask(gid);
   if (state.ui.widget) state.ui = await api.widget(false);
   if (isIssue(gid)) return gotoCode(gid);
-  state.view = 'tasks'; state.boardOpened = true;
+  state.view = 'tasks'; state.boardOpened = true; state.homeBoardPending = false;
   const target = boardForTask(gid);
   if (target !== 'my' && (state.boardSource !== target || !state.board || state.board.source !== target)) loadBoard(target); else { state.boardSource = target; render(); }
   openTask(gid);
@@ -211,10 +211,8 @@ export async function loadSections(projectGid) {
 const boardCopies = (gid) => [state.tasks.find((candidate) => candidate.gid === gid), ...(state.board?.columns || []).flatMap((column) => column.tasks.filter((candidate) => candidate.gid === gid))].filter(Boolean);
 
 // boards, Focus and Priority only show open tasks
-// tasks completed while a task load is in flight: that load's older answer must not bring them back
-export const completedDuringLoad = new Set();
 function dropTask(gid) {
-  completedDuringLoad.add(gid);
+  markCompleted(gid);
   state.tasks = state.tasks.filter((task) => task.gid !== gid);
   (state.board?.columns || []).forEach((column) => { column.tasks = column.tasks.filter((task) => task.gid !== gid); });
 }
@@ -279,6 +277,7 @@ export async function reopenTask(gid) {
     else await api.asana(`/tasks/${gid}`, { method: 'PUT', body: JSON.stringify({ data: { completed: false } }) });
     if (state.done) update('done', (done) => { done.tasks = done.tasks.filter((task) => task.gid !== gid); });
     if (state.taskDetail?.task?.gid === gid) update('taskDetail', (detail) => { detail.task.completed = false; });
+    unmarkCompleted(gid);
     toast(`Reopened "${name}"`);
     if (!OWN_BOARDS.includes(state.boardSource)) loadBoard(state.boardSource); // back on the open board, in its section
     refreshAll(); // and back in My Tasks, Jira, Focus and Priority

@@ -305,7 +305,7 @@
   const api = {
     needsRelist, nextBatch, fillTemplate, asanaHtml, atlassianWithLinks,
     mailKey, gmailEmail, outlookEmail, outlookLabels, outlookEvent, addressLine, jiraTask, mondayTask, toAtlassianDocument, soql, soqlLike, isSalesforceId,
-    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, githubJobs, bitbucketSteps, azureTimeline, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem, issueTasks, issueTask,
+    PR_STATUSES, RUN_STATUSES, CHECKS, linkedRefs, githubJobs, bitbucketSteps, azureTimeline, pullRequestStatus, githubPullRequest, githubIssue, githubRun, bitbucketPullRequest, bitbucketPipeline, azurePullRequest, azureBuild, azureWorkItem, issueTasks, issueTask, ISSUE_DONE,
   };
   if (typeof module !== 'undefined') module.exports = api; else root.Sources = api;
 })(this);

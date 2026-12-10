@@ -218,3 +218,37 @@ test('Priority: an urgent conversation gets a seat in focus and Upcoming, howeve
   assert.strictEqual(upcoming[0].email?.key, highMail.key, 'high mail leads Upcoming');
   assert.strictEqual(upcoming.length, 10);
 });
+
+test('a task you just completed stays gone when a refresh still lists it', async () => {
+  freshState();
+  Object.assign(state.config, { jira: { connected: true, site: 'acme.atlassian.net' }, salesforce: {} });
+  const issue = (key) => ({ key, fields: { summary: key, status: { name: 'To Do', statusCategory: { key: 'new' } }, project: { key: 'OPS', name: 'Ops' } } });
+  handlers.jira = async (path) => (path === '/project' ? [] : { issues: [issue('OPS-1'), issue('OPS-2')], isLast: true });
+  globalThis.Notification ??= class {};
+  core.markCompleted('jira:OPS-1');
+  await data.loadAll();
+  assert.deepStrictEqual(state.jira.map((task) => task.gid), ['jira:OPS-2'], 'the lagging search result is dropped');
+  core.unmarkCompleted('jira:OPS-1');
+  await data.loadAll();
+  assert.strictEqual(state.jira.length, 2, 'reopened, it shows again');
+});
+
+test('the every-minute issue refresh keeps a just-closed GitHub issue closed and leaves pull requests alone', async () => {
+  freshState();
+  const code = await import('../ui/controllers/code.js');
+  state.config.github = { connected: true, user: { login: 'ann' } };
+  const node = (number) => ({ number, title: `Issue ${number}`, url: `https://github.com/acme/app/issues/${number}`, state: 'OPEN', updatedAt: '2026-12-01T00:00:00Z', repository: { nameWithOwner: 'acme/app' } });
+  handlers.code = async () => ({ data: { search: { nodes: [node(1), node(2)], pageInfo: { hasNextPage: false } } } });
+  const pr = { id: 'github:pr:acme/app#9', host: 'github', kind: 'pr', updated: '2026-12-02T00:00:00Z' };
+  core.update('code', (draft) => { draft.items = [pr]; });
+  await code.loadIssues();
+  assert.deepStrictEqual(state.code.items.map((item) => item.id), [pr.id, 'github:issue:acme/app#1', 'github:issue:acme/app#2']);
+  code.setItemStatus('github:issue:acme/app#1', 'Closed', true);
+  await code.loadIssues();
+  assert.strictEqual(state.code.items.find((item) => item.id === 'github:issue:acme/app#1').status, 'Closed', 'the lagging search does not reopen it');
+  assert.deepStrictEqual(core.allTasks().map((task) => task.gid), ['github:issue:acme/app#2']);
+  code.setItemStatus('github:issue:acme/app#1', 'Open');
+  await code.loadIssues();
+  assert.strictEqual(core.allTasks().length, 2, 'set back to Open, it is a task again');
+  delete state.config.github;
+});
